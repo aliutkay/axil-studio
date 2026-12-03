@@ -99,6 +99,8 @@ module	hbaxil #(
 	wire	[4:0]	dec_bits;
 	wire		iw_stb;
 	wire	[33:0]	iw_word;
+	wire		auto_stb;
+	wire	[33:0]	auto_word;
 	wire		ow_stb;
 	wire	[33:0]	ow_word;
 	wire		idl_busy, int_stb;
@@ -109,10 +111,8 @@ module	hbaxil #(
 	wire	[4:0]	hb_bits;
 	wire		hx_stb, nl_busy;
 	wire	[6:0]	hx_byte;
-	// verilator lint_off UNUSED
 	wire		wb_busy;
 	wire		int_busy;
-	// verilator lint_on UNUSED
 	// }}}
 
 	//
@@ -141,6 +141,21 @@ module	hbaxil #(
 		// }}}
 	);
 
+	// Autonomous burst-read & periodic scan engine
+	hbauto #(
+		.MAX_SCAN(16),
+		.SCAN_AW(4)
+	) autoxi(
+		// {{{
+		.i_clk(i_clk), .i_reset(w_reset),
+		.i_cmd_stb(iw_stb), .i_cmd_word(iw_word),
+		.o_cmd_stb(auto_stb), .o_cmd_word(auto_word),
+		.i_exec_busy(wb_busy),
+		.i_rsp_stb(ow_stb), .i_rsp_word(ow_word),
+		.i_int_busy(int_busy), .i_idl_busy(idl_busy)
+		// }}}
+	);
+
 	//
 	// We'll use these bus command words to drive a wishbone bus
 	//
@@ -148,7 +163,7 @@ module	hbaxil #(
 	axilexec(
 		// {{{
 		.i_clk(i_clk), .i_reset(w_reset),
-		.i_cmd_stb(iw_stb), .i_cmd_word(iw_word), .o_cmd_busy(wb_busy),
+		.i_cmd_stb(auto_stb), .i_cmd_word(auto_word), .o_cmd_busy(wb_busy),
 		.o_rsp_stb(ow_stb), .o_rsp_word(ow_word),
 		//
 		.M_AXI_AWVALID(M_AXI_AWVALID),

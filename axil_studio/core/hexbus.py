@@ -1,10 +1,14 @@
 """
-Hexbus host link for the ZipCPU hexbus AXI4-Lite debug bridge.
+Hexbus host link for the ZipCPU hexbus AXI4-Lite debug bridge (with hbauto).
 
-Protocol (as implemented in dbgbus/hexbus/rtl):
+Protocol (as implemented in hdl/v2005/hexbus):
   Host -> FPGA : 'A'<hex addr>  set address (bit0 = 1 -> no auto-increment)
                  'W'<hex data>  write 32-bit word
                  'R'            read 32-bit word
+                 'R'<hex count> burst read of <count> words (uses current inc)
+                 'S0'           stop burst/periodic scan and clear scan list
+                 'S1'           append last 'A' address to scan list (max 16)
+                 'S'<hex clks>  start periodic scan every <clks> clock cycles (>=2)
                  'T'            reset the bridge
                  A command is executed when the next non-hex character
                  arrives, so every request is terminated with '\n'.
@@ -28,6 +32,7 @@ except ImportError as _exc:  # pragma: no cover
     SERIAL_IMPORT_ERROR = str(_exc)
 
 SIM_PORT = "SIMULATOR"
+MAX_SCAN = 16
 _HEX = "0123456789abcdef"
 _WORD_TOKENS = "RKAS"      # followed by up to 8 hex digits
 _SINGLE_TOKENS = "TEIZ"    # stand-alone characters
@@ -54,6 +59,7 @@ class HexbusLink:
         self.ser = None
         self._lock = threading.RLock()
         self._rx = queue.Queue()
+        self._stream_q = queue.Queue()
         self._reader = None
         self._running = False
         self._tok = None
@@ -62,6 +68,10 @@ class HexbusLink:
         self._cur_addr = None   # address currently loaded in the bridge
         self.quiet = False      # suppress traffic logging (e.g. background polling)
         self._line_quiet = False
+        self._periodic_active = False
+        self._periodic_cb = None
+        self._periodic_err_cb = None
+        self._periodic_addr = 0
 
     # ------------------------------------------------------------ connection
     @property
@@ -69,16 +79,26 @@ class HexbusLink:
         """False once the port is closed or the reader stopped (port removed ...)."""
         return self.ser is not None and self._running
 
+    @property
+    def periodic_active(self):
+        """True while the FPGA is autonomously streaming periodic reads."""
+        return self._periodic_active
+
     def _reset_rx(self):
         self._tok = None
         self._digits = ""
         self._rx_line = ""
         self._line_quiet = False
-        while not self._rx.empty():
-            try:
-                self._rx.get_nowait()
-            except queue.Empty:
-                break
+        self._periodic_active = False
+        self._periodic_cb = None
+        self._periodic_err_cb = None
+        self._periodic_addr = 0
+        for q in (self._rx, self._stream_q):
+            while not q.empty():
+                try:
+                    q.get_nowait()
+                except queue.Empty:
+                    break
 
     def open(self, port, baud):
         self.close()
@@ -107,12 +127,21 @@ class HexbusLink:
         self._reader.start()
 
     def close(self):
+        if self._periodic_active and self.ser is not None:
+            self._periodic_active = False
+            try:
+                self.ser.write(b"S0\n")
+            except Exception:
+                pass
         self._running = False
         if self._reader is not None:
             self._reader.join(timeout=0.5)
             self._reader = None
         with self._lock:
             self._cur_addr = None
+            self._periodic_active = False
+            self._periodic_cb = None
+            self._periodic_err_cb = None
             if self.ser is not None:
                 try:
                     self.ser.close()
@@ -126,6 +155,7 @@ class HexbusLink:
                 data = self.ser.read(256)
             except Exception as exc:  # port removed, etc.
                 self._running = False           # `connected` is False before anyone hears about it
+                self._periodic_active = False
                 self.log_cb("ERR", tr("Serial read failed: {0}").format(exc))
                 break
             for b in data:
@@ -169,16 +199,65 @@ class HexbusLink:
         if tok == "I":
             self.interrupt_cb()
             return
+        if self._periodic_active:
+            if tok == "A":
+                self._periodic_addr = value & 0xFFFFFFFC
+                return
+            if tok == "R":
+                cb = self._periodic_cb
+                if cb is not None:
+                    cb(self._periodic_addr, value)
+                else:
+                    self._stream_q.put((self._periodic_addr, value))
+                return
+            if tok == "E":
+                self._periodic_active = False
+                err_cb = self._periodic_err_cb
+                if err_cb is not None:
+                    err_cb()
+                else:
+                    self.log_cb("ERR", tr("AXI bus error during periodic scan"))
+                return
         self._rx.put((tok, value))
 
+    def _stop_periodic_locked(self, drain_s=0.025):
+        """Stop FPGA periodic streaming and drain any in-flight responses.
+        Caller must hold `self._lock`."""
+        if not self._periodic_active:
+            return
+        self._periodic_active = False
+        self._periodic_cb = None
+        self._periodic_err_cb = None
+        self._cur_addr = None
+        if self.ser is not None and self._running:
+            if not self.quiet:
+                self.log_cb("TX", "S0")
+            try:
+                self.ser.write(b"S0\n")
+            except Exception as exc:
+                self._running = False
+                raise HexbusError(tr("Serial write failed: {0}").format(exc)) from exc
+            # Drain any in-flight periodic tokens until the RX stream goes quiet.
+            hard_end = time.monotonic() + max(0.15, drain_s * 6)
+            while time.monotonic() < hard_end:
+                rem = min(drain_s, hard_end - time.monotonic())
+                if rem <= 0:
+                    break
+                try:
+                    self._rx.get(timeout=rem)
+                except queue.Empty:
+                    break
+
     # ------------------------------------------------------------ transactions
-    def _transact(self, text, count, what=None, log_text=None, drain_on_error=False):
+    def _transact(self, text, count, what=None, log_text=None,
+                  drain_on_error=False, per_token_timeout=False):
         label = text.strip() if log_text is None else log_text
         with self._lock:
             if self.ser is None:
                 raise HexbusError(tr("Not connected"))
             if not self._running:
                 raise HexbusError(tr("Connection lost (serial port read failed); reconnect"))
+            self._stop_periodic_locked()
             while not self._rx.empty():
                 self._rx.get_nowait()
             if not self.quiet:
@@ -198,6 +277,8 @@ class HexbusLink:
                     tok = self._rx.get(timeout=remaining)
                 except queue.Empty:
                     continue
+                if per_token_timeout:
+                    deadline = time.monotonic() + self.timeout
                 tokens.append(tok)
                 if tok[0] == "E":
                     if drain_on_error:
@@ -226,6 +307,7 @@ class HexbusLink:
         when it differs from the one already loaded in the bridge."""
         target = (addr & 0xFFFFFFFC) | 1
         with self._lock:
+            self._stop_periodic_locked()
             prefix = "" if self._cur_addr == target else f"A{target:x}"
             try:
                 what = (tr("read of 0x{0:08X}") if cmd == "R" else tr("write of 0x{0:08X}")).format(addr & 0xFFFFFFFC)
@@ -264,6 +346,7 @@ class HexbusLink:
         what = tr("write of 0x{0:08X}").format(aligned)
         step = max(1, int(window))
         with self._lock:
+            self._stop_periodic_locked()
             if self._cur_addr != target:
                 self.write(addr, vals[0])
                 start = 1
@@ -288,23 +371,158 @@ class HexbusLink:
     def read(self, addr):
         return self._access(addr, "R", "R")
 
+    def read_burst(self, addr, count, inc=True):
+        """Read `count` 32-bit words starting at `addr` with a single hexbus
+        burst command (`A<addr>R<count>\\n`).
+
+        When `inc=True` (default), the FPGA auto-increments the address by +4
+        after each beat (e.g., reading 256 words of cmd_seq D-mem in one shot).
+        When `inc=False`, the same address is read `count` times (e.g., a FIFO).
+        """
+        n = int(count)
+        if n <= 0:
+            return []
+        if n == 1:
+            return [self.read(addr)]
+        if n > 0xFFFFFF:
+            raise ValueError("burst count must be <= 0xFFFFFF")
+        aligned = addr & 0xFFFFFFFC
+        target = aligned if inc else (aligned | 1)
+        what = tr("read of 0x{0:08X}").format(aligned)
+        with self._lock:
+            self._stop_periodic_locked()
+            need_addr = inc or (self._cur_addr != target)
+            prefix = f"A{target:x}" if need_addr else ""
+            cmd = f"{prefix}R{n:x}\n"
+            label = f"{prefix}R{n:x}"
+            expected = n + (1 if need_addr else 0)
+            try:
+                tokens = self._transact(
+                    cmd, expected, what,
+                    log_text=label, drain_on_error=True, per_token_timeout=True,
+                )
+            except HexbusError:
+                self._cur_addr = None
+                raise
+            data_tokens = tokens[1:] if need_addr else tokens
+            if (need_addr and tokens[0][0] != "A") or any(t[0] != "R" for t in data_tokens):
+                self._cur_addr = None
+                raise HexbusError(tr("Unexpected response {0}").format(tokens))
+            self._cur_addr = None if inc else target
+            return [t[1] for t in data_tokens]
+
+    def read_range(self, start_addr, end_addr):
+        """Auto-incrementing burst read from `start_addr` through `end_addr`
+        (both inclusive, 32-bit word aligned)."""
+        start = int(start_addr) & 0xFFFFFFFC
+        end = int(end_addr) & 0xFFFFFFFC
+        if end < start:
+            raise ValueError("end_addr must be >= start_addr")
+        count = ((end - start) >> 2) + 1
+        return self.read_burst(start, count, inc=True)
+
+    # ------------------------------------------------------------ periodic scan
+    def start_periodic(self, addrs, period_clks, sample_cb=None, error_cb=None):
+        """Configure the FPGA to autonomously read `addrs` (1..16 word
+        addresses) every `period_clks` FPGA clock cycles (>= 2) until
+        `stop_periodic()` or any new hexbus command is issued.
+
+        Each received sample invokes `sample_cb(addr, value)` on the reader
+        thread if provided; otherwise samples are queued for
+        `get_periodic_sample()`.
+        """
+        addr_list = [int(a) & 0xFFFFFFFC for a in addrs]
+        if not (1 <= len(addr_list) <= MAX_SCAN):
+            raise ValueError(f"addrs must contain 1..{MAX_SCAN} addresses")
+        period = int(period_clks)
+        if not (2 <= period <= 0xFFFFFFFF):
+            raise ValueError("period_clks must be in 2..0xFFFFFFFF")
+        with self._lock:
+            if self.ser is None:
+                raise HexbusError(tr("Not connected"))
+            if not self._running:
+                raise HexbusError(tr("Connection lost (serial port read failed); reconnect"))
+            self._stop_periodic_locked()
+            for q in (self._rx, self._stream_q):
+                while not q.empty():
+                    try:
+                        q.get_nowait()
+                    except queue.Empty:
+                        break
+            if len(addr_list) == 1:
+                payload = f"S0\nA{addr_list[0]:x}S{period:x}\n"
+            else:
+                payload = "S0\n" + "".join(f"A{a:x}S1\n" for a in addr_list) + f"S{period:x}\n"
+            self._periodic_cb = sample_cb
+            self._periodic_err_cb = error_cb
+            self._periodic_addr = addr_list[0]
+            self._periodic_active = True
+            self._cur_addr = None
+            if not self.quiet:
+                self.log_cb("TX", f"PERIODIC x{len(addr_list)} every {period} clks")
+            try:
+                self.ser.write(payload.encode("ascii"))
+            except Exception as exc:
+                self._periodic_active = False
+                self._running = False
+                raise HexbusError(tr("Serial write failed: {0}").format(exc)) from exc
+
+    def stop_periodic(self, drain_s=0.025):
+        """Stop autonomous periodic streaming on the FPGA and drain in-flight
+        samples."""
+        with self._lock:
+            self._stop_periodic_locked(drain_s=drain_s)
+
+    def get_periodic_sample(self, timeout=None):
+        """Pop one `(addr, value)` tuple queued by `start_periodic(..., sample_cb=None)`."""
+        t = self.timeout if timeout is None else timeout
+        try:
+            return self._stream_q.get(timeout=t)
+        except queue.Empty as exc:
+            raise HexbusError(tr("Timeout waiting for periodic sample")) from exc
+
 
 def run_batch(link, steps):
     """Run [('read', addr, _), ('write', addr, value), ...] on `link`.
 
     Consecutive writes to the same address are coalesced into `link.write_many`
-    when available, preserving exact execution order and returning `(out, reads)`.
+    and consecutive incrementing or same-address reads are coalesced into
+    `link.read_burst` when available, preserving exact execution order and
+    returning `(out, reads)`.
     """
     out, reads = [], []
     i, n = 0, len(steps)
     has_many = hasattr(link, "write_many")
+    has_burst = hasattr(link, "read_burst")
     while i < n:
         kind, addr, value = steps[i]
         if kind == "read":
-            v = link.read(addr)
-            out.append(v)
-            reads.append((addr, v))
-            i += 1
+            aligned = addr & 0xFFFFFFFC
+            j = i + 1
+            inc = None
+            if has_burst and j < n and steps[j][0] == "read":
+                nxt = steps[j][1] & 0xFFFFFFFC
+                if nxt == ((aligned + 4) & 0xFFFFFFFF):
+                    inc = True
+                    j += 1
+                    while (j < n and steps[j][0] == "read"
+                           and (steps[j][1] & 0xFFFFFFFC) == ((aligned + 4 * (j - i)) & 0xFFFFFFFF)):
+                        j += 1
+                elif nxt == aligned:
+                    inc = False
+                    j += 1
+                    while j < n and steps[j][0] == "read" and (steps[j][1] & 0xFFFFFFFC) == aligned:
+                        j += 1
+            if inc is not None:
+                vals = link.read_burst(addr, j - i, inc=inc)
+                for k, v in enumerate(vals):
+                    out.append(v)
+                    reads.append((steps[i + k][1], v))
+            else:
+                v = link.read(addr)
+                out.append(v)
+                reads.append((addr, v))
+            i = j
         else:
             j = i + 1
             if has_many:
@@ -321,7 +539,7 @@ def run_batch(link, steps):
 
 
 class SimulatedHexbus:
-    """Offline model of hexbus + ZipCPU axilgpio at 0x60000000.
+    """Offline model of hexbus + hbauto + ZipCPU axilgpio at 0x60000000.
 
     Any other address behaves as plain 32-bit memory, which allows new IPs
     to be exercised without hardware.
@@ -329,6 +547,7 @@ class SimulatedHexbus:
 
     GPIO_BASE = 0x60000000
     UART_BASE = 0x60001000   # axiluart_phy model, TX looped back to RX
+    SIM_CLK_HZ = 50_000_000
 
     def __init__(self):
         self._out = bytearray()
@@ -347,6 +566,12 @@ class SimulatedHexbus:
 
     def _reset_state(self):
         self._addr, self._inc, self._cmd, self._word = 0, True, None, 0
+        self._newaddr = True
+        self._scan_list = []
+        self._scan_active = False
+        self._scan_period_s = 0.0
+        self._scan_next = 0.0
+        self._scan_addr_loaded = False
 
     @staticmethod
     def _gpio_in():
@@ -362,9 +587,14 @@ class SimulatedHexbus:
     def read(self, n=1):
         time.sleep(0.01)
         with self._lock:
-            if not self._out and time.monotonic() - self._last_idle > 2.0:
+            now = time.monotonic()
+            if self._scan_active and now >= self._scan_next:
+                self._emit_scan_sweep()
+                self._scan_next = now + self._scan_period_s
+                self._last_idle = now
+            if not self._out and now - self._last_idle > 2.0:
                 self._out += b"Z"
-                self._last_idle = time.monotonic()
+                self._last_idle = now
             chunk, self._out = bytes(self._out[:n]), self._out[n:]
         return chunk
 
@@ -374,6 +604,20 @@ class SimulatedHexbus:
     # -- protocol model
     def _respond(self, text):
         self._out += (text + "\r\n").encode("ascii")
+
+    def _emit_scan_sweep(self):
+        parts = []
+        if len(self._scan_list) == 1:
+            addr = self._scan_list[0]
+            if not self._scan_addr_loaded:
+                parts.append(f"A{addr | 1:08x}")
+                self._scan_addr_loaded = True
+            parts.append(f"R{self._bus_read(addr):08x}")
+        else:
+            for addr in self._scan_list:
+                parts.append(f"A{addr | 1:08x}")
+                parts.append(f"R{self._bus_read(addr):08x}")
+        self._respond("".join(parts))
 
     def _process(self, c):
         if c == "T":
@@ -391,22 +635,49 @@ class SimulatedHexbus:
     def _execute(self):
         cmd, word = self._cmd, self._word
         self._cmd = None
+        if cmd is None:
+            return
+        # Any incoming command stops periodic scan (mirrors hbauto.v)
+        self._scan_active = False
+        self._scan_addr_loaded = False
+        if cmd == "S":
+            if word == 0:
+                self._scan_list.clear()
+            elif word == 1:
+                if len(self._scan_list) < MAX_SCAN:
+                    self._scan_list.append(self._addr)
+            else:
+                if not self._scan_list:
+                    self._scan_list.append(self._addr)
+                self._scan_period_s = max(0.005, word / self.SIM_CLK_HZ)
+                self._scan_active = True
+                self._scan_next = time.monotonic()
+            return
         if cmd == "A":
             if word & 2:
                 self._addr = (self._addr + (word & ~3)) & 0xFFFFFFFC
             else:
                 self._addr = word & 0xFFFFFFFC
             self._inc = not (word & 1)
-            self._respond(f"A{self._addr | (0 if self._inc else 1):08x}")
+            self._newaddr = True
         elif cmd == "W":
+            prefix = f"A{self._addr | (0 if self._inc else 1):08x}" if self._newaddr else ""
+            self._newaddr = False
             self._bus_write(self._addr, word)
-            self._respond("K00000000")
+            self._respond(prefix + "K00000000")
             if self._inc:
                 self._addr = (self._addr + 4) & 0xFFFFFFFC
         elif cmd == "R":
-            self._respond(f"R{self._bus_read(self._addr):08x}")
-            if self._inc:
-                self._addr = (self._addr + 4) & 0xFFFFFFFC
+            count = word if word > 1 else 1
+            parts = []
+            if self._newaddr:
+                parts.append(f"A{self._addr | (0 if self._inc else 1):08x}")
+                self._newaddr = False
+            for _ in range(count):
+                parts.append(f"R{self._bus_read(self._addr):08x}")
+                if self._inc:
+                    self._addr = (self._addr + 4) & 0xFFFFFFFC
+            self._respond("".join(parts))
 
     def _update_inputs(self):
         now = self._gpio_in()

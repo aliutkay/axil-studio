@@ -6,8 +6,8 @@
 //               hexbus (dbgbus/hexbus/rtl/hbaxil.v). The internal reset is
 //               driven by both the hexbus 'T' reset command and S_AXI_ARESETN.
 // Dependencies: rxuartlite.v, txuartlite.v (ZipCPU/wbuart32)
-//               hbdechex.v, hbpack.v, hbexecaxi.v, hbints.v, hbidle.v,
-//               hbdeword.v, hbgenhex.v, hbnewline.v (ZipCPU/dbgbus)
+//               hbdechex.v, hbpack.v, hbauto.v, hbexecaxi.v, hbints.v,
+//               hbidle.v, hbdeword.v, hbgenhex.v, hbnewline.v (ZipCPU/dbgbus)
 ////////////////////////////////////////////////////////////////////////////////
 `default_nettype none
 
@@ -114,16 +114,37 @@ module hexbus_axil_top #(
         .o_pck_word (iw_word)
     );
 
-    // AXI4-Lite command executor
+    // Autonomous burst-read & periodic scan engine (between hbpack and hbexecaxi)
+    wire        auto_stb;
+    wire [33:0] auto_word;
     wire        exec_busy;
     wire        ow_stb;
     wire [33:0] ow_word;
+    wire        int_busy, int_stb, idl_busy, idl_stb;
 
+    hbauto #(
+        .MAX_SCAN (16),
+        .SCAN_AW  (4)
+    ) u_auto (
+        .i_clk       (i_clk),
+        .i_reset     (w_reset),
+        .i_cmd_stb   (iw_stb),
+        .i_cmd_word  (iw_word),
+        .o_cmd_stb   (auto_stb),
+        .o_cmd_word  (auto_word),
+        .i_exec_busy (exec_busy),
+        .i_rsp_stb   (ow_stb),
+        .i_rsp_word  (ow_word),
+        .i_int_busy  (int_busy),
+        .i_idl_busy  (idl_busy)
+    );
+
+    // AXI4-Lite command executor
     hbexecaxi #(AW) u_exec (
         .i_clk         (i_clk),
         .i_reset       (w_reset),
-        .i_cmd_stb     (iw_stb),
-        .i_cmd_word    (iw_word),
+        .i_cmd_stb     (auto_stb),
+        .i_cmd_word    (auto_word),
         .o_cmd_busy    (exec_busy),
         .o_rsp_stb     (ow_stb),
         .o_rsp_word    (ow_word),
@@ -149,7 +170,6 @@ module hexbus_axil_top #(
     );
 
     // Response path: 34-bit response words -> hex characters
-    wire        int_busy, int_stb, idl_busy, idl_stb;
     wire [33:0] int_word, idl_word;
     wire        hb_busy, hb_stb, hx_busy, hx_stb, nl_busy;
     wire        tx_stb, tx_busy;
