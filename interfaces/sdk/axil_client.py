@@ -10,6 +10,11 @@ PYTHONPATH of every interface it starts.
     client.write(0x0C, 0x41)
     client.on_event = lambda ev: print(ev)  # "connection", "ip", "ip_removed", "theme", "raise", "closing"
 
+    words = client.read_burst(0x400, 256)   # one hexbus burst (A<addr>R<count>)
+    client.lock()                           # periodic scan: the FPGA reads by itself (hbauto)
+    client.periodic_start([0x110, 0x3C], period=50_000, on_sample=lambda addr, value: ...)
+    client.periodic_stop(); client.unlock()
+
 Every call blocks until AXIL Studio answers; it is safe to call from several threads (the answers
 are matched to the requests). Errors from Studio raise AxilError with a code:
     not_connected  the Debug Bridge is not connected to the board
@@ -21,6 +26,7 @@ are matched to the requests). Errors from Studio raise AxilError with a code:
 
 import json
 import os
+import queue
 import socket
 import threading
 
@@ -46,6 +52,9 @@ class AxilClient:
         self._closed = False
         self._on_event = None
         self._early = []            # events that came before on_event was set
+        self._on_sample = None      # periodic scan: callable(addr, value) on the reader thread
+        self.periodic_q = queue.Queue()   # (addr, value) when no on_sample is given
+        self.periodic_active = False
         self._reader = threading.Thread(target=self._read_loop, daemon=True)
         self._reader.start()
         hello = self.request("hello", token=token, protocol=PROTOCOL, client=name)
@@ -95,6 +104,19 @@ class AxilClient:
     def _dispatch(self, msg):
         if "event" in msg:
             ev = msg["event"]
+            if ev == "periodic":       # many per second: not passed to on_event
+                cb = self._on_sample
+                for addr, value in msg.get("samples", []):
+                    if cb is not None:
+                        try:
+                            cb(addr, value)
+                        except Exception:  # noqa: BLE001
+                            pass
+                    else:
+                        self.periodic_q.put((addr, value))
+                return
+            if ev in ("periodic_stopped", "periodic_error"):
+                self.periodic_active = False
             if ev == "connection":
                 self.connected = bool(msg.get("connected"))
                 self.port = msg.get("port", "")
@@ -200,6 +222,27 @@ class AxilClient:
         (word & mask) == value (e.g. a FIFO's EMPTY flag). Returns every word read."""
         return self.request("read_until", mask=mask, value=value, max=max_reads, quiet=quiet,
                             **self._where(offset, addr))
+
+    def read_burst(self, offset=0, count=1, inc=True, addr=None, quiet=True):
+        """`count` words with one hexbus burst: from consecutive addresses (inc) or `count` times
+        from the same address (a FIFO). Needs AXIL Studio with hbauto (older versions answer
+        AxilError "unknown_op"; batch() of consecutive reads is then the fallback)."""
+        return self.request("read_burst", count=int(count), inc=bool(inc), quiet=quiet,
+                            **self._where(offset, addr))
+
+    def periodic_start(self, addrs, period, on_sample=None, offsets=False):
+        """The FPGA reads `addrs` (1..16 absolute addresses, or IP offsets with offsets=True)
+        every `period` FPGA clock cycles by itself, until periodic_stop() or any other access
+        of the link (then a "periodic_stopped" event comes). Call lock() first. Every value
+        calls on_sample(addr, value) on the reader thread, or goes to periodic_q."""
+        items = [{"offset": int(a)} if offsets else int(a) & 0xFFFFFFFF for a in addrs]
+        self._on_sample = on_sample
+        self.request("periodic_start", addrs=items, period=int(period))
+        self.periodic_active = True
+
+    def periodic_stop(self):
+        self.periodic_active = False
+        self.request("periodic_stop")
 
     # ------------------------------------------------------------ Debug Bridge
     def lock(self):

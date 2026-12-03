@@ -561,3 +561,56 @@ def test_pair_validation_both_directions():
 def test_split_ctrl():
     tx, rx = V.PairDut.split_ctrl(U.CTRL_TX_EN | U.CTRL_RX_EN | U.CTRL_DE_TX | U.CTRL_TX_INV | U.CTRL_RX_INV)
     assert tx == U.CTRL_TX_EN | U.CTRL_DE_TX | U.CTRL_TX_INV and rx == U.CTRL_RX_EN | U.CTRL_RX_INV
+
+
+def test_burst_and_periodic_scan_through_the_service(qapp, bridge):
+    """read_burst / periodic_start / periodic_stop reach hbauto (simulated hexbus link)."""
+    from axil_studio.core import hexbus as H
+    page = bridge
+    link = H.HexbusLink()
+    link.open(H.SIM_PORT, 115200)
+    page.link = link
+    try:
+        sim = link.ser
+        for i in range(8):
+            sim._mem[0x41000400 + 4 * i] = 0x1000 + i
+        c = _in_thread(qapp, lambda: axil_client.AxilClient(page.service.port, _session(page)))
+        assert _in_thread(qapp, lambda: c.read_burst(addr=0x41000400, count=8)) == [0x1000 + i for i in range(8)]
+        assert _in_thread(qapp, lambda: c.read_burst(addr=0x41000404, count=3, inc=False)) == [0x1001] * 3
+        # periodic scan needs the lock
+        with pytest.raises(axil_client.AxilError) as e:
+            _in_thread(qapp, lambda: c.periodic_start([0x41000400], 1000))
+        assert e.value.code == "bad_request"
+        _in_thread(qapp, c.lock)
+        got = []
+        _in_thread(qapp, lambda: c.periodic_start([0x41000400, 0x41000408], 1000,
+                                                   on_sample=lambda a, v: got.append((a, v))))
+        assert c.periodic_active and page.service.periodic_owner is not None
+        end = time.time() + 5
+        while len(got) < 6 and time.time() < end:
+            qapp.processEvents()
+            time.sleep(0.005)
+        assert {(0x41000400, 0x1000), (0x41000408, 0x1002)} <= set(got)
+        # an ordinary access stops the scan and the interface is told
+        events = []
+        c.on_event = events.append
+        assert _in_thread(qapp, lambda: c.read(addr=0x41000404)) == 0x1001
+        end = time.time() + 5
+        while not any(e["event"] == "periodic_stopped" for e in events) and time.time() < end:
+            qapp.processEvents()
+            time.sleep(0.005)
+        assert not c.periodic_active and page.service.periodic_owner is None and not link.periodic_active
+        # explicit stop, and unlock stops a running scan
+        _in_thread(qapp, lambda: c.periodic_start([0x41000400], 1000))
+        _in_thread(qapp, c.periodic_stop)
+        assert not link.periodic_active
+        _in_thread(qapp, lambda: c.periodic_start([0x41000400], 1000))
+        _in_thread(qapp, c.unlock)
+        end = time.time() + 5
+        while link.periodic_active and time.time() < end:
+            qapp.processEvents()
+            time.sleep(0.005)
+        assert not link.periodic_active
+        c.close()
+    finally:
+        link.close()

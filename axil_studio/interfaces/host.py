@@ -11,9 +11,11 @@ Studio passed to the process (environment AXIL_STUDIO_TOKEN). See interfaces/REA
 import json
 import os
 import secrets
+import threading
 import time
 
-from PySide6.QtCore import QCoreApplication, QEventLoop, QObject, QProcess, QProcessEnvironment, QSettings
+from PySide6.QtCore import (QCoreApplication, QEventLoop, QObject, QProcess, QProcessEnvironment, QSettings,
+                            Signal)
 from PySide6.QtNetwork import QAbstractSocket, QHostAddress, QTcpServer
 
 from axil_studio import APP_VERSION, interfaces, theme
@@ -24,6 +26,8 @@ from axil_studio.i18n import language, tr
 ENV_PORT, ENV_TOKEN, ENV_LANG = "AXIL_STUDIO_PORT", "AXIL_STUDIO_TOKEN", "AXIL_STUDIO_LANG"
 MAX_LINE = 4 * 1024 * 1024
 MAX_UNTIL = 4096
+MAX_BURST = 0xFFFFFF            # hbauto R<count>: 24-bit beat counter
+MAX_SCAN = 16                   # hbauto scan list
 
 
 def settings_folders():
@@ -75,6 +79,8 @@ class Session:
 class InterfaceService(QObject):
     """Local service of one Debug Bridge page. `host` is the DebugBridgePage."""
 
+    _periodic_ready = Signal()          # hexbus reader thread -> GUI thread: samples to send
+
     def __init__(self, host):
         super().__init__(host)
         self.host = host
@@ -82,6 +88,10 @@ class InterfaceService(QObject):
         self.server.newConnection.connect(self._accept)
         self.sessions = {}              # token -> Session
         self.lock_owner = None          # Session holding the link
+        self.periodic_owner = None      # Session that started the FPGA periodic scan
+        self._pbuf = []                 # [[addr, value] | "error"] collected on the reader thread
+        self._plock = threading.Lock()
+        self._periodic_ready.connect(self._flush_periodic)
         host.connection_changed.connect(self._on_connection)
         host.ctx.modified.connect(self._on_project)
         host.ctx.replaced.connect(self._on_project)
@@ -147,6 +157,8 @@ class InterfaceService(QObject):
         self._drop(s)
 
     def _drop(self, s):
+        if self.periodic_owner is s:
+            self._stop_periodic()
         if self.lock_owner is s:
             self._unlock()
         if s.socket is not None:
@@ -195,6 +207,8 @@ class InterfaceService(QObject):
     def _closed(self, sock, state):
         s = state["session"]
         if s is not None:
+            if self.periodic_owner is s and s.socket is sock:
+                self._stop_periodic()
             if self.lock_owner is s and s.socket is sock:
                 self._unlock()
             if s.socket is sock:
@@ -322,6 +336,7 @@ class InterfaceService(QObject):
                 link.quiet = False
 
         def ok(result):
+            self._check_periodic()
             rlist = reads_of(result)
             if rlist or writes:
                 src = s.iface.label(language())
@@ -336,6 +351,7 @@ class InterfaceService(QObject):
             return result[1] if isinstance(result, tuple) else []
 
         def fail(exc):
+            self._check_periodic()
             self._reply(sock, rid, error=RequestError("bus", str(exc)))
         self.host.bus.run(work, ok, fail)
 
@@ -386,6 +402,108 @@ class InterfaceService(QObject):
             return out, [(addr, out[-1])] if out else []
         self._run(s, sock, rid, job, quiet=bool(req.get("quiet", True)))
 
+    def _op_read_burst(self, s, sock, rid, req):
+        """`count` words from one hexbus burst (A<addr>R<count>): consecutive addresses
+        (`inc`, default) or the same address (a FIFO). Quiet by default: the values are not
+        recorded in the Debug Bridge views."""
+        self._check_link(s)
+        addr = self._addr(s, req) & 0xFFFFFFFC
+        n = int(req.get("count", 1))
+        if not 1 <= n <= MAX_BURST:
+            raise RequestError("bad_request", f"count must be 1..{MAX_BURST}")
+        inc = bool(req.get("inc", True))
+        quiet = bool(req.get("quiet", True))
+
+        def job(link):
+            if hasattr(link, "read_burst"):
+                vals = list(link.read_burst(addr, n, inc=inc))
+            else:
+                vals = [link.read((addr + 4 * i) & 0xFFFFFFFF if inc else addr) for i in range(n)]
+            reads = [] if quiet else [((addr + 4 * i) & 0xFFFFFFFF if inc else addr, v) for i, v in enumerate(vals)]
+            return vals, reads
+        self._run(s, sock, rid, job, quiet=quiet)
+
+    def _op_periodic_start(self, s, sock, rid, req):
+        """The FPGA reads `addrs` (1..16) every `period` clock cycles by itself (hbauto) and the
+        values come back as "periodic" events. Needs the lock; any other access of the link
+        stops the scan (a "periodic_stopped" event tells the interface)."""
+        self._check_link(s)
+        if self.lock_owner is not s:
+            raise RequestError("bad_request", tr("Take the lock before starting a periodic scan"))
+        link = self.host.link
+        if not hasattr(link, "start_periodic"):
+            raise RequestError("unsupported", tr("This link has no periodic scan"))
+        items = req["addrs"]
+        if not isinstance(items, list) or not 1 <= len(items) <= MAX_SCAN:
+            raise RequestError("bad_request", f"addrs must be a list of 1..{MAX_SCAN} entries")
+        addrs = [(int(a) & 0xFFFFFFFF) if not isinstance(a, dict) else self._addr(s, a) for a in items]
+        period = int(req["period"])
+        if not 2 <= period <= 0xFFFFFFFF:
+            raise RequestError("bad_request", "period must be 2..0xFFFFFFFF clock cycles")
+        with self._plock:
+            self._pbuf = []
+        self.periodic_owner = s
+
+        def sample(addr, value):
+            self._periodic_in([addr & 0xFFFFFFFC, value & 0xFFFFFFFF])
+
+        def error():
+            self._periodic_in("error")
+
+        def job(link):
+            link.start_periodic(addrs, period, sample_cb=sample, error_cb=error)
+            return None
+        self._run(s, sock, rid, job, quiet=bool(req.get("quiet", True)))
+
+    def _op_periodic_stop(self, s, sock, rid, req):
+        if self.periodic_owner is not s:
+            self._reply(sock, rid, None)
+            return
+        self.periodic_owner = None
+
+        def job(link):
+            if hasattr(link, "stop_periodic"):
+                link.stop_periodic()
+            return None
+        self._run(s, sock, rid, job, quiet=True)
+
+    def _periodic_in(self, item):
+        """Reader thread: keep the sample; the GUI thread sends them in one event."""
+        with self._plock:
+            first = not self._pbuf
+            self._pbuf.append(item)
+        if first:
+            try:
+                self._periodic_ready.emit()
+            except RuntimeError:
+                pass
+
+    def _flush_periodic(self):
+        with self._plock:
+            items, self._pbuf = self._pbuf, []
+        s = self.periodic_owner
+        if s is None or not items:
+            return
+        samples = [it for it in items if it != "error"]
+        if samples:
+            self._send(s, {"event": "periodic", "samples": samples})
+        if len(samples) != len(items):
+            self._send(s, {"event": "periodic_error"})
+
+    def _check_periodic(self):
+        """A link access stopped the FPGA scan: tell the interface that started it."""
+        s = self.periodic_owner
+        if s is not None and not getattr(self.host.link, "periodic_active", False):
+            self._flush_periodic()
+            self.periodic_owner = None
+            self._send(s, {"event": "periodic_stopped"})
+
+    def _stop_periodic(self):
+        self.periodic_owner = None
+        link = self.host.link
+        if getattr(link, "periodic_active", False) and hasattr(link, "stop_periodic"):
+            self.host.bus.run(link.stop_periodic, None, None)
+
     def _op_lock(self, s, sock, rid, req):
         self._check_link(s)
         self.lock_owner = s
@@ -398,6 +516,8 @@ class InterfaceService(QObject):
         self._reply(sock, rid, None)
 
     def _unlock(self):
+        if self.periodic_owner is not None:
+            self._stop_periodic()
         self.lock_owner = None
         self.host.set_exclusive(None)
 

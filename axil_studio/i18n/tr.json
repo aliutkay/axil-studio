@@ -1152,5 +1152,10 @@
  "{0}: generator window open": "{0}: üretici penceresi açık",
  "{0}: not changed": "{0}: değişmedi",
  "{0}: the generator failed: {1}": "{0}: üretici başarısız: {1}",
- "{0}: {1}": "{0}: {1}"
+ "{0}: {1}": "{0}: {1}",
+ "AXI bus error during periodic scan": "Periyodik tarama sırasında AXI bus hatası",
+ "Take the lock before starting a periodic scan": "Periyodik taramayı başlatmadan önce kilidi alın",
+ "This link has no periodic scan": "Bu bağlantıda periyodik tarama yok",
+ "Timeout waiting for periodic sample": "Periyodik örnek beklenirken zaman aşımı",
+ "Write {0} · {1}": "Yazıldı {0} · {1}"
 }

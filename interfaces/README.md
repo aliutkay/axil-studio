@@ -95,6 +95,9 @@ yanıtlar ve olayları her an gönderebilir:
 | `write` | `offset` / `addr`, `value`; `quiet` | — |
 | `batch` | `ops`: `[{"op": "read"\|"write", "offset"\|"addr", "value"}]`; `quiet` | Okunanlar listesi (yazmalar için `null`) |
 | `read_until` | `offset` / `addr`, `mask`, `value`, `max` (≤ 4096) | `(kelime & mask) == value` olan ilk kelimeye kadar okunanlar (FIFO boşaltma) |
+| `read_burst` | `offset` / `addr`, `count` (≤ 0xFFFFFF), `inc` (varsayılan `true`), `quiet` (varsayılan `true`) | Tek hexbus burst'üyle (`A<adres>R<adet>`) okunan `count` kelime: ardışık adresler (`inc`) ya da aynı adres (FIFO) |
+| `periodic_start` | `addrs` (1–16 mutlak adres ya da `{"offset"}`), `period` (FPGA saat çevrimi, ≥ 2) | FPGA (hbauto) adresleri kendiliğinden her `period` çevrimde okur; değerler `periodic` olayıyla gelir. Önce `lock` gerekir. Başka herhangi bir erişim taramayı durdurur (`periodic_stopped` olayı) |
+| `periodic_stop` | — | Periyodik taramayı durdurur (`unlock` ve bağlantının kopması da durdurur) |
 | `lock` / `unlock` | — | Bağlantıyı tutar: Debug Bridge'in canlı izlemesi durur, Bağlan ve register paneli kilitlenir; başka arayüzlerin istekleri `busy` alır. Arayüzün bağlantısı koparsa kilit kendiliğinden kalkar |
 | `ip` | — | Güncel IP bilgisi |
 | `settings_get` / `settings_set` | `values` (JSON nesnesi; `null` anahtarı siler), isteğe bağlı `ip` | Bu IP örneği (ya da `ip` ile aynı arayüzü kullanan bir eşi) için projede saklanan değerler (ör. ACLK, 4 telli çift) |
@@ -112,7 +115,9 @@ Hata kodları: `not_connected` (Debug Bridge karta bağlı değil), `busy` (bağ
 `unknown_op`, `bad_token`, `no_session`.
 
 Olaylar: `connection` (`connected`, `port`), `ip` (IP'nin adresi ya da haritası değişti), `ip_removed`, `theme`
-(AXIL Studio'nun renkleri; arayüz kendini buna göre boyayabilir), `raise` (pencereyi öne getir), `closing`.
+(AXIL Studio'nun renkleri; arayüz kendini buna göre boyayabilir), `raise` (pencereyi öne getir), `closing`,
+`periodic` (`samples`: `[[adres, değer], ...]`, periyodik taramanın değerleri), `periodic_stopped` (tarama başka bir
+erişimle durdu), `periodic_error` (taramada AXI hatası; tarama durdu).
 
 ## Python istemcisi
 
@@ -130,7 +135,17 @@ try:
     ...                                          # uzun bir test
 finally:
     client.unlock()
+words = client.read_burst(addr=0x41000400, count=256)        # tek burst: 256 ardışık kelime
+client.lock()
+client.periodic_start([0x41000110, 0x4100003C], period=500_000,
+                      on_sample=lambda addr, value: print(hex(addr), hex(value)))
+...
+client.periodic_stop()
+client.unlock()
 ```
+
+`periodic` olayları `on_event`'e gitmez: `periodic_start(..., on_sample=...)` geri çağrısına (okuyucu iş parçacığında)
+ya da `client.periodic_q` kuyruğuna gelir.
 
 Çağrılar yanıt gelene kadar bekler ve birden çok iş parçacığından kullanılabilir. Arayüz penceresi açılmadan gelen
 olaylar `on_event` atanınca teslim edilir. `Link(client)` mutlak adreslerle `read(addr)` / `write(addr, value)`
