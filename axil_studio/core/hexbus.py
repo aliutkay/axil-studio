@@ -72,6 +72,10 @@ class HexbusLink:
         self._periodic_cb = None
         self._periodic_err_cb = None
         self._periodic_addr = 0
+        # hbauto in the bridge: None = not known yet, True / False after the first burst.
+        # A bridge built before hbauto answers `R<count>` with one word and ignores `S`.
+        self.hbauto = None
+        self.probe_s = 0.25     # wait for the 2nd burst word before calling the bridge old
 
     # ------------------------------------------------------------ connection
     @property
@@ -103,6 +107,7 @@ class HexbusLink:
     def open(self, port, baud):
         self.close()
         self._cur_addr = None
+        self.hbauto = None
         self._reset_rx()
         if port == SIM_PORT:
             self.ser = SimulatedHexbus()
@@ -117,6 +122,7 @@ class HexbusLink:
         """Use an already opened pyserial-like object (e.g. a simulator)."""
         self.close()
         self._cur_addr = None
+        self.hbauto = None
         self._reset_rx()
         self.ser = ser
         self._start_reader()
@@ -378,6 +384,9 @@ class HexbusLink:
         When `inc=True` (default), the FPGA auto-increments the address by +4
         after each beat (e.g., reading 256 words of cmd_seq D-mem in one shot).
         When `inc=False`, the same address is read `count` times (e.g., a FIFO).
+
+        The first burst of a connection probes the bridge (`self.hbauto`); a bridge
+        without hbauto is then read one word at a time, so the result is the same.
         """
         n = int(count)
         if n <= 0:
@@ -387,29 +396,60 @@ class HexbusLink:
         if n > 0xFFFFFF:
             raise ValueError("burst count must be <= 0xFFFFFF")
         aligned = addr & 0xFFFFFFFC
+        with self._lock:
+            if self.hbauto is None:
+                head = self._probe_burst(aligned, inc)
+                rest = n - len(head)
+                nxt = (aligned + 4 * len(head)) & 0xFFFFFFFF if inc else aligned
+                if rest <= 0:
+                    return head[:n]
+                return head + (self.read_burst(nxt, rest, inc) if rest > 1 else [self.read(nxt)])
+            if not self.hbauto:
+                return [self.read((aligned + 4 * i) & 0xFFFFFFFF if inc else aligned) for i in range(n)]
+            return self._burst(aligned, n, inc)
+
+    def _burst(self, aligned, n, inc, probe=False):
         target = aligned if inc else (aligned | 1)
         what = tr("read of 0x{0:08X}").format(aligned)
-        with self._lock:
-            self._stop_periodic_locked()
-            need_addr = inc or (self._cur_addr != target)
-            prefix = f"A{target:x}" if need_addr else ""
-            cmd = f"{prefix}R{n:x}\n"
-            label = f"{prefix}R{n:x}"
-            expected = n + (1 if need_addr else 0)
-            try:
-                tokens = self._transact(
-                    cmd, expected, what,
-                    log_text=label, drain_on_error=True, per_token_timeout=True,
-                )
-            except HexbusError:
-                self._cur_addr = None
-                raise
-            data_tokens = tokens[1:] if need_addr else tokens
-            if (need_addr and tokens[0][0] != "A") or any(t[0] != "R" for t in data_tokens):
-                self._cur_addr = None
-                raise HexbusError(tr("Unexpected response {0}").format(tokens))
-            self._cur_addr = None if inc else target
-            return [t[1] for t in data_tokens]
+        self._stop_periodic_locked()
+        need_addr = inc or (self._cur_addr != target)
+        prefix = f"A{target:x}" if need_addr else ""
+        cmd = f"{prefix}R{n:x}\n"
+        label = f"{prefix}R{n:x}"
+        expected = n + (1 if need_addr else 0)
+        try:
+            # probe: wait for the address and the first word; the second one decides
+            tokens = self._transact(
+                cmd, expected - 1 if probe else expected, what,
+                log_text=label, drain_on_error=True, per_token_timeout=True,
+            )
+            if probe:
+                try:
+                    tokens.append(self._rx.get(timeout=self.probe_s))
+                except queue.Empty:
+                    tokens.append(None)
+        except HexbusError:
+            self._cur_addr = None
+            raise
+        if probe and tokens[-1] is None:
+            tokens.pop()
+        data_tokens = tokens[1:] if need_addr else tokens
+        if (need_addr and tokens[0][0] != "A") or any(t[0] != "R" for t in data_tokens):
+            self._cur_addr = None
+            raise HexbusError(tr("Unexpected response {0}").format(tokens))
+        self._cur_addr = None if inc else target
+        return [t[1] for t in data_tokens]
+
+    def _probe_burst(self, aligned, inc):
+        """Read 2 words with `R2`: hbauto answers both, an older bridge only the first
+        (it takes the count as the data of a single read). Sets `self.hbauto`."""
+        vals = self._burst(aligned, 2, inc, probe=True)
+        self.hbauto = len(vals) == 2
+        if not self.hbauto:
+            self._cur_addr = None      # the old bridge moved its address on its own
+            if not self.quiet:
+                self.log_cb("RX", "hexbus: no hbauto in the bridge (burst read word by word, no periodic scan)")
+        return vals
 
     def read_range(self, start_addr, end_addr):
         """Auto-incrementing burst read from `start_addr` through `end_addr`
@@ -438,6 +478,10 @@ class HexbusLink:
         if not (2 <= period <= 0xFFFFFFFF):
             raise ValueError("period_clks must be in 2..0xFFFFFFFF")
         with self._lock:
+            if self.hbauto is None and self.ser is not None and self._running:
+                self.read_burst(addr_list[0], 2, inc=False)    # probe the bridge
+            if self.hbauto is False:
+                raise HexbusError(tr("The FPGA hexbus bridge has no hbauto (periodic scan)"))
             if self.ser is None:
                 raise HexbusError(tr("Not connected"))
             if not self._running:
@@ -549,7 +593,10 @@ class SimulatedHexbus:
     UART_BASE = 0x60001000   # axiluart_phy model, TX looped back to RX
     SIM_CLK_HZ = 50_000_000
 
-    def __init__(self):
+    def __init__(self, hbauto=True):
+        # hbauto=False models a bridge built before hbauto (checked against that RTL):
+        # `R<count>` reads one word, `S...` is ignored without an answer.
+        self.hbauto = hbauto
         self._out = bytearray()
         self._lock = threading.Lock()
         self._mem = {}
@@ -641,6 +688,8 @@ class SimulatedHexbus:
         self._scan_active = False
         self._scan_addr_loaded = False
         if cmd == "S":
+            if not self.hbauto:
+                return
             if word == 0:
                 self._scan_list.clear()
             elif word == 1:
@@ -668,7 +717,7 @@ class SimulatedHexbus:
             if self._inc:
                 self._addr = (self._addr + 4) & 0xFFFFFFFC
         elif cmd == "R":
-            count = word if word > 1 else 1
+            count = word if word > 1 and self.hbauto else 1
             parts = []
             if self._newaddr:
                 parts.append(f"A{self._addr | (0 if self._inc else 1):08x}")

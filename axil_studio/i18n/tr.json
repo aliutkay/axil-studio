@@ -1157,5 +1157,6 @@
  "Take the lock before starting a periodic scan": "Periyodik taramayı başlatmadan önce kilidi alın",
  "This link has no periodic scan": "Bu bağlantıda periyodik tarama yok",
  "Timeout waiting for periodic sample": "Periyodik örnek beklenirken zaman aşımı",
- "Write {0} · {1}": "Yazıldı {0} · {1}"
+ "Write {0} · {1}": "Yazıldı {0} · {1}",
+ "The FPGA hexbus bridge has no hbauto (periodic scan)": "FPGA hexbus köprüsünde hbauto (periyodik tarama) yok"
 }

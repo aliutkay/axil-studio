@@ -540,3 +540,39 @@ def test_hbauto_rtl_end_to_end(tmp_path):
         ("R", 0xD00000FF),
         ("E", None),
     ]
+
+
+def test_bridge_without_hbauto_is_detected_and_read_word_by_word():
+    """An FPGA built before hbauto: R<count> gives one word, S is ignored. The link
+    finds out on the first burst and keeps working (word by word, no periodic scan)."""
+    sim = H.SimulatedHexbus(hbauto=False)
+    for i in range(8):
+        sim._mem[0x400 + 4 * i] = 0x1000 + i
+    link = H.HexbusLink(timeout=0.5)
+    link.probe_s = 0.1
+    link.attach(sim)
+    try:
+        assert link.hbauto is None
+        assert link.read_burst(0x400, 8) == [0x1000 + i for i in range(8)]
+        assert link.hbauto is False
+        assert link.read_burst(0x404, 3, inc=False) == [0x1001] * 3
+        out, _ = H.run_batch(link, [("read", 0x400 + 4 * i, 0) for i in range(4)] + [("write", 0x500, 7), ("read", 0x500, 0)])
+        assert out == [0x1000, 0x1001, 0x1002, 0x1003, None, 7]
+        with pytest.raises(H.HexbusError):
+            link.start_periodic([0x400], 1000)
+        assert not link.periodic_active
+        assert link.read(0x408) == 0x1002
+    finally:
+        link.close()
+
+
+def test_hbauto_bridge_is_detected_on_first_burst():
+    link = H.HexbusLink(timeout=0.5)
+    link.attach(H.SimulatedHexbus())
+    try:
+        link.start_periodic([0x10], 1_000_000)           # probes first, then scans
+        assert link.hbauto is True and link.periodic_active
+        link.stop_periodic()
+        assert link.read_burst(0x400, 5) == [link.read(0x400 + 4 * i) for i in range(5)]
+    finally:
+        link.close()
