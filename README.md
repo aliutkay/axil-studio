@@ -420,12 +420,26 @@ Komut sıralayıcı alt sistemlerin arayüzü (`interfaces/cmd_seq/`). Başlıkt
     **Bus** (adrese ya da register + ofsete yaz / oku), **Registerlar** (atama, `+= −= &= |= ^= <<= >>=`, D-mem),
     **Zamanlama** (bekle, *her n çevrimde* — TMR + WAITT ile kaymayan periyot, zamanlayıcı), **Sıralayıcı**
     (SNAP, SEV, WFE, IRQ, FENCE, NOP), **Alt programlar** (alt program / çağır / geri dön), **Gelişmiş**
-    (tek assembler satırı, not). Karşılaştırmalar işaretli ve işaretsiz: `= ≠ < ≥ > ≤`.
-  - **Proje** blokları adres haritasından gelir: bu sıralayıcının altındaki her IP için register yazma, bit alanı
-    ayarlama (oku-değiştir-yaz, diğer bitler korunur), register / alan okuma (registera ya da D-mem'e), *alan = değer
-    olana kadar bekle* ve *eğer alan = değer ise*. Register ve alan menüleri IP'nin register haritasından
-    (salt okunur registerlar yazma bloklarında çıkmaz), alan değerleri değer açıklamalarından (enum) seçilir.
-    Adres haritası değişince palet ve menüler güncellenir.
+    (tek assembler satırı, not, karşılaştır, *bayrak ise git*, LOOP). Karşılaştırmalar işaretli ve işaretsiz:
+    `= ≠ < ≥ > ≤`.
+  - **Proje** blokları adres haritasından gelir. Soldaki listede *Proje*'nin altında sıralayıcının altındaki register'lı
+    IP'ler sıralanır; birine tıklanınca palet o IP'nin bloklarını gösterir: her register için başlık (ofset, erişim)
+    ve yaz / oku / D-mem'e oku blokları, her bit alanı için alan ayarla (oku-değiştir-yaz, diğer bitler korunur),
+    alan oku, *alan = değer olana kadar bekle* ve *eğer alan = değer ise*. Değerler register map'teki reset
+    değeriyle ve veri tipiyle gelir. Bloktaki register / alan menüsü düz bir listedir: bloğun IP'sinin
+    registerları (alanlar register başlıkları altında, bit aralığı ve tipiyle), başka IP'ler *Diğer IP* altında.
+    Salt okunur registerlar yazma bloklarında çıkmaz. Adres haritası değişince palet ve menüler güncellenir.
+  - **Veri tipleri:** sayı girişlerinin yanındaki küçük etiket (`hex ▾`, `bin ▾`, `uint ▾` …) tipi gösterir;
+    tıklanınca hex, işaretsiz / işaretli ondalık, binary, octal, boolean, ASCII, Q sabit nokta ve (değer
+    açıklaması varsa) enum seçilir. Varsayılan tip register map'teki alanın tipidir (yoksa 1 bit boolean,
+    diğerleri hex); register olmayan girişler her yazımı kabul eder (`10`, `0x0A`, `0b1010`). Tip değişince sayı
+    yeni tipte yeniden yazılır; alana sığmayan değer hata olarak işaretlenir. Alan değeri menüsü enum
+    değerlerini o anki tipte gösterir.
+  - **Programı bloklara çevirme:** *Program → bloklar* Program sekmesindeki programı, *Aç…* ise bir `.s` / `.asm`
+    dosyasını bloklara çevirir. Döngüler (LDI + LOOP → *n kez tekrarla*, TMR / WAITT → *her n çevrimde*,
+    JMP → *sürekli*), eğer / değilse, olduğu sürece, alan ayarla / oku / bekle / eğer kalıpları, CALL hedefleri
+    (alt programlar) ve `.equ` sabitleri tanınır; tanınmayan satırlar *asm* bloğu olarak kalır. Sonuç yeniden
+    üretilip karşılaştırılır; alttaki mesaj komutların aynı olup olmadığını söyler.
   - Sağda **üretilen program** (her bloğun metni yorum olarak) anında derlenir; hatalı blok kırmızı çerçeveyle
     işaretlenir, listedeki hataya tıklanınca bloğa gidilir. *Program başladığında* bloğuna bağlı olmayan bloklar
     soluk görünür ve programa girmez. R14 / R15 blokların geçici registerlarıdır; döngü sayaçları *otomatik* iken

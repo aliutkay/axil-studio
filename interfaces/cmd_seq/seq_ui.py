@@ -138,6 +138,8 @@ class SeqWindow(QWidget):
         self.blocks = blocks_ui.BlocksTab()
         self.blocks.to_program.connect(self.from_blocks)
         self.blocks.path_changed.connect(lambda p: self._remember(blocks=p or None))
+        self.blocks.want_program.connect(self.to_blocks)
+        self.blocks.message.connect(self.say)
         self.tabs.addTab(self.blocks, tr("Blocks"))
         self.program_page = self._build_program_tab()
         self.tabs.addTab(self.program_page, tr("Program"))
@@ -754,6 +756,17 @@ class SeqWindow(QWidget):
         self.blocks.canvas.set_active(bid)
 
     # ================================================================ block editor
+    def to_blocks(self):
+        """The program editor's program -> the block editor (asm2blocks)."""
+        text = self.editor.toPlainText()
+        if not text.strip():
+            self.say(tr("The program editor is empty"))
+            return
+        base_dir = os.path.dirname(self.path) if self.path else os.getcwd()
+        stem = os.path.splitext(self.path)[0] if self.path else ""
+        if self.blocks.convert_text(text, base_dir, stem + ".seqblocks.json" if stem else ""):
+            self.tabs.setCurrentWidget(self.blocks)
+
     def from_blocks(self, run=False):
         """The block editor's program into the program editor; assemble it (and load and run)."""
         gen = self.blocks.prog

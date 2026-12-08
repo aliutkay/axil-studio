@@ -16,6 +16,7 @@ import json
 import re
 
 import seq_core as S
+import valfmt as V
 
 FORMAT = "cmd_seq-blocks"
 VERSION = 1
@@ -48,6 +49,11 @@ EQ_OPS = [("=", "eq"), ("≠", "ne")]
 ALU_OPS = [("+=", "ADD"), ("−=", "SUB"), ("&=", "AND"), ("|=", "OR"), ("^=", "XOR"), ("<<=", "SHL"), (">>=", "SHR")]
 ALU_LABEL = {k: v for v, k in ALU_OPS}
 EVENTS = [(str(i), str(i)) for i in range(8)]
+# BR conditions (the "go to … if" block): (label, code)
+FLAGS = [("always", "AL"), ("zero (=)", "Z"), ("not zero (≠)", "NZ"), ("less (<)", "LT"), ("greater or equal (≥)", "GE"),
+         ("bus error", "ERR"), ("lower (< unsigned)", "LO"), ("higher or same (≥ unsigned)", "HS"),
+         ("negative", "MI"), ("not negative", "PL")]
+FLAG_LABEL = {k: v for v, k in FLAGS}
 
 
 class Spec:
@@ -155,6 +161,12 @@ _spec("sub", "subs", "hat", "subroutine {name}", {"name": "name"}, {"name": "my_
 _spec("call", "subs", "stack", "call {name}", {"name": "name"}, {"name": "my_sub"}, "CALL (4 levels)")
 _spec("ret", "subs", "cap", "return", tip="RET")
 
+_spec("cmp", "more", "stack", "compare {a} with {b}", {"a": "val", "b": "val"}, {"a": "R1", "b": "0"},
+      "CMP: sets the flags for 'go to … if'")
+_spec("brf", "more", "stack", "go to {name} if {flag}", {"name": "name", "flag": "flag"}, {"name": "here", "flag": "Z"},
+      "BR: conditional jump to a label block, after 'compare' or an operation")
+_spec("loopr", "more", "stack", "{reg} − 1, go to {name} if not 0", {"reg": "reg", "name": "name"},
+      {"reg": "R4", "name": "here"}, "LOOP: the register minus 1; jumps to the label block while it is not 0")
 _spec("asm", "more", "stack", "asm {text}", {"text": "text"}, {"text": "NOP"}, "One assembler line")
 _spec("note", "more", "stack", "note {text}", {"text": "text"}, {"text": "…"}, "A comment in the program")
 
@@ -330,6 +342,8 @@ def display(b, key):
         return CMP_LABEL.get(v, v)
     if t == "alu":
         return ALU_LABEL.get(v, v)
+    if t == "flag":
+        return FLAG_LABEL.get(v, v)
     return v
 
 
@@ -359,19 +373,28 @@ class Field:
         self.width = int(d.get("width", 1))
         self.desc = d.get("desc", "")
         self.mask = ((1 << self.width) - 1) << self.lsb
+        self.fmt = str(d.get("fmt", "") or "")  # data type of the register map ("" = auto)
         self.values = []                        # [(name, int)] from the value meanings
         for v in d.get("values", []):
             label = (v.get("write") or v.get("read") or "").strip()
             if label:
                 self.values.append((label, int(str(v["value"]), 0)))
+        self.meanings = {v: name for name, v in self.values}
 
-    def value_of(self, text):
-        """The int of a field value: a number or the name of one of its value meanings."""
-        n = num(text)
-        if n is not None:
-            return n
-        t = str(text).strip().lower()
-        return next((v for name, v in self.values if name.lower() == t), None)
+    @property
+    def default_fmt(self):
+        """The data type its values are shown in: the register map's, else enum when the field
+        has value meanings, else auto (bool for 1 bit, hex)."""
+        if self.fmt:
+            return self.fmt
+        return "enum" if self.values else V.join(*V.split("", self.width))
+
+    def value_of(self, text, fmt=None):
+        """The int of a field value typed in a data type (default: the field's), or None."""
+        try:
+            return V.parse_value(text, self.width, fmt or self.default_fmt, self.meanings)
+        except V.FmtError:
+            return None
 
 
 class Register:
@@ -381,6 +404,7 @@ class Register:
         self.offset = int(str(d["offset"]), 0)
         self.access = str(d.get("access", "RW")).upper()
         self.desc = d.get("desc", "")
+        self.reset = int(str(d.get("reset", 0)), 0) & 0xFFFFFFFF
         self.addr = (inst.base + self.offset) & 0xFFFFFFFF
         self.sym = sym
         self.fields = [Field(f) for f in d.get("fields", [])]
@@ -388,6 +412,24 @@ class Register:
     @property
     def key(self):
         return f"{self.inst.name}.{self.name}"
+
+    def reset_text(self):
+        """The reset value in the register's data type (default of the write blocks)."""
+        w = self.whole
+        return V.format_value(self.reset, 32, self.default_fmt, w.meanings if w else None)
+
+    def field_reset_text(self, f):
+        return V.format_value((self.reset >> f.lsb) & ((1 << f.width) - 1), f.width, f.default_fmt, f.meanings)
+
+    @property
+    def whole(self):
+        """The field that is the whole register (32 bits at bit 0), if any."""
+        return next((f for f in self.fields if f.lsb == 0 and f.width == 32), None)
+
+    @property
+    def default_fmt(self):
+        f = self.whole
+        return f.default_fmt if f else "hex"
 
     @property
     def writable(self):
@@ -456,6 +498,97 @@ class ProjectMap:
         return ""
 
 
+# ---------------------------------------------------------------- data types of value inputs
+M32 = 0xFFFFFFFF
+NAME_EXPR = re.compile(r"[A-Za-z_]\w*(\s*[+\-]\s*\w+)*")
+
+
+def is_typed(b, key):
+    """Value inputs with a data type: values, field values and the value of a constant."""
+    t = b.spec.slots.get(key)
+    return t in ("val", "fval") or (b.kind == "const" and key == "num")
+
+
+def fmt_key(key):
+    return f"{key}:fmt"
+
+
+def slot_type(b, key, pmap=None):
+    """(data type, width, meanings, default type) of a value input. The type is the one chosen
+    in the block, else the register map's (field values; a register written whole), else None:
+    any number notation."""
+    explicit = b.params.get(fmt_key(key)) or None
+    if b.spec.slots.get(key) == "fval" and pmap is not None:
+        rf = pmap.fields.get(b.params.get("field", ""))
+        if rf:
+            f = rf[1]
+            return explicit or f.default_fmt, f.width, f.meanings, f.default_fmt
+    if b.kind == "p_write" and key == "val" and pmap is not None:
+        r = pmap.registers.get(b.params.get("addr", ""))
+        if r:
+            w = r.whole
+            return explicit or r.default_fmt, 32, (w.meanings if w else None), r.default_fmt
+    return explicit, 32, None, None
+
+
+def parse_auto(text):
+    """A number in any notation (decimal, 0x, 0b, 0o; negative): unsigned 32-bit, else None."""
+    s = str(text).strip().replace("_", "").lower()
+    m = re.fullmatch(r"(-?)(0x[0-9a-f]+|0b[01]+|0o[0-7]+|\d+)", s)
+    if not m:
+        return None
+    v = int(m.group(2), 0) * (-1 if m.group(1) else 1)
+    if not -(1 << 31) <= v <= M32:
+        return None
+    return v & M32
+
+
+def literal_value(b, key, pmap=None, names=()):
+    """(value, error) of a value input: (int, None) for a number in the input's data type,
+    (None, None) for a register or a name, (None, FmtError) for a number that does not fit."""
+    v = str(b.params.get(key, "")).strip()
+    if not v or is_reg(v) or v in names:
+        return None, None
+    fmt, width, meanings, _ = slot_type(b, key, pmap)
+    if meanings:
+        low = v.lower()
+        for n, name in meanings.items():
+            if name.strip().lower() == low:
+                return n, None
+    if fmt is None:
+        n = parse_auto(v)
+        if n is not None:
+            return n, None
+        if not V.is_literal(v):
+            return None, None
+        fmt = "udec"
+    try:
+        return V.parse_value(v, width, fmt, meanings), None
+    except V.FmtError as exc:
+        if V.is_literal(v) or not NAME_EXPR.fullmatch(v):
+            return None, exc
+        return None, None                       # a name of the assembler (address map, .equ)
+
+
+def set_type(b, key, fmt, pmap=None, names=()):
+    """Choose the data type of a value input (None: back to the default); a number is
+    rewritten in the new type."""
+    n, _err = literal_value(b, key, pmap, names)
+    if fmt:
+        b.params[fmt_key(key)] = fmt
+    else:
+        b.params.pop(fmt_key(key), None)
+    if n is not None:
+        new, width, meanings, _ = slot_type(b, key, pmap)
+        b.params[key] = V.format_value(n, width, new, meanings) if new else str(n)
+
+
+def type_label(b, key, pmap=None):
+    """Short name of the data type an input shows ("" when it takes any notation)."""
+    fmt, width, _m, _d = slot_type(b, key, pmap)
+    return V.label(fmt, width) if fmt else ""
+
+
 # ---------------------------------------------------------------- code generation
 class GenError(Exception):
     pass
@@ -483,13 +616,24 @@ class Program:
 
 
 class _Gen:
-    def __init__(self, ws, pmap):
+    def __init__(self, ws, pmap, syms=None):
         self.ws, self.pmap = ws, pmap or ProjectMap()
+        self.syms = dict(syms or {})
         self.out = Program()
         self.n_label = 0
         self.user_regs = self._used_registers()
         self.free = [r for r in reversed(USER_REGS) if r not in self.user_regs]
         self.depth_base = 0
+        blocks = list(ws.blocks())
+        self.consts = {}
+        for b in blocks:
+            if b.kind == "const":
+                n, _e = literal_value(b, "num", self.pmap, self.syms)
+                if n is None:
+                    n = self.syms.get(str(b.params.get("num", "")).strip())
+                self.consts[str(b.params.get("name", "")).strip()] = n
+        self.names = set(self.syms) | set(self.consts)
+        self.taken = self.names | {str(b.params.get("name", "")).strip() for b in blocks if b.kind in ("label", "sub")}
 
     # ---- helpers
     def _used_registers(self):
@@ -504,8 +648,21 @@ class _Gen:
         return used
 
     def label(self, hint="L"):
-        self.n_label += 1
-        return f"_{hint}{self.n_label}"
+        while True:
+            self.n_label += 1
+            name = f"_{hint}{self.n_label}"
+            if name not in self.taken:
+                return name
+
+    def known(self, text):
+        """The int of a number or a name (.equ constant, address map), else None."""
+        t = str(text).strip()
+        n = parse_auto(t)
+        if n is not None:
+            return n
+        if t in self.consts:
+            return self.consts[t]
+        return self.syms.get(t)
 
     def emit(self, text, b=None, indent=True):
         self.out.lines.append((("        " if indent else "") + text, b.id if b is not None else None))
@@ -529,10 +686,18 @@ class _Gen:
         return v
 
     def value(self, b, key):
-        """A value operand: Rn, a number or a name (expression)."""
+        """A value operand: Rn, a number (in the input's data type) or a name (expression)."""
         v = self.p(b, key)
         if is_reg(v):
             return v.upper()
+        if is_typed(b, key):
+            n, e = literal_value(b, key, self.pmap, self.names)
+            if e is not None:
+                self.err(b, e.args[0], *e.args[1:])
+            if n is not None:
+                if re.fullmatch(r"\d+", v) and int(v) == n:
+                    return v                     # a plain decimal stays as it was typed
+                return f"0x{n:X}" if n > 9 else str(n)
         if not re.fullmatch(r"[\w\s+\-]+", v):
             self.err(b, "not a number, name or register: '{0}'", v)
         return v
@@ -547,7 +712,7 @@ class _Gen:
 
     def dref(self, b, key):
         v = self.p(b, key).replace(" ", "")
-        if not re.fullmatch(r"(\w+|\w+\+[Rr]\d+|[Rr]\d+\+\w+)", v):
+        if not re.fullmatch(r"[\w+\-]+", v) or v.startswith(("+", "-")) or v.endswith(("+", "-")):
             self.err(b, "D-mem index expected (n, Rx or n+Rx), got '{0}'", v)
         return f"D[{v.upper() if is_reg(v) else v}]"
 
@@ -607,16 +772,21 @@ class _Gen:
             self.err(b, "unknown comparison '{0}'", op)
         return op
 
+    def field_value(self, b, f):
+        """The int of the field value input (in its data type), or None for a register / name."""
+        self.p(b, "fval")
+        n, e = literal_value(b, "fval", self.pmap, self.names)
+        if e is not None:
+            self.err(b, e.args[0], *e.args[1:])
+        return n
+
     def field_test(self, b):
         """R15 = register & mask, compared with the value in place: returns the comparison."""
         r, f = self.field(b)
         self.emit(f"RD    {TMP_B}, {r.operand()}", b)
         self.emit(f"AND   {TMP_B}, 0x{f.mask:08X}", b)
-        raw = self.p(b, "fval")
-        v = f.value_of(raw)
+        v = self.field_value(b, f)
         if v is not None:
-            if not 0 <= v < (1 << f.width):
-                self.err(b, "{0} does not fit in {1} ({2} bit)", raw, f.name, f.width)
             self.emit(f"CMP   {TMP_B}, 0x{(v << f.lsb) & 0xFFFFFFFF:08X}", b)
         else:
             src = self.value(b, "fval")
@@ -650,7 +820,7 @@ class _Gen:
             cnt = self.counter(b, depth)
             n = self.value(b, "n")
             end, top = self.label("end"), self.label("rep")
-            nv = num(n)
+            nv = None if is_reg(n) else self.known(n)
             if nv is not None and nv <= 0:
                 self.emit("; repeat 0 times: skipped", b)
                 return
@@ -710,14 +880,11 @@ class _Gen:
             self.emit(f"WR    {r.operand()}, {src}", b)
         elif k == "p_setf":
             r, f = self.field(b)
-            raw = self.p(b, "fval")
-            v = f.value_of(raw)
+            v = self.field_value(b, f)
             self.emit(f"RD    {TMP_A}, {r.operand()}", b)
             if f.width < 32:
                 self.emit(f"AND   {TMP_A}, 0x{~f.mask & 0xFFFFFFFF:08X}", b)
             if v is not None:
-                if not 0 <= v < (1 << f.width):
-                    self.err(b, "{0} does not fit in {1} ({2} bit)", raw, f.name, f.width)
                 if f.width < 32:
                     if v:
                         self.emit(f"OR    {TMP_A}, 0x{(v << f.lsb) & 0xFFFFFFFF:08X}", b)
@@ -811,6 +978,16 @@ class _Gen:
             self.emit(f"CALL  {name}", b)
         elif k == "ret":
             self.emit("RET", b)
+        elif k == "cmp":
+            a = self.to_reg(b, "a", TMP_A)
+            self.emit(f"CMP   {a}, {self.value(b, 'b')}", b)
+        elif k == "brf":
+            flag = str(b.params.get("flag", "AL"))
+            if flag not in FLAG_LABEL:
+                self.err(b, "unknown condition '{0}'", flag)
+            self.emit(f"BR    {flag}, {self.name(b, 'name')}", b)
+        elif k == "loopr":
+            self.emit(f"LOOP  {self.reg(b, 'reg')}, {self.name(b, 'name')}", b)
         elif k == "asm":
             text = str(b.params.get("text", "")).strip()
             if text:
@@ -845,7 +1022,10 @@ class _Gen:
         consts = [b for s in scripts for blk in s.blocks for b in blk.walk() if b.kind == "const"]
         for b in consts:
             try:
-                self.emit(f".equ {self.name(b, 'name')} {self.value(b, 'num')}", b, indent=False)
+                v = self.value(b, "num")
+                if is_reg(v):
+                    self.err(b, "not a number, name or register: '{0}'", v)
+                self.emit(f".equ {self.name(b, 'name')} {v}", b, indent=False)
             except GenError as exc:
                 self.out.errors.append(exc.args[0])
         if not mains:
@@ -865,43 +1045,57 @@ class _Gen:
             body = s.blocks[1:]
             self.stack(body, 0)
             self.depth_base += self.max_depth(body)
-            if not body or not body[-1].spec.is_cap:
+            last = next((b for b in reversed(body) if b.kind != "note"), None)
+            if last is None or not last.spec.is_cap:
                 self.emit("END" if hat.kind == "start" else "RET", hat)
         return self.out
 
 
-def generate(ws, pmap=None):
-    """Workspace -> Program (assembler text, line -> block, errors)."""
-    return _Gen(ws, pmap).run()
+def generate(ws, pmap=None, syms=None):
+    """Workspace -> Program (assembler text, line -> block, errors). syms: the assembler's
+    names of the address map (they are not read as numbers of a data type)."""
+    return _Gen(ws, pmap, syms).run()
 
 
 # ---------------------------------------------------------------- palette
-def palette(pmap):
-    """[(category, [Block | ("header", text)])]: the blocks of the palette. The project category
-    has a group per IP under this sequencer, preset to its registers."""
+def project_blocks(pmap, inst_name=None):
+    """The palette of one IP under the sequencer (default: the first with registers): for each
+    register its write / read blocks, for each bit field its set / read / wait / if blocks; the
+    values preset to the reset values in the register map's data types.
+    Items: Block, ("header", text) or ("sub", text, tooltip)."""
+    insts = [i for i in (pmap.instances if pmap else []) if i.registers]
+    inst = next((i for i in insts if i.name == inst_name), insts[0] if insts else None)
+    if inst is None:
+        return [("header", "No IP with registers under this sequencer in the address map")]
+    items = [("header", f"{inst.name}  ·  0x{inst.base:08X}" + (f"  ·  {inst.ip}" if inst.ip else ""))]
+    for r in inst.registers:
+        items.append(("sub", f"{r.name}   +0x{r.offset:02X}   {r.access}", r.desc))
+        if r.writable:
+            items.append(Block("p_write", {"addr": r.key, "val": r.reset_text()}))
+        if r.readable:
+            items.append(Block("p_read", {"addr": r.key}))
+            items.append(Block("p_readd", {"addr": r.key}))
+        for f in r.fields:
+            if f is r.whole:
+                continue
+            key = f"{r.key}.{f.name}"
+            if r.writable:
+                items.append(Block("p_setf", {"field": key, "fval": r.field_reset_text(f)}))
+            if r.readable:
+                one = V.format_value(1, f.width, f.default_fmt, f.meanings)
+                items.append(Block("p_getf", {"field": key}))
+                items.append(Block("p_waitf", {"field": key, "fval": one}))
+                items.append(Block("p_iff", {"field": key, "fval": one}))
+    return items
+
+
+def palette(pmap, inst_name=None):
+    """[(category, [Block | header])]: the blocks of the palette; the project category holds
+    the blocks of one IP (project_blocks)."""
     out = []
     for cat, _title, _col in CATEGORIES:
-        items = []
         if cat == "project":
-            for inst in (pmap.instances if pmap else []):
-                if not inst.registers:
-                    continue
-                items.append(("header", f"{inst.name}  ·  0x{inst.base:08X}" + (f"  ·  {inst.ip}" if inst.ip else "")))
-                w, r = pmap.first(inst, "addr", True), pmap.first(inst, "addr", False)
-                fw, fr = pmap.first(inst, "field", True), pmap.first(inst, "field", False)
-                if w:
-                    items.append(Block("p_write", {"addr": w}))
-                if fw:
-                    items.append(Block("p_setf", {"field": fw}))
-                if r:
-                    items.append(Block("p_read", {"addr": r}))
-                    items.append(Block("p_readd", {"addr": r}))
-                if fr:
-                    items.append(Block("p_getf", {"field": fr}))
-                    items.append(Block("p_waitf", {"field": fr}))
-                    items.append(Block("p_iff", {"field": fr}))
-            if not items:
-                items.append(("header", "No IP with registers under this sequencer in the address map"))
+            items = project_blocks(pmap, inst_name)
         else:
             items = [Block(k) for k in PALETTE_ORDER if SPECS[k].cat == cat and not k.startswith("p_")]
         out.append((cat, items))

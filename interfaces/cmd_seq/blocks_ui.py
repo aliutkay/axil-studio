@@ -17,10 +17,12 @@ from PySide6.QtWidgets import (QCompleter, QFileDialog, QGraphicsItem, QGraphics
                                QGraphicsView, QLineEdit, QListWidget, QListWidgetItem, QMenu, QMessageBox,
                                QPlainTextEdit, QSplitter, QVBoxLayout, QWidget)
 
+import asm2blocks as C
 import blocks as B
 import look
 import seq_core as S
 import seqasm as A
+import valfmt as V
 from look import tr
 
 MIME = "application/x-cmdseq-blocks"
@@ -28,11 +30,14 @@ PAD, ROW, SLOT, GAP = 9, 38, 24, 6
 NX, NW, NH = 14, 16, 5                 # notch: x, width, depth
 ARM, FOOT, MOUTH, HAT = 16, 20, 26, 18
 SNAP_DIST = 34
-MENU_SLOTS = ("reg", "creg", "cmp", "eq", "alu", "ev", "addr", "field", "fval")
+MENU_SLOTS = ("reg", "creg", "cmp", "eq", "alu", "ev", "addr", "field", "flag")
 FILTER = "cmd_seq block program (*.seqblocks.json);;All files (*)"
+OPEN_FILTER = "Block program or assembler program (*.seqblocks.json *.s *.asm);;All files (*)"
 
 # the dragged stack (drags never leave this process)
 DRAG = {}
+# the project map of the open sequencer (inputs show the data types of its register map)
+CTX = {"pmap": None, "names": set()}
 
 
 def block_font():
@@ -66,14 +71,22 @@ class Layout:
         t = b.spec.slots.get(key)
         if t == "creg" and v == B.AUTO:
             return tr("auto")
-        if t == "fval":
-            rf = DRAG.get("pmap_fields", {}).get(b.params.get("field", ""))
-            n = B.num(v)
-            if rf and n is not None:
-                name = next((nm for nm, val in rf[1].values if val == n), None)
-                if name:
-                    return f"{v} ({name})"
         return v or " "
+
+    @staticmethod
+    def tag_text(b, key):
+        """The data type tag of a value input ("" for a register or a name)."""
+        if not B.is_typed(b, key):
+            return ""
+        v = str(b.params.get(key, "")).strip()
+        if B.is_reg(v) or v in CTX["names"]:
+            return ""
+        n, _e = B.literal_value(b, key, CTX["pmap"], CTX["names"])
+        if n is None and v and not _e and not V.is_literal(v):
+            fmt = B.slot_type(b, key, CTX["pmap"])[0]
+            if fmt != "enum":
+                return ""                                 # a name of the assembler
+        return B.type_label(b, key, CTX["pmap"]) or " "      # any notation: only the ▾
 
     def row(self, b, text):
         segs, x = [], PAD
@@ -83,16 +96,25 @@ class Layout:
                 key = m.group(1)
                 t = self.slot_text(b, key)
                 menu = b.spec.slots.get(key) in MENU_SLOTS
-                w = self.text_w(t) + (26 if menu else 16)
-                segs.append(("slot", x, w, t, key))
+                tag = self.tag_text(b, key)
+                tw = (self.text_w(tag) * 0.85 + 18 if tag.strip() else 16) if tag else 0
+                w = self.text_w(t) + (26 if menu else 16) + tw
+                segs.append(("slot", x, w, t, key, (tag, tw) if tag else None))
                 x += w + GAP
             else:
                 t = part.strip()
                 if t:
                     w = self.text_w(t)
-                    segs.append(("text", x, w, t, None))
+                    segs.append(("text", x, w, t, None, None))
                     x += w + GAP
         return segs, x - GAP + PAD
+
+    def stack_w(self, blocks):
+        w = 0
+        for b in blocks:
+            g = self.measure(b)
+            w = max(w, g.w, *[ARM + self.stack_w(inner) for _y, _h, inner in g.mouths] or [0])
+        return w
 
     def stack_h(self, blocks):
         return sum(self.measure(b).h for b in blocks)
@@ -210,9 +232,12 @@ class BlockItem(QGraphicsItem):
             painter.setPen(QPen(dark, 1))
         painter.drawPath(self.path)
         painter.setFont(self.font)
+        small = QFont(self.font)
+        small.setPointSizeF(self.font.pointSizeF() * 0.8)
+        small.setWeight(QFont.Weight.Normal)
         for y, h, segs in self.geo.rows:
             cy = y + h / 2
-            for kind, x, w, text, key in segs:
+            for kind, x, w, text, key, tag in segs:
                 if kind == "text":
                     painter.setPen(QColor("white"))
                     painter.drawText(QRectF(x, y, w + 2, h), Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft, text)
@@ -230,22 +255,36 @@ class BlockItem(QGraphicsItem):
                     painter.setBrush(QColor("white"))
                     painter.setPen(QPen(dark, 1))
                     painter.drawRoundedRect(r, SLOT / 2, SLOT / 2)
+                    tw = tag[1] if tag else 0
                     painter.setPen(QColor("#1E2733"))
-                    painter.drawText(r, Qt.AlignmentFlag.AlignCenter, text)
+                    painter.drawText(r.adjusted(0, 0, -tw, 0), Qt.AlignmentFlag.AlignCenter, text)
+                if tag:
+                    tr_ = QRectF(r.right() - tag[1] - 2, r.top() + 3, tag[1] - 1, r.height() - 6)
+                    painter.setBrush(QColor(self.color.lighter(160)))
+                    painter.setPen(Qt.PenStyle.NoPen)
+                    painter.drawRoundedRect(tr_, 4, 4)
+                    painter.setPen(dark.darker(150))
+                    painter.setFont(small)
+                    painter.drawText(tr_, Qt.AlignmentFlag.AlignCenter, (tag[0] + " ▾").strip())
+                    painter.setFont(self.font)
 
     def slot_rect(self, key):
         for y, h, segs in self.geo.rows:
-            for kind, x, w, _t, k in segs:
+            for kind, x, w, _t, k, tag in segs:
                 if kind == "slot" and k == key:
-                    return QRectF(x, y + h / 2 - SLOT / 2, w, SLOT)
+                    return QRectF(x, y + h / 2 - SLOT / 2, w - (tag[1] if tag else 0), SLOT)
         return None
 
     def slot_at(self, pos):
+        """(input, part) under a point: part "tag" on the data type tag, else "value"."""
         for y, h, segs in self.geo.rows:
-            for kind, x, w, _t, key in segs:
-                if kind == "slot" and QRectF(x, y + h / 2 - SLOT / 2, w, SLOT).contains(pos):
-                    return key
-        return None
+            for kind, x, w, _t, key, tag in segs:
+                r = QRectF(x, y + h / 2 - SLOT / 2, w, SLOT)
+                if kind == "slot" and r.contains(pos):
+                    if tag and pos.x() >= r.right() - tag[1] - 2:
+                        return key, "tag"
+                    return key, "value"
+        return None, None
 
 
 def draw_stack(scene, layout, blocks, x, y, font, items=None, targets=None, lst=None, opacity=1.0):
@@ -431,8 +470,10 @@ class Canvas(QGraphicsView):
         if self._press:
             it, _p0, sp = self._press
             self._press = None
-            key = it.slot_at(it.mapFromScene(sp))
-            if key:
+            key, part = it.slot_at(it.mapFromScene(sp))
+            if key and part == "tag":
+                self.edit_type(it.block, key)
+            elif key:
                 self.edit_slot(it.block, key)
             return
         if self._pan is not None:
@@ -583,7 +624,7 @@ class Canvas(QGraphicsView):
             return
         rect = it.slot_rect(key)
         vr = self.mapFromScene(it.mapToScene(rect)).boundingRect()
-        if kind in MENU_SLOTS:
+        if kind in MENU_SLOTS or (kind == "fval" and self.owner.has_value_menu(b)):
             menu = self.owner.slot_menu(b, key, self)
             if menu is None:
                 return
@@ -595,6 +636,29 @@ class Canvas(QGraphicsView):
                 self.set_param(b, key, act.data())
             return
         self.text_editor(b, key, vr)
+
+    def edit_type(self, b, key):
+        it = self.items_.get(b.id)
+        if it is None:
+            return
+        rect = it.slot_rect(key)
+        vr = self.mapFromScene(it.mapToScene(rect)).boundingRect()
+        menu = self.owner.type_menu(b, key, self)
+        act = menu.exec(self.viewport().mapToGlobal(vr.bottomRight()))
+        if act is not None and act.data() is not None:
+            B.set_type(b, key, act.data() or None, CTX["pmap"], CTX["names"])
+            self.render()
+            self.changed.emit()
+
+    def arrange(self):
+        """Scripts side by side from the left (after a conversion)."""
+        layout = Layout(QFontMetricsF(self.font_))
+        x = 40
+        for s in self.ws.scripts:
+            s.x, s.y = x, 40
+            x += layout.stack_w(s.blocks) + 70
+        self.render()
+        self.show_blocks()
 
     def text_editor(self, b, key, vr):
         self._close_editor()
@@ -725,8 +789,15 @@ class Palette(QGraphicsView):
             y += 30
             for item in items:
                 if isinstance(item, tuple):
-                    h = QGraphicsSimpleTextItem(tr(item[1]))
-                    h.setBrush(muted)
+                    sub = item[0] == "sub"
+                    h = QGraphicsSimpleTextItem(item[1] if sub else tr(item[1]))
+                    h.setBrush(look.color("text") if sub else muted)
+                    if sub:
+                        f = QFont(self.font_)
+                        f.setBold(True)
+                        h.setFont(f)
+                        if len(item) > 2 and item[2]:
+                            h.setToolTip(item[2])
                     h.setPos(14, y + 4)
                     self.scene_.addItem(h)
                     y += 26
@@ -799,6 +870,8 @@ class BlocksTab(QWidget):
     """The Blocks tab: toolbar, categories, palette, canvas and the generated program."""
     to_program = Signal(bool)          # True: load and run as well
     path_changed = Signal(str)
+    want_program = Signal()            # convert the program editor's text (convert_text)
+    message = Signal(str)
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -810,6 +883,7 @@ class BlocksTab(QWidget):
         self.modified = False
         self.prog = None
         self.asm_ok = False
+        self.inst = None                   # IP whose blocks the palette shows
 
         lay = QVBoxLayout(self)
         lay.setContentsMargins(12, 12, 12, 12)
@@ -825,20 +899,18 @@ class BlocksTab(QWidget):
             look.button(tr("Save"), None, self.save), look.button(tr("Save as…"), "ghost", self.save_as), 12,
             look.button("↶", "ghost", self.undo, tr("Undo (Ctrl+Z)")),
             look.button("↷", "ghost", self.redo, tr("Redo (Ctrl+Shift+Z)")), 12,
+            look.button(tr("Program → blocks"), None, self.want_program.emit,
+                        tr("Turn the program of the Program tab into blocks")), 12,
             self.btn_send, self.btn_run, "stretch", self.file_lbl, stretch=False))
 
         split = QSplitter(Qt.Orientation.Horizontal)
         self.cats = QListWidget()
-        self.cats.setFixedWidth(130)
-        for cat, title, color in B.CATEGORIES:
-            it = QListWidgetItem(dot_icon(color), tr(title))
-            it.setData(Qt.ItemDataRole.UserRole, cat)
-            self.cats.addItem(it)
+        self.cats.setFixedWidth(150)
         self.canvas = Canvas(self)
         self.palette = Palette(self.canvas)
         self.palette.setMinimumWidth(240)
-        self.cats.currentItemChanged.connect(
-            lambda it, _p: it and self.palette.scroll_to(it.data(Qt.ItemDataRole.UserRole)))
+        self._fill_categories()
+        self.cats.itemClicked.connect(self._category_clicked)
         split.addWidget(self.cats)
         split.addWidget(self.palette)
         split.addWidget(self.canvas)
@@ -859,7 +931,7 @@ class BlocksTab(QWidget):
         rl.addWidget(self.err_list)
         split.addWidget(right)
         split.setStretchFactor(2, 1)
-        split.setSizes([130, 300, 640, 330])
+        split.setSizes([150, 320, 620, 330])
         lay.addWidget(split, 1)
         self.canvas.changed.connect(self._changed)
         QShortcut(QKeySequence.StandardKey.Undo, self, self.undo)
@@ -873,10 +945,52 @@ class BlocksTab(QWidget):
     def set_map(self, entries, own):
         self.pmap = B.ProjectMap(entries, own)
         self.syms = S.symbols(entries)
-        DRAG["pmap_fields"] = self.pmap.fields
-        self.palette.fill(B.palette(self.pmap))
+        self._update_ctx()
+        if self.inst not in [i.name for i in self.pmap.instances]:
+            self.inst = None
+        self._fill_categories()
+        self.palette.fill(B.palette(self.pmap, self.inst))
         self.canvas.render()
         self.regenerate()
+
+    def _update_ctx(self):
+        consts = {str(b.params.get("name", "")).strip() for b in self.canvas.ws.blocks() if b.kind == "const"}
+        CTX["pmap"], CTX["names"] = self.pmap, set(self.syms) | consts
+
+    # ---- categories and the IPs of the project
+    def _fill_categories(self):
+        """Categories, and under Project one row per IP under the sequencer: a click shows that
+        IP's register and bit field blocks in the palette."""
+        self.cats.clear()
+        for cat, title, color in B.CATEGORIES:
+            it = QListWidgetItem(dot_icon(color), tr(title))
+            it.setData(Qt.ItemDataRole.UserRole, ("cat", cat))
+            self.cats.addItem(it)
+            if cat == "project":
+                insts = [i for i in self.pmap.instances if i.registers]
+                cur = self.inst or (insts[0].name if insts else None)
+                for inst in insts:
+                    sub = QListWidgetItem(("    ▸ " if inst.name == cur else "       ") + inst.name)
+                    sub.setData(Qt.ItemDataRole.UserRole, ("ip", inst.name))
+                    sub.setToolTip(f"{inst.name} · 0x{inst.base:08X}" + (f" · {inst.ip}" if inst.ip else ""))
+                    f = sub.font()
+                    f.setBold(inst.name == cur)
+                    sub.setFont(f)
+                    self.cats.addItem(sub)
+
+    def _category_clicked(self, it):
+        kind, name = it.data(Qt.ItemDataRole.UserRole)
+        if kind == "ip":
+            self.show_ip(name)
+        else:
+            self.palette.scroll_to(name)
+
+    def show_ip(self, name):
+        """The palette shows the blocks of one IP."""
+        self.inst = name
+        self.palette.fill(B.palette(self.pmap, name))
+        self._fill_categories()
+        self.palette.scroll_to("project")
 
     def set_sizes(self, imem_aw, dmem_aw):
         self.imem_aw, self.dmem_aw = imem_aw, dmem_aw
@@ -929,43 +1043,100 @@ class BlocksTab(QWidget):
             for label, ev in B.EVENTS:
                 add(menu, label, ev)
         elif t in ("addr", "field"):
-            write = b.kind in ("p_write", "p_setf")
-            for inst in self.pmap.instances:
-                if not inst.registers:
-                    continue
-                sub = menu.addMenu(inst.name)
-                for r in inst.registers:
-                    if not (r.writable if write else r.readable):
-                        continue
-                    text = f"{r.name}    0x{r.offset:02X} {r.access}"
-                    if t == "addr":
-                        a = add(sub, text, r.key)
-                        a.setToolTip(r.desc)
-                    elif r.fields:
-                        fsub = sub.addMenu(text)
-                        for f in r.fields:
-                            bits = f"[{f.lsb + f.width - 1}:{f.lsb}]" if f.width > 1 else f"[{f.lsb}]"
-                            add(fsub, f"{f.name}  {bits}", f"{r.key}.{f.name}")
-            if menu.isEmpty():
-                a = menu.addAction(tr("No IP with registers under this sequencer in the address map"))
-                a.setEnabled(False)
+            self._register_menu(menu, b, t, add)
+        elif t == "flag":
+            for label, code in B.FLAGS:
+                add(menu, f"{code:<4} {tr(label)}", code)
         elif t == "fval":
             rf = self.pmap.fields.get(b.params.get("field", ""))
             if rf:
                 _r, f = rf
+                fmt, width, meanings, _d = B.slot_type(b, "fval", self.pmap)
                 for name, v in f.values:
-                    add(menu, f"{name}  = {v}", str(v))
-                if f.width == 1 and not f.values:
-                    add(menu, "0", "0")
-                    add(menu, "1", "1")
-                if not menu.isEmpty():
-                    menu.addSeparator()
+                    text = V.format_value(v, width, fmt, meanings)
+                    act = add(menu, f"{name}  = {v}", text)
+                    act.setChecked(B.literal_value(b, "fval", self.pmap, CTX["names"])[0] == v)
+                menu.addSeparator()
             a = menu.addAction(tr("Type a value…"))
             a.setData("__text__")
         return menu
 
+    def _register_menu(self, menu, b, t, add):
+        """Registers (or bit fields, grouped by register) of the block's IP; the other IPs
+        under "Other IP"."""
+        write = b.kind in ("p_write", "p_setf")
+        cur = str(b.params.get("addr" if t == "addr" else "field", ""))
+        insts = [i for i in self.pmap.instances if i.registers]
+        own = next((i for i in insts if cur.split(".")[0] == i.name), insts[0] if insts else None)
+
+        def fill(m, inst):
+            for r in inst.registers:
+                if not (r.writable if write else r.readable):
+                    continue
+                if t == "addr":
+                    act = add(m, f"{r.name}    +0x{r.offset:02X}  {r.access}", r.key)
+                    act.setToolTip(r.desc)
+                    continue
+                fields = [f for f in r.fields if f is not r.whole]
+                if not fields:
+                    continue
+                m.addSection(f"{r.name}  +0x{r.offset:02X}")
+                for f in fields:
+                    bits = f"[{f.lsb + f.width - 1}:{f.lsb}]" if f.width > 1 else f"[{f.lsb}]"
+                    act = add(m, f"{f.name}  {bits}  {V.label(f.default_fmt, f.width)}", f"{r.key}.{f.name}")
+                    act.setToolTip(f.desc)
+        if own is None:
+            a = menu.addAction(tr("No IP with registers under this sequencer in the address map"))
+            a.setEnabled(False)
+            return
+        menu.addSection(own.name)
+        fill(menu, own)
+        others = [i for i in insts if i is not own]
+        if others:
+            menu.addSeparator()
+            sub = menu.addMenu(tr("Other IP"))
+            for inst in others:
+                fill(sub.addMenu(inst.name), inst)
+
+    def has_value_menu(self, b):
+        rf = self.pmap.fields.get(b.params.get("field", ""))
+        return bool(rf and rf[1].values)
+
+    def type_menu(self, b, key, parent):
+        """Data types of a value input; the register map's type is the default."""
+        menu = QMenu(parent)
+        fmt, width, _m, default = B.slot_type(b, key, self.pmap)
+        explicit = b.params.get(B.fmt_key(key))
+        if default:
+            a = menu.addAction(tr("Register map: {0}").format(V.label(default, width)))
+        else:
+            a = menu.addAction(tr("Any notation (decimal, 0x, 0b)"))
+        a.setData("")
+        a.setCheckable(True)
+        a.setChecked(not explicit)
+        menu.addSeparator()
+        for base, label in V.FORMATS:
+            if base == "enum" and not (_m or {}):
+                continue
+            if base in ("ufix", "sfix"):
+                sub = menu.addMenu(tr(label))
+                for frac in range(1, width - (1 if base == "sfix" else 0)):
+                    q = V.join(base, frac)
+                    act = sub.addAction(V.label(q, width))
+                    act.setData(q)
+                    act.setCheckable(True)
+                    act.setChecked(explicit == q)
+                continue
+            act = menu.addAction(f"{V.SHORT[base]:<6} {tr(label)}")
+            act.setData(base)
+            act.setCheckable(True)
+            act.setChecked(explicit == base)
+        return menu
+
     # ---- workspace and history
     def set_workspace(self, ws, modified=True):
+        self.canvas.ws = ws
+        self._update_ctx()
         self.canvas.set_workspace(ws)
         self.history, self.hpos = [ws.dumps()], 0
         self.modified = modified
@@ -1000,7 +1171,8 @@ class BlocksTab(QWidget):
 
     def regenerate(self):
         """Blocks -> program text; assemble it to check it (errors marked on the blocks)."""
-        self.prog = B.generate(self.canvas.ws, self.pmap)
+        self._update_ctx()
+        self.prog = B.generate(self.canvas.ws, self.pmap, self.syms)
         self.code.setPlainText(self.prog.text)
         errs = self.prog.messages(tr)
         self.asm_ok = False
@@ -1042,9 +1214,45 @@ class BlocksTab(QWidget):
     def open(self):
         if not self.confirm_discard():
             return
-        path, _ = QFileDialog.getOpenFileName(self, tr("Open block program"), os.path.dirname(self.path or ""), tr(FILTER))
-        if path:
+        path, _ = QFileDialog.getOpenFileName(self, tr("Open block program"), os.path.dirname(self.path or ""),
+                                              tr(OPEN_FILTER))
+        if not path:
+            return
+        if path.endswith(".json"):
             self.open_path(path)
+            return
+        try:
+            with open(path, encoding="utf-8") as fh:
+                text = fh.read()
+        except OSError as exc:
+            QMessageBox.critical(self, tr("Blocks"), tr("Cannot read {0}: {1}").format(path, exc.strerror))
+            return
+        self.convert_text(text, os.path.dirname(path), os.path.splitext(path)[0] + ".seqblocks.json", ask=False)
+
+    def convert_text(self, text, base_dir=".", suggested="", ask=True):
+        """An assembler program -> blocks (asm2blocks). The result is checked by generating the
+        program again; the message says whether the instructions are the same."""
+        if ask and not self.confirm_discard():
+            return False
+        try:
+            res = C.convert(text, self.pmap, self.syms, self.imem_aw, self.dmem_aw, base_dir)
+        except C.ConvertError as exc:
+            QMessageBox.warning(self, tr("Blocks"), tr("The program does not assemble, it cannot be turned into blocks:\n{0}").format(exc))
+            return False
+        self.path = ""
+        self.set_workspace(res.ws, modified=True)
+        self.canvas.arrange()
+        self.suggested = suggested
+        if res.identical:
+            msg = tr("Turned into blocks: {0} instructions, the blocks make the same instructions").format(res.n_orig)
+        else:
+            msg = tr("Turned into blocks: the blocks make {0} instructions, the program has {1}; check the result").format(
+                res.n_new, res.n_orig)
+        if res.raw:
+            msg += " · " + tr("{0} lines kept as asm blocks").format(res.raw)
+        self.status.setText(msg)
+        self.message.emit(msg)
+        return res
 
     def open_path(self, path, quiet=False):
         try:
@@ -1074,7 +1282,8 @@ class BlocksTab(QWidget):
         return True
 
     def save_as(self):
-        path, _ = QFileDialog.getSaveFileName(self, tr("Save block program"), self.path or "program.seqblocks.json", tr(FILTER))
+        path, _ = QFileDialog.getSaveFileName(self, tr("Save block program"),
+                                              self.path or getattr(self, "suggested", "") or "program.seqblocks.json", tr(FILTER))
         if not path:
             return False
         self.path = path

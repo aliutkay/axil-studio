@@ -238,7 +238,13 @@ def test_interface_texts_are_translated():
     for spec in blocks.SPECS.values():
         keys |= {r for r in spec.rows if r} | ({spec.tip} if spec.tip else set())
     keys |= {t for _, t, _ in blocks.CATEGORIES} | {lbl for lbl, _ in blocks.CMP_OPS}
-    keys |= {"add", "subtract", "and", "or", "xor", "shift left", "shift right", blocks_ui.FILTER}
+    keys |= {"add", "subtract", "and", "or", "xor", "shift left", "shift right", blocks_ui.FILTER,
+             blocks_ui.OPEN_FILTER}
+    # data types and the messages of their values; branch flags
+    import valfmt
+    keys |= {lbl for _, lbl in valfmt.FORMATS} | {lbl for lbl, _ in blocks.FLAGS}
+    with open(os.path.join(IFACE, "valfmt.py"), encoding="utf-8") as fh:
+        keys |= set(re.findall(r'FmtError\("((?:[^"\\]|\\.)*)"', fh.read()))
     with open(os.path.join(IFACE, "blocks.py"), encoding="utf-8") as fh:
         gen = fh.read()
     keys |= set(re.findall(r'self\.err\(b, "((?:[^"\\]|\\.)*)"', gen))

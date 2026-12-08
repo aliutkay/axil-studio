@@ -81,10 +81,21 @@ def test_palette_has_project_blocks_per_ip():
     pal = dict(B.palette(PMAP))
     proj = pal["project"]
     assert proj[0][0] == "header" and "DEV" in proj[0][1]
-    kinds = [b.kind for b in proj if isinstance(b, B.Block)]
-    assert kinds == ["p_write", "p_setf", "p_read", "p_readd", "p_getf", "p_waitf", "p_iff"]
-    assert next(b for b in proj if isinstance(b, B.Block) and b.kind == "p_write").params["addr"] == "DEV.CTRL"
-    assert next(b for b in proj if isinstance(b, B.Block) and b.kind == "p_waitf").params["field"] == "DEV.CTRL.EN"
+    # one section per register, with its blocks and the blocks of each of its bit fields
+    subs = [it[1].split()[0] for it in proj if isinstance(it, tuple) and it[0] == "sub"]
+    assert subs == ["CTRL", "STAT", "DATA"]
+    blocks = [b for b in proj if isinstance(b, B.Block)]
+    fld = ["p_setf", "p_getf", "p_waitf", "p_iff"]
+    assert [b.kind for b in blocks] == (["p_write", "p_read", "p_readd"] + fld * 3
+                                        + ["p_read", "p_readd", "p_getf", "p_waitf", "p_iff"]
+                                        + ["p_write", "p_read", "p_readd"])
+    assert blocks[0].params == {"addr": "DEV.CTRL", "val": "0x00000000"}     # reset value, register type
+    setf = {b.params["field"]: b.params["fval"] for b in blocks if b.kind == "p_setf"}
+    assert setf == {"DEV.CTRL.EN": "false", "DEV.CTRL.MODE": "off", "DEV.CTRL.DIV": "0x0000"}
+    assert next(b for b in blocks if b.kind == "p_waitf").params == {"field": "DEV.CTRL.EN", "op": "eq", "fval": "true"}
+    # the palette of another IP; an IP without registers has no blocks
+    pal2 = dict(B.palette(B.ProjectMap(ENTRIES, "nobody"), "OTHER"))
+    assert "OTHER" in pal2["project"][0][1]
     # every category has blocks and every block kind is in the palette
     shown = {b.kind for items in pal.values() for b in items if isinstance(b, B.Block)}
     assert shown == set(B.SPECS)
@@ -314,10 +325,14 @@ def test_tab_palette_canvas_and_history(qapp, tab, tmp_path):
     assert tab.asm_ok and not tab.canvas.items_[w.id].error
     # the input menus come from the address map
     menu = tab.slot_menu(w, "addr", tab)
-    dev = next(a.menu() for a in menu.actions() if a.text() == "DEV")
-    assert [a.data() for a in dev.actions()] == ["DEV.CTRL", "DEV.DATA"]          # STAT is read-only
+    assert [a.data() for a in menu.actions() if a.data()] == ["DEV.CTRL", "DEV.DATA"]   # STAT is read-only
+    fm = tab.slot_menu(B.Block("p_getf", {"field": "DEV.CTRL.EN"}), "field", tab)
+    assert [a.data() for a in fm.actions() if a.data()] == ["DEV.CTRL.EN", "DEV.CTRL.MODE", "DEV.CTRL.DIV",
+                                                            "DEV.STAT.READY"]
     f = B.Block("p_setf", {"field": "DEV.CTRL.MODE"})
-    assert [a.data() for a in tab.slot_menu(f, "fval", tab).actions() if a.data()][:2] == ["0", "5"]
+    assert [a.data() for a in tab.slot_menu(f, "fval", tab).actions() if a.data()][:2] == ["off", "fast"]
+    f.params["fval:fmt"] = "bin"
+    assert [a.data() for a in tab.slot_menu(f, "fval", tab).actions() if a.data()][:2] == ["0b000", "0b101"]
     assert "DEV_CTRL" in tab.completions(w, "val") and "R1" in tab.completions(w, "val")
     # undo / redo
     n = len(tab.history)
@@ -393,3 +408,75 @@ def test_window_load_and_run_from_blocks(qapp, seq_bridge, no_dialogs):
     assert w.last["status"].state == "PAUSED" and w.blocks.canvas.active is not None
     w.blocks.modified = False                    # else closing asks about the unsaved block program
     _dispose(qapp, w, c)
+
+
+def test_tab_data_types_ip_list_and_conversion(qapp, tab, monkeypatch):
+    import blocks_ui
+    # the type menu of a field value: the register map's type first, then every type
+    f = B.Block("p_setf", {"field": "DEV.CTRL.DIV", "fval": "0x0010"})
+    menu = tab.type_menu(f, "fval", tab)
+    acts = [a for a in menu.actions() if a.data() is not None]
+    assert acts[0].data() == "" and acts[0].isChecked() and "hex" in acts[0].text()
+    assert "bin" in [a.data() for a in acts] and "enum" not in [a.data() for a in acts]
+    B.set_type(f, "fval", "bin", tab.pmap)
+    assert f.params["fval"] == "0b0000_0000_0001_0000" and B.type_label(f, "fval", tab.pmap) == "bin"
+    assert "enum" in [a.data() for a in tab.type_menu(B.Block("p_setf", {"field": "DEV.CTRL.MODE"}), "fval", tab).actions()]
+    # the Project category lists the IPs; a click shows that IP's blocks
+    rows = [tab.cats.item(i).data(blocks_ui.Qt.ItemDataRole.UserRole) for i in range(tab.cats.count())]
+    assert ("ip", "DEV") in rows and ("ip", "ADC") not in rows                 # ADC has no registers
+    tab.set_map(ENTRIES + [dict(ENTRIES[1], name="DEV2", base=0x00040000)], "SEQ")
+    item = next(tab.cats.item(i) for i in range(tab.cats.count())
+                if tab.cats.item(i).data(blocks_ui.Qt.ItemDataRole.UserRole) == ("ip", "DEV2"))
+    tab._category_clicked(item)
+    assert tab.inst == "DEV2"
+    assert {i.block.params.get("addr") for i in tab.palette.items_ if i.block.kind == "p_write"} == {"DEV2.CTRL", "DEV2.DATA"}
+    # an assembler program into blocks
+    monkeypatch.setattr(tab, "confirm_discard", lambda: True)
+    warned = []
+    monkeypatch.setattr(blocks_ui.QMessageBox, "warning", lambda *a: warned.append(a[2]))
+    src = "start:\n    LDI R1, 3\nl:  ADD R2, R1\n    LOOP R1, l\n    END\n"
+    res = tab.convert_text(src)
+    assert res and res.identical and tab.modified and not tab.path
+    assert tab.asm_ok and "identical" not in tab.status.text() and "same instructions" in tab.status.text()
+    assert not warned and tab.convert_text("    BOGUS R1\n") is False and "BOGUS" in warned[0]
+
+
+def test_asm_to_blocks_round_trip():
+    import asm2blocks as C
+    ex = os.path.join(ROOT, "hdl", "cmd_seq", "sw", "examples")
+    files = [os.path.join(ex, f) for f in sorted(os.listdir(ex)) if f.endswith(".s")]
+    assert files
+    for path in files:
+        with open(path, encoding="utf-8") as fh:
+            res = C.convert(fh.read(), PMAP, SYMS, 9, 8, ex)
+        assert res.identical, path
+    # a generated program comes back as the same blocks, project blocks included
+    ws = program(blk("p_setf", field="DEV.CTRL.MODE", fval="fast"),
+                 blk("p_waitf", field="DEV.STAT.READY", op="eq", fval="1"),
+                 blk("repeat", n="4", body=[blk("p_write", addr="DEV.DATA", val="R1")]),
+                 blk("end"))
+    text = B.generate(ws, PMAP, SYMS).text
+    res = C.convert(text, PMAP, SYMS, 9, 8, ".")
+    assert res.identical and res.raw == 0
+    kinds = [b.kind for b in res.ws.scripts[0].blocks]
+    assert kinds == ["start", "p_setf", "p_waitf", "repeat", "end"]
+    with pytest.raises(C.ConvertError):
+        C.convert("    BOGUS\n", PMAP, SYMS, 9, 8, ".")
+
+
+def test_typed_values():
+    import valfmt as V
+    w = blk("p_write", addr="DEV.CTRL", val="0b1010")
+    assert B.literal_value(w, "val", PMAP) == (10, None)
+    B.set_type(w, "val", "udec", PMAP)
+    assert w.params["val"] == "10" and w.params["val:fmt"] == "udec"
+    B.set_type(w, "val", None, PMAP)
+    assert w.params["val"] == "0x0000000A" and "val:fmt" not in w.params
+    f = blk("p_setf", field="DEV.CTRL.MODE", fval="fast")
+    assert B.literal_value(f, "fval", PMAP)[0] == 5
+    big = blk("p_setf", field="DEV.CTRL.MODE", fval="9")
+    assert isinstance(B.literal_value(big, "fval", PMAP)[1], V.FmtError)
+    p = B.generate(program(big, blk("end")), PMAP, SYMS)
+    assert p.errors and "does not fit" in p.messages()[0][1]
+    assert V.format_value(0xA5, 8, "bin") == "0b1010_0101" and V.parse_value("-1", 8, "sdec") == 0xFF
+    assert V.format_value(0x0180, 16, "sfix8") == "1.5" and V.parse_value("1.5", 16, "ufix8") == 0x180
