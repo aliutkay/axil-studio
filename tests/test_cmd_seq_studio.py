@@ -176,7 +176,7 @@ def test_window_assemble_load_run_step(qapp, seq_bridge, no_dialogs):
     _wait(qapp, w)
     assert w.last["status"].state == "DONE" and w.last["regs"][1] == 5
     assert w.st_vals["state"].text() == "Done"
-    w.tabs.setCurrentIndex(2)
+    w.tabs.setCurrentWidget(w.dmem_page)
     _wait(qapp, w)
     assert w.dmem.item(3, 2).text() == "0x00000005"
     # step and run to a line
@@ -225,11 +225,24 @@ def test_window_reports_a_bad_load(qapp, seq_bridge, no_dialogs, monkeypatch):
 def test_interface_texts_are_translated():
     import json
     import re
-    with open(os.path.join(IFACE, "seq_ui.py"), encoding="utf-8") as fh:
-        src = fh.read()
+    src = ""
+    for name in ("seq_ui.py", "blocks_ui.py"):
+        with open(os.path.join(IFACE, name), encoding="utf-8") as fh:
+            src += fh.read()
     keys = set(re.findall(r'tr\("((?:[^"\\]|\\.)*)"\)', src))
     keys = {k.encode().decode("unicode_escape").encode("latin-1").decode("utf-8") for k in keys}
     keys |= {"Command sequencer", "Idle", "Running", "Paused", "Done", "Error", "Cancel"}
+    # the block editor: block texts, tips, categories, menus and the messages of the generator
+    import blocks
+    import blocks_ui
+    for spec in blocks.SPECS.values():
+        keys |= {r for r in spec.rows if r} | ({spec.tip} if spec.tip else set())
+    keys |= {t for _, t, _ in blocks.CATEGORIES} | {lbl for lbl, _ in blocks.CMP_OPS}
+    keys |= {"add", "subtract", "and", "or", "xor", "shift left", "shift right", blocks_ui.FILTER}
+    with open(os.path.join(IFACE, "blocks.py"), encoding="utf-8") as fh:
+        gen = fh.read()
+    keys |= set(re.findall(r'self\.err\(b, "((?:[^"\\]|\\.)*)"', gen))
+    keys |= set(re.findall(r'errors\.append\(\([^,]+, "((?:[^"\\]|\\.)*)"', gen))
     with open(os.path.join(IFACE, "texts_tr.json"), encoding="utf-8") as fh:
         tr_ = json.load(fh)
     assert sorted(keys - set(tr_)) == []

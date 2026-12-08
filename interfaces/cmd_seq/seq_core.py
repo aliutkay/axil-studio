@@ -68,19 +68,22 @@ def err_text(code):
     return ERR_TEXT.get(code, f"code {code}")
 
 
-def symbols(entries):
-    """Assembler symbols from AXIL Studio's address map (client.address_map()): the same names
-    as the assembler include file: <INST>_BASE, <INST>_<REG>, <INST>_<REG>_<FIELD>_SHIFT/_MASK."""
-    out = {}
+def offset_of(r):
+    return int(str(r["offset"]), 0)
+
+
+def _symbols(entries):
+    out, names = {}, {}
     for e in entries or []:
         n = c_name(e["name"])
         base = int(e["base"])
         out[f"{n}_BASE"] = base
-        for r in sorted(e.get("registers", []), key=lambda r: int(str(r["offset"]), 0)):
+        for r in sorted(e.get("registers", []), key=offset_of):
             rn = f"{n}_{c_name(r['name'])}"
             if rn in out:                                   # as in the include file: <INST>_REG_<REG>
                 rn = f"{n}_REG_{c_name(r['name'])}"
-            out[rn] = (base + int(str(r["offset"]), 0)) & 0xFFFFFFFF
+            names[(e["name"], r["name"])] = rn
+            out[rn] = (base + offset_of(r)) & 0xFFFFFFFF
             for f in r.get("fields", []):
                 lsb, width = int(f["lsb"]), int(f.get("width", 1))
                 if f["name"].upper() == r["name"].upper() and lsb == 0 and width == 32:
@@ -88,7 +91,18 @@ def symbols(entries):
                 fn = f"{rn}_{c_name(f['name'])}"
                 out[f"{fn}_SHIFT"] = lsb
                 out[f"{fn}_MASK"] = ((1 << width) - 1) << lsb
-    return out
+    return out, names
+
+
+def symbols(entries):
+    """Assembler symbols from AXIL Studio's address map (client.address_map()): the same names
+    as the assembler include file: <INST>_BASE, <INST>_<REG>, <INST>_<REG>_<FIELD>_SHIFT/_MASK."""
+    return _symbols(entries)[0]
+
+
+def register_names(entries):
+    """{(instance, register): assembler name of the register's address} (see symbols)."""
+    return _symbols(entries)[1]
 
 
 def assemble(src, imem_aw, dmem_aw, syms=None, base_dir="."):

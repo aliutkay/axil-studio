@@ -1,0 +1,395 @@
+"""cmd_seq block editor: the blocks, the project blocks made from the address map, the program
+generated from them (run on the reference model, hdl/cmd_seq/verif/seqmodel.py) and the Blocks
+tab of the cmd_seq interface."""
+
+import itertools
+import os
+import sys
+
+import pytest
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+IFACE = os.path.join(ROOT, "interfaces", "cmd_seq")
+sys.path.insert(0, IFACE)
+sys.path.insert(1, os.path.join(ROOT, "interfaces", "sdk"))
+sys.path.insert(2, os.path.join(ROOT, "hdl", "cmd_seq", "verif"))
+import blocks as B  # noqa: E402
+import seq_core as S  # noqa: E402
+import seqmodel as M  # noqa: E402
+from tests.test_cmd_seq_studio import seq_bridge  # noqa: E402,F401  (fixture)
+
+M32 = 0xFFFFFFFF
+
+# a sequencer SEQ with one IP under it (RAM of the model: IP select 1) and one beside it
+ENTRIES = [
+    {"name": "SEQ", "kind": "cmd_seq", "ip": "cmd_seq", "base": 0x00000000, "parent": "", "registers": [
+        {"name": "CTRL", "offset": "0x08", "access": "RW", "fields": []}]},
+    {"name": "DEV", "kind": "ip", "ip": "dev", "base": 0x00010000, "parent": "SEQ", "registers": [
+        {"name": "CTRL", "offset": "0x00", "access": "RW", "fields": [
+            {"name": "EN", "lsb": 0, "width": 1},
+            {"name": "MODE", "lsb": 4, "width": 3, "values": [
+                {"value": "0x0", "read": "off"}, {"value": "0x5", "write": "fast"}]},
+            {"name": "DIV", "lsb": 16, "width": 16}]},
+        {"name": "STAT", "offset": "0x04", "access": "RO", "fields": [{"name": "READY", "lsb": 2, "width": 1}]},
+        {"name": "DATA", "offset": "0x08", "access": "RW", "fields": []}]},
+    {"name": "ADC", "kind": "external", "ip": "", "base": 0x00020000, "parent": "SEQ", "registers": []},
+    {"name": "OTHER", "kind": "ip", "ip": "dev", "base": 0x00030000, "parent": "", "registers": [
+        {"name": "CTRL", "offset": "0x00", "access": "RW", "fields": []}]},
+]
+PMAP = B.ProjectMap(ENTRIES, "SEQ")
+SYMS = S.symbols(ENTRIES)
+
+
+def program(*blocks, subs=()):
+    ws = B.Workspace([B.Script(0, 0, [B.Block("start"), *blocks])])
+    for name, body in subs:
+        ws.scripts.append(B.Script(300, 0, [B.Block("sub", {"name": name}), *body]))
+    return ws
+
+
+def run(ws, ram=None, max_steps=100000):
+    prog_ = B.generate(ws, PMAP)
+    assert prog_.errors == [], prog_.messages()
+    prog, entry, _ = S.assemble(prog_.text, 9, 8, SYMS)
+    m = M.Seq(9, 8)
+    for i, v in (ram or {}).items():
+        m.bus.ram[1][i] = v
+    m.load(prog)
+    assert m.run(entry, max_steps=max_steps) == "DONE", prog_.text
+    return m
+
+
+def blk(kind, **params):
+    body = params.pop("body", [])
+    body2 = params.pop("body2", [])
+    return B.Block(kind, params, body, body2)
+
+
+# ---------------------------------------------------------------- project map
+def test_project_map_reaches_the_slaves_under_the_sequencer():
+    assert [i.name for i in PMAP.instances] == ["DEV", "ADC"]           # not SEQ itself, not OTHER
+    assert set(PMAP.registers) == {"DEV.CTRL", "DEV.STAT", "DEV.DATA"}
+    r, f = PMAP.fields["DEV.CTRL.MODE"]
+    assert r.addr == 0x00010000 and r.sym == "DEV_CTRL" and f.mask == 0x70
+    assert f.values == [("off", 0), ("fast", 5)] and f.value_of("FAST") == 5 and f.value_of("0b11") == 3
+    assert not PMAP.registers["DEV.STAT"].writable and PMAP.registers["DEV.STAT"].readable
+    # outside a project (no own entry): every IP but the sequencers
+    assert {i.name for i in B.ProjectMap(ENTRIES, "nobody").instances} == {"DEV", "ADC", "OTHER"}
+
+
+def test_palette_has_project_blocks_per_ip():
+    pal = dict(B.palette(PMAP))
+    proj = pal["project"]
+    assert proj[0][0] == "header" and "DEV" in proj[0][1]
+    kinds = [b.kind for b in proj if isinstance(b, B.Block)]
+    assert kinds == ["p_write", "p_setf", "p_read", "p_readd", "p_getf", "p_waitf", "p_iff"]
+    assert next(b for b in proj if isinstance(b, B.Block) and b.kind == "p_write").params["addr"] == "DEV.CTRL"
+    assert next(b for b in proj if isinstance(b, B.Block) and b.kind == "p_waitf").params["field"] == "DEV.CTRL.EN"
+    # every category has blocks and every block kind is in the palette
+    shown = {b.kind for items in pal.values() for b in items if isinstance(b, B.Block)}
+    assert shown == set(B.SPECS)
+    assert dict(B.palette(B.ProjectMap()))["project"][0][0] == "header"
+
+
+# ---------------------------------------------------------------- model
+def test_workspace_round_trip_and_editing():
+    ws = B.starter_workspace()
+    again = B.Workspace.loads(ws.dumps())
+    assert again.to_dict() == ws.to_dict()
+    main = ws.scripts[0].blocks
+    rep = main[2]
+    assert rep.kind == "repeat" and len(rep.body) == 2
+    # dragging the repeat block takes the blocks under it along
+    stack = ws.detach(rep.id)
+    assert [b.kind for b in stack] == ["repeat", "end"] and len(main) == 2
+    # a stack ending in a cap block cannot go in the middle; a hat never goes into a stack
+    assert not ws.can_insert(stack, main, 1)
+    assert ws.can_insert(stack, main, 2)
+    assert not ws.can_insert([B.Block("start")], main, 2)
+    assert not ws.can_insert([B.Block("wait")], main, 0)             # nothing above a hat
+    end = main + stack
+    assert not ws.can_insert([B.Block("wait")], end, len(end))       # nothing after END
+    assert ws.insert(stack, main, 2) and [b.kind for b in main] == ["start", "set", "repeat", "end"]
+    # delete one block: the blocks under it move up, the inner blocks go with it
+    ws.delete(rep.id)
+    assert [b.kind for b in main] == ["start", "set", "end"]
+    # a stack taken off whole leaves no empty script behind
+    ws.add_script([B.Block("wait")], 10, 10)
+    ws.detach(ws.scripts[1].blocks[0].id)
+    assert len(ws.scripts) == 1
+    with pytest.raises(ValueError):
+        B.Workspace.loads('{"format": "something else"}')
+
+
+def test_generated_program_shows_its_blocks():
+    ws = B.starter_workspace()
+    p = B.generate(ws, PMAP)
+    text = p.text
+    assert "; repeat 10 times" in text and "LOOP" in text and text.rstrip().endswith("END")
+    loop_line = next(i for i, (t, _) in enumerate(p.lines, 1) if "LOOP" in t)
+    assert p.block_of_line(loop_line) == ws.scripts[0].blocks[2].id
+    # loose scripts are not part of the program
+    ws.add_script([B.Block("snap")], 400, 0)
+    assert "SNAP" not in B.generate(ws, PMAP).text
+
+
+# ---------------------------------------------------------------- generated programs on the model
+def test_loops_and_registers():
+    m = run(program(
+        blk("set", reg="R1", val="0"), blk("set", reg="R2", val="3"),
+        blk("repeat", n="4", body=[blk("repeat", n="R2", body=[blk("alu", reg="R1", op="ADD", val="1")])]),
+        blk("std", d="0", val="R1"),
+        blk("repeat", n="R5", body=[blk("alu", reg="R1", op="ADD", val="100")]),      # R5 = 0: never
+        blk("repeat", n="0", body=[blk("alu", reg="R1", op="ADD", val="100")]),
+        blk("std", d="1", val="R1"),
+        blk("set", reg="R3", val="1"),
+        blk("while", a="R3", op="lt", b="1000", body=[blk("alu", reg="R3", op="SHL", val="1")]),
+        blk("std", d="2", val="R3"),
+        blk("set", reg="R4", val="50"),
+        blk("until", a="R4", op="le", b="7", body=[blk("alu", reg="R4", op="SUB", val="9")]),
+        blk("std", d="3", val="R4"),
+        blk("std", d="4", val="0x1234"),
+        blk("set", reg="R6", val="5"), blk("std", d="2+R6", val="R6"),
+        blk("ldd", reg="R7", d="7"), blk("alu", reg="R7", op="XOR", val="0xFF"), blk("std", d="8", val="R7")))
+    d = m.dmem[0]
+    assert d[0] == 12 and d[1] == 12 and d[2] == 1024 and d[3] == 5 and d[4] == 0x1234 and d[7] == 5 and d[8] == 0xFA
+
+
+OPS = [op for _, op in B.CMP_OPS]
+PY = {"eq": lambda a, b: a == b, "ne": lambda a, b: a != b,
+      "lt": lambda a, b: s32(a) < s32(b), "ge": lambda a, b: s32(a) >= s32(b),
+      "gt": lambda a, b: s32(a) > s32(b), "le": lambda a, b: s32(a) <= s32(b),
+      "lo": lambda a, b: a < b, "hs": lambda a, b: a >= b, "hi": lambda a, b: a > b, "ls": lambda a, b: a <= b}
+
+
+def s32(v):
+    return v - (1 << 32) if v & 0x80000000 else v
+
+
+def test_every_comparison_in_if_else():
+    values = [0, 1, 5, 0x7FFFFFFF, 0x80000000, M32]
+    cases = list(itertools.product(OPS, values, values))
+    blocks = [blk("set", reg="R2", val="0")]
+    for i, (op, a, b) in enumerate(cases):
+        blocks += [blk("set", reg="R1", val=hex(a)), blk("set", reg="R3", val=hex(b)),
+                   blk("ifelse", a="R1", op=op, b="R3" if i % 2 else hex(b),
+                       body=[blk("set", reg="R4", val="1")], body2=[blk("set", reg="R4", val="2")]),
+                   blk("set", reg="R5", val=str(i % 40)), blk("std", d="R5", val="R4")]
+        if i % 40 == 39 or i == len(cases) - 1:
+            # 40 comparisons fit in I-mem: check this batch, then start the next program
+            m = run(program(*blocks))
+            for j in range(i - i % 40, i + 1):
+                op_, a_, b_ = cases[j]
+                assert m.dmem[0][j % 40] == (1 if PY[op_](a_, b_) else 2), (op_, hex(a_), hex(b_))
+            blocks = [blk("set", reg="R2", val="0")]
+
+
+def test_if_and_constants_and_subroutines():
+    m = run(program(
+        blk("const", name="LIMIT", num="7"),
+        blk("set", reg="R1", val="LIMIT"),
+        blk("if", a="R1", op="eq", b="LIMIT", body=[blk("call", name="inc")]),
+        blk("if", a="LIMIT", op="gt", b="100", body=[blk("call", name="inc")]),
+        blk("std", d="0", val="R1"),
+        subs=[("inc", [blk("alu", reg="R1", op="ADD", val="1"),
+                       blk("repeat", n="2", body=[blk("alu", reg="R1", op="ADD", val="10")])])]))
+    assert m.dmem[0][0] == 28
+    # the subroutine's loop counter is not the caller's
+    m = run(program(
+        blk("set", reg="R1", val="0"),
+        blk("repeat", n="3", body=[blk("call", name="twice")]),
+        blk("std", d="0", val="R1"),
+        subs=[("twice", [blk("repeat", n="2", body=[blk("alu", reg="R1", op="ADD", val="1")])])]))
+    assert m.dmem[0][0] == 6
+
+
+def test_project_blocks_on_the_bus():
+    ram = {0: 0xABCD_0F0F, 1: 0b100}                 # DEV.CTRL, DEV.STAT (READY = 1)
+    m = run(program(
+        blk("p_setf", field="DEV.CTRL.MODE", fval="fast"),       # read-modify-write, other bits kept
+        blk("p_setf", field="DEV.CTRL.EN", fval="0"),
+        blk("set", reg="R2", val="0x1234"),
+        blk("p_setf", field="DEV.CTRL.DIV", fval="R2"),
+        blk("p_getf", reg="R3", field="DEV.CTRL.MODE"),
+        blk("std", d="0", val="R3"),
+        blk("p_waitf", field="DEV.STAT.READY", op="eq", fval="1"),
+        blk("p_iff", field="DEV.STAT.READY", op="ne", fval="0", body=[blk("p_write", addr="DEV.DATA", val="0x55")]),
+        blk("p_iff", field="DEV.CTRL.MODE", op="eq", fval="off", body=[blk("p_write", addr="DEV.DATA", val="0x66")]),
+        blk("p_read", addr="DEV.CTRL", reg="R4"), blk("std", d="1", val="R4"),
+        blk("p_readd", addr="DEV.DATA", d="2"),
+        blk("wr", addr="DEV_BASE+12", val="R4"),
+        blk("set", reg="R8", val="DEV_BASE"),
+        blk("rdr", base="R8", off="12", reg="R5"), blk("std", d="3", val="R5"),
+        blk("wrr", base="R8", off="16", val="7"), blk("rdd", addr="0x00010010", d="4")), ram)
+    ctrl = (0xABCD_0F0F & ~0x70 | 0x50) & ~1
+    ctrl = (ctrl & 0xFFFF) | (0x1234 << 16)
+    d = m.dmem[0]
+    assert m.bus.ram[1][0] == ctrl and d[0] == 5 and d[1] == ctrl
+    assert m.bus.ram[1][2] == 0x55 and d[2] == 0x55 and d[3] == ctrl and d[4] == 7
+
+
+def test_events_timing_and_end_blocks():
+    p = B.generate(program(blk("snap"), blk("sev", ev="3"), blk("irq"), blk("fence"), blk("nop"),
+                           blk("wait", val="10"), blk("note", text="hello"), blk("asm", text="NOP @5"),
+                           blk("kill", code="0x42")), PMAP)
+    assert p.errors == []
+    text = p.text
+    for line in ("SNAP", "SEV   3", "IRQ", "FENCE", "WAIT  10", "; hello", "NOP @5", "KILL  0x42"):
+        assert line in text, line
+    t = B.generate(program(blk("tmr", reg="R1"), blk("waitt", val="R1")), PMAP).text      # TMR is not modelled
+    assert "TMR   R1" in t and "WAITT R1" in t
+    assert not text.rstrip().endswith("END")                   # KILL ends the program
+    prog, _, _ = S.assemble(text, 9, 8, SYMS)
+    m = M.Seq(9, 8)
+    m.load(prog)
+    assert m.run() == "ERROR" and m.err_code == 0x42 and m.ev_count[3] == 1 and m.irq_stat & 4
+    p = B.generate(program(blk("every", n="1000", body=[blk("p_write", addr="DEV.DATA", val="R1")])), PMAP)
+    assert "TMR   R13" in p.text and "WAITT R13" in p.text and not p.text.rstrip().endswith("END")
+    p = B.generate(program(blk("label", name="top"), blk("goto", name="top")), PMAP)
+    assert "top:" in p.text and "JMP   top" in p.text
+
+
+def test_errors_point_at_their_blocks():
+    bad_reg = blk("set", reg="X9", val="1")
+    bad_field = blk("p_setf", field="DEV.CTRL.NOPE", fval="1")
+    too_big = blk("p_setf", field="DEV.CTRL.EN", fval="2")
+    other_ip = blk("p_write", addr="OTHER.CTRL", val="1")
+    no_sub = blk("call", name="missing")
+    bad_kill = blk("kill", code="3")
+    ws = program(bad_reg, bad_field, too_big, other_ip, no_sub, bad_kill)
+    p = B.generate(ws, PMAP)
+    got = {bid for bid, _m, _a in p.errors}
+    assert got == {b.id for b in (bad_reg, bad_field, too_big, other_ip, no_sub, bad_kill)}
+    msgs = dict(p.messages())
+    assert "not in the address map" in msgs[other_ip.id] and "does not fit" in msgs[too_big.id]
+    assert "no 'when the program starts' block" in dict(B.generate(B.Workspace(), PMAP).messages())[None]
+    # all counters taken
+    ws = program(blk("repeat", n="2", body=[blk("set", reg=f"R{i}", val="0") for i in range(1, 14)]))
+    assert any("no free register" in t for _b, t in B.generate(ws, PMAP).messages())
+    # an explicit counter register
+    p = B.generate(program(blk("repeat", n="2", cnt="R9", body=[blk("nop")])), PMAP)
+    assert "LOOP  R9" in p.text
+
+
+# ---------------------------------------------------------------- the Blocks tab
+@pytest.fixture
+def tab(qapp):
+    import look
+    import blocks_ui
+    look.use_language("en")
+    t = blocks_ui.BlocksTab()
+    t.set_map(ENTRIES, "SEQ")
+    yield t
+    t.deleteLater()
+
+
+def test_tab_palette_canvas_and_history(qapp, tab, tmp_path):
+    from PySide6.QtCore import QPointF
+    import blocks_ui
+    assert tab.palette.items_ and "project" in tab.palette.sections
+    assert tab.asm_ok and "LOOP" in tab.code.toPlainText()
+    ws = tab.canvas.ws
+    main = ws.scripts[0]
+    end = main.blocks[-1]
+    # drop a project block from the palette just above END: it snaps into the stack
+    src = next(i.block for i in tab.palette.items_ if i.block.kind == "p_write")
+    end_item = tab.canvas.items_[end.id]
+    stack = [src.copy()]
+    tab.canvas.drop_stack(stack, end_item.scenePos() + QPointF(5, 4), 40)
+    tab.canvas.render()
+    tab.canvas.changed.emit()
+    assert [b.kind for b in main.blocks][-2:] == ["p_write", "end"]
+    assert "WR    [DEV_CTRL], R15" in tab.code.toPlainText() and tab.asm_ok
+    # dropped far away: a loose script (not in the program)
+    tab.canvas.drop_stack([B.Block("snap")], QPointF(900, 900), 40)
+    tab.canvas.render()
+    tab.canvas.changed.emit()
+    assert len(ws.scripts) == 2 and "SNAP" not in tab.code.toPlainText()
+    assert tab.canvas.items_[ws.scripts[1].blocks[0].id].opacity() < 1
+    # an input: wrong value -> the block is marked, the program is not usable
+    w = main.blocks[-2]
+    tab.canvas.set_param(w, "val", "R99")
+    assert not tab.asm_ok and tab.canvas.items_[w.id].error and tab.err_list.count() == 1
+    tab.canvas.set_param(w, "val", "0xC6")
+    assert tab.asm_ok and not tab.canvas.items_[w.id].error
+    # the input menus come from the address map
+    menu = tab.slot_menu(w, "addr", tab)
+    dev = next(a.menu() for a in menu.actions() if a.text() == "DEV")
+    assert [a.data() for a in dev.actions()] == ["DEV.CTRL", "DEV.DATA"]          # STAT is read-only
+    f = B.Block("p_setf", {"field": "DEV.CTRL.MODE"})
+    assert [a.data() for a in tab.slot_menu(f, "fval", tab).actions() if a.data()][:2] == ["0", "5"]
+    assert "DEV_CTRL" in tab.completions(w, "val") and "R1" in tab.completions(w, "val")
+    # undo / redo
+    n = len(tab.history)
+    tab.undo()
+    assert tab.canvas.ws.scripts[0].blocks[-2].params["val"] == "R99"
+    tab.redo()
+    assert tab.canvas.ws.scripts[0].blocks[-2].params["val"] == "0xC6" and len(tab.history) == n
+    # save / open
+    path = str(tmp_path / "demo.seqblocks.json")
+    tab.path = path
+    assert tab.save() and not tab.modified and tab.program_path() == str(tmp_path / "demo.s")
+    text = tab.code.toPlainText()
+    tab.set_workspace(B.starter_workspace())
+    assert tab.open_path(path) and tab.code.toPlainText() == text
+    # the dragged stack picture and the Delete key
+    pix, _r, h = blocks_ui.stack_pixmap(tab.canvas.ws.scripts[0].blocks[1:], tab.canvas.font_)
+    assert not pix.isNull() and h > 100
+    tab.canvas.select(tab.canvas.ws.scripts[0].blocks[1].id)
+    from PySide6.QtGui import QKeyEvent
+    from PySide6.QtCore import QEvent, Qt
+    tab.canvas.keyPressEvent(QKeyEvent(QEvent.Type.KeyPress, Qt.Key.Key_Delete, Qt.KeyboardModifier.NoModifier))
+    assert tab.canvas.ws.scripts[0].blocks[1].kind == "repeat"
+
+
+def test_tab_text_editor_commits(qapp, tab):
+    b = tab.canvas.ws.scripts[0].blocks[1]                 # set R1 to 0
+    item = tab.canvas.items_[b.id]
+    tab.canvas.text_editor(b, "val", tab.canvas.mapFromScene(item.mapToScene(item.slot_rect("val"))).boundingRect())
+    ed = tab.canvas._editor[0]
+    ed.setText("42")
+    ed.returnPressed.emit()
+    assert tab.canvas.ws.scripts[0].blocks[1].params["val"] == "42" and "LDI   R1, 42" in tab.code.toPlainText()
+
+
+def test_window_load_and_run_from_blocks(qapp, seq_bridge, no_dialogs):
+    import axil_client
+    import look
+    import seq_ui
+    from tests.test_cmd_seq_studio import _session, _wait
+    from tests.test_interfaces import _dispose, _in_thread
+    page = seq_bridge
+    c = _in_thread(qapp, lambda: axil_client.AxilClient(page.service.port, _session(page)))
+    look.use_language("en")
+    w = seq_ui.SeqWindow(c)
+    _wait(qapp, w)
+    assert w.tabs.currentWidget() is w.blocks
+    assert [i.name for i in w.blocks.pmap.instances] == ["UART0", "ADC"]
+    ws = B.Workspace([B.Script(0, 0, [
+        B.Block("start"), B.Block("set", {"reg": "R1", "val": "0"}),
+        B.Block("repeat", {"n": "5"}, [B.Block("alu", {"reg": "R1", "op": "ADD", "val": "1"})]),
+        B.Block("std", {"d": "3", "val": "R1"}),
+        B.Block("p_read", {"addr": "UART0.SETUP", "reg": "R2"}),
+        B.Block("end")])])
+    w.blocks.set_workspace(ws)
+    assert w.blocks.asm_ok
+    w.blocks.to_program.emit(True)               # Load and run
+    _wait(qapp, w)
+    w.auto.setChecked(False)
+    w.refresh()
+    _wait(qapp, w)
+    assert w.editor.toPlainText() == w.blocks.prog.text and w.prog is not None
+    assert w.last["status"].state == "DONE" and w.last["regs"][1] == 5
+    assert page.link.m.dmem[0][3] == 5
+    # stepping shows the block of the PC
+    w.pulse(seq_ui.S.RESET)
+    _wait(qapp, w)
+    for _ in range(3):
+        w.pulse(seq_ui.S.STEP)
+        _wait(qapp, w)
+    w.auto.setChecked(False)
+    w.refresh()
+    _wait(qapp, w)
+    assert w.last["status"].state == "PAUSED" and w.blocks.canvas.active is not None
+    w.blocks.modified = False                    # else closing asks about the unsaved block program
+    _dispose(qapp, w, c)

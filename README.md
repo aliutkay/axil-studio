@@ -410,6 +410,30 @@ hesaplanır; projede saklanır). Pencere AXIL Studio'nun temasını ve dilini ku
 Komut sıralayıcı alt sistemlerin arayüzü (`interfaces/cmd_seq/`). Başlıkta kartın I-mem / D-mem boyutu (CAPS),
 çalışma durumu ve I-mem'deki programın editördeki programla aynı olup olmadığı (IMEM_CNT / IMEM_SUM) görünür.
 
+- **Bloklar:** Scratch tarzı görsel programlama. Soldaki paletten bloklar tuvale sürüklenir; bir bloğun altına ya
+  da bir C bloğunun (tekrarla, eğer …) içine yaklaşınca oturur. Bir blok sürüklenince altındakiler de gelir; palete
+  bırakılan blok silinir. Beyaz girişlere yazılır (register, sayı, `.equ` sabiti ya da adres adı; yazarken tamamlanır),
+  renkli girişler menüden seçilir. Sağ tık: çoğalt, sil, döngü sayacı registerı, yakınlaştırma; boş alanda
+  *Blokları düzenle*. Ctrl+tekerlek yakınlaştırır, boş alan sürüklenince kayar; Ctrl+Z / Ctrl+Shift+Z geri al / yinele.
+  - Kategoriler: **Olaylar** (*program başladığında*, sabit), **Kontrol** (n kez tekrarla, sürekli, eğer / değilse,
+    olduğu sürece, olana kadar, bus hatası olduysa, etiket / git, programı bitir, hata koduyla dur), **Proje**,
+    **Bus** (adrese ya da register + ofsete yaz / oku), **Registerlar** (atama, `+= −= &= |= ^= <<= >>=`, D-mem),
+    **Zamanlama** (bekle, *her n çevrimde* — TMR + WAITT ile kaymayan periyot, zamanlayıcı), **Sıralayıcı**
+    (SNAP, SEV, WFE, IRQ, FENCE, NOP), **Alt programlar** (alt program / çağır / geri dön), **Gelişmiş**
+    (tek assembler satırı, not). Karşılaştırmalar işaretli ve işaretsiz: `= ≠ < ≥ > ≤`.
+  - **Proje** blokları adres haritasından gelir: bu sıralayıcının altındaki her IP için register yazma, bit alanı
+    ayarlama (oku-değiştir-yaz, diğer bitler korunur), register / alan okuma (registera ya da D-mem'e), *alan = değer
+    olana kadar bekle* ve *eğer alan = değer ise*. Register ve alan menüleri IP'nin register haritasından
+    (salt okunur registerlar yazma bloklarında çıkmaz), alan değerleri değer açıklamalarından (enum) seçilir.
+    Adres haritası değişince palet ve menüler güncellenir.
+  - Sağda **üretilen program** (her bloğun metni yorum olarak) anında derlenir; hatalı blok kırmızı çerçeveyle
+    işaretlenir, listedeki hataya tıklanınca bloğa gidilir. *Program başladığında* bloğuna bağlı olmayan bloklar
+    soluk görünür ve programa girmez. R14 / R15 blokların geçici registerlarıdır; döngü sayaçları *otomatik* iken
+    hiçbir bloğun kullanmadığı en yüksek registerlar (iç içe her seviye ve her alt program için ayrı) seçilir.
+  - **Program editörüne aktar** programı Program sekmesine koyar ve derler; **Yükle ve çalıştır** ayrıca I-mem'e
+    yükleyip başlatır. Çalışırken ya da adım adım ilerlerken PC'deki komutun bloğu sarı çerçeveyle gösterilir.
+    Blok programı `.seqblocks.json` olarak kaydedilir; üretilen program yanına aynı adla `.s` yazılır. Dosya yolu
+    projede sıralayıcı başına saklanır ve arayüz açılınca yüklenir.
 - **Program:** editör (yeni, aç, kaydet), **Derle** (F5): hatalı satır işaretlenir, sağda listing (PC, 64 bit kelime,
   disassembly, kaynak). Programda projenin adresleri adıyla kullanılır (`UART0_PHY_CTRL`, `ADC_BASE+4`, alan
   `_SHIFT` / `_MASK`), `.include` da çalışır. **I-mem'e yükle**: bağlantı kilitlenir, sıralayıcı durdurulup
