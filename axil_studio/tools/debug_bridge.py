@@ -96,11 +96,11 @@ def source_chip(src, t=None):
     if src == tr("Live watch"):
         pal = "blk_ext"
     elif src in (tr("Register panel"), tr("Debug Bridge"), tr("Read all"), "Studio"):
-        return (src, t["accent_soft"], t["accent"], t["accent_soft"])
+        return (src, t["accent_soft"], t["accent"], t["busy_b"])
     else:
         name = src.split("·")[-1].strip()
         pal = ("blk_master", "blk_bridge", "blk_xbar", "blk_ip")[sum(map(ord, name)) % 4]
-    return (src, t[pal], t[pal + "_t"], t[pal])
+    return (src, t[pal], t[pal + "_t"], t[pal + "_b"])
 
 
 def _scaled(font, k):

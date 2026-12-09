@@ -173,16 +173,26 @@ def test_traffic_window_filters_and_detail(qapp, sim_page):
     w = page.open_traffic()
     _pump_until(qapp, lambda: w.tree.topLevelItemCount() > 0, 2)
     texts = [w.tree.topLevelItem(i).text(4) for i in range(w.tree.topLevelItemCount())]
-    assert any(t.startswith("WR") for t in texts) and any(t.startswith("RD") for t in texts)
+    assert "W" in texts and "R" in texts
     # only writes
     for k in ("R", "Rn", "SCAN", "LINK"):
         w.toggles[k].setChecked(False)
     rows = [w.tree.topLevelItem(i) for i in range(w.tree.topLevelItemCount())]
-    assert rows and all(r.text(4).startswith("WR") for r in rows)
-    # the detail of the write: request, bit fields, raw hexbus lines
+    assert rows and all(r.text(4) == "W" for r in rows)
+    assert rows[-1].text(5) == "UART1" and rows[-1].text(6) == "0x6000_2000"
+    # the detail of the write: the path to the register, bit fields, raw hexbus lines
     w.tree.setCurrentItem(rows[-1])
-    assert w.d_req.text().startswith("───▶ W 0x60002000") and w.d_fields.topLevelItemCount() > 0
-    assert w.d_raw.toPlainText()
+    nodes, links = w.path.nodes, w.path.links
+    assert [n[0] for n in nodes][:4] == ["CLIENT", "HOST", "HOST", "BRIDGE"]
+    assert nodes[-2][2] == "UART1" and nodes[-1][2] == "SETUP" and links[-1][:2] == ("AW+W", "BRESP OKAY")
+    assert w.d_fields.topLevelItemCount() > 0 and "TX" in w.d_tx.text() and w.h_st.text() == "OK"
+    # a block unticked in the sidebar hides its transactions
+    from PySide6.QtCore import Qt
+    it = next(w.blk_tree.topLevelItem(i) for i in range(w.blk_tree.topLevelItemCount())
+              if w.blk_tree.topLevelItem(i).text(0) == "UART1")
+    it.setCheckState(0, Qt.CheckState.Unchecked)
+    assert w.tree.topLevelItemCount() == 0
+    it.setCheckState(0, Qt.CheckState.Checked)
     # new transactions arrive while open; pause holds them
     w.pause_btn.setChecked(True)
     n = w.tree.topLevelItemCount()
@@ -201,9 +211,7 @@ def test_connection_panel_and_link_clients(qapp, sim_page):
     page.read_reg() if page.reg else None
     p = page.open_connection()
     assert "Board responding" in p.title.text()
-    keys = [p.kv.itemAtPosition(r, 0).widget().text() for r in range(p.kv.rowCount())
-            if p.kv.itemAtPosition(r, 0)]
-    assert "RTT min / avg / max" in keys and "Bus errors" in keys
+    assert "RTT min / avg / max" in p.kv and "Bus errors" in p.kv and p.kv["Port"].text().startswith("SIMULATOR")
     p.hide()
     c = _in_thread(qapp, lambda: axil_client.AxilClient(page.service.port, _session(page, "UART1")))
     _in_thread(qapp, lambda: c.write(0x10, 0x55))

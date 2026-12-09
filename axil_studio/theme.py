@@ -41,6 +41,8 @@ LIGHT = {
     "err_bg": "#FBEAEA", "err_b": "#E3A3A3", "err_t": "#8E1C1C",
     "busy_bg": "#E5EAF3", "busy_b": "#99ACCF", "busy_t": "#003087",
     "stage_bg": "#FEF1E1", "bit_on": "#E5EAF3", "bit_off": "#C0C6D0",
+    "warn_bg": "#FEF1E1", "warn_b": "#F2B96E", "warn_t": "#7A4100", "warn_dot": "#E07B00",
+    "row_err": "#FBE9E9", "row_to": "#FEF6EC", "faint": "#8B95A1",
 }
 DARK = {   # black / graphite, not navy; the corporate blue stays on buttons and accents
     "bg": "#0B0B0D", "surface": "#151518", "surface2": "#1C1C20", "sidebar": "#111114",
@@ -62,6 +64,8 @@ DARK = {   # black / graphite, not navy; the corporate blue stays on buttons and
     "err_bg": "#2E1616", "err_b": "#8A3A3A", "err_t": "#F2B0B0",
     "busy_bg": "#202634", "busy_b": "#4F6A9C", "busy_t": "#C3D2EE",
     "stage_bg": "#3A2B19", "bit_on": "#22304A", "bit_off": "#55555E",
+    "warn_bg": "#33240F", "warn_b": "#A8762E", "warn_t": "#F2CB98", "warn_dot": "#F2A33C",
+    "row_err": "#2E1616", "row_to": "#2B2214", "faint": "#7A7A84",
 }
 # Field-kind colours are their own signal colours (not the corporate palette, which is for
 # menus and buttons): blue control, green status, amber pulse, red event flag, grey constant.
