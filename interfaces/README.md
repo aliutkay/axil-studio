@@ -126,7 +126,9 @@ Olaylar: `connection` (`connected`, `port`), `ip` (IP'nin adresi ya da haritası
 `periodic` (`samples`: `[[adres, değer], ...]`, periyodik taramanın değerleri), `periodic_stopped` (tarama başka bir
 erişimle durdu), `periodic_error` (taramada AXI hatası; tarama durdu), `locks` (kilitler değişti; `locks`: tüm liste),
 `guard_warning` (bu oturum başkasının `guard` penceresine yazdı; yazma yine de yapıldı), `guard_write` (başkası bu
-oturumun `guard` penceresine yazdı: `lock`, `by`, `addrs`), `locks_lost` (kart bağlantısı koptu, kilitler düştü).
+oturumun `guard` penceresine yazdı: `lock`, `by`, `addrs`), `locks_lost` (`locks`: id'ler; `reason`: `disconnected`
+kart bağlantısı koptu, `forced` kullanıcı Debug Bridge'in kilit rozetinden kilidi zorla bıraktı — arayüz yaptığı işi
+durdurmalı ya da kilidi yeniden almalı).
 Guard'a dokunan yazmanın yanıtında ayrıca `"warning": {"code": "guarded", "message", "locks"}` bulunur.
 
 ### Hattı paylaşmak (kilitler)

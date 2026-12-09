@@ -763,6 +763,26 @@ class InterfaceService(QObject):
         for owner, ids in owners.items():
             self._send(owner, {"event": "locks_lost", "locks": ids, "reason": "disconnected"})
 
+    def force_release(self, lock_ids=None):
+        """The user takes locks away from their owners (an interface hangs on the link): the owners
+        get "locks_lost" (reason "forced"); a scan of a link lock stops. Returns the locks taken."""
+        gone = [lk for lk in self.arb.locks.values() if lock_ids is None or lk.id in lock_ids]
+        if not gone:
+            return []
+        for lk in gone:
+            if lk.mode == A.LINK and self.periodic_owner is lk.owner:
+                self._stop_periodic()
+        owners = {}
+        for lk in gone:
+            owners.setdefault(lk.owner, []).append(lk.id)
+            self.host._log.emit("WARN", tr("Lock taken away by the user: {0}").format(lk.describe()))
+        for lk in gone:
+            self.arb.release(lk.id)
+        for owner, ids in owners.items():
+            if isinstance(owner, Session):
+                self._send(owner, {"event": "locks_lost", "locks": ids, "reason": "forced"})
+        return gone
+
     def _op_ip(self, s, sock, rid, req):
         self._reply(sock, rid, self.ip_info(s))
 

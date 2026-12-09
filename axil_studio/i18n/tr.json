@@ -1172,5 +1172,11 @@
  "“{0}” in the project will be updated.": "Projedeki “{0}” güncellenecek.",
  "“{0}” is not an IP definition of the project.": "“{0}” projede bir IP tanımı değil.",
  "“{0}” will be added to the project as a new IP.": "“{0}” projeye yeni IP olarak eklenecek.",
- "← enter the base address set on the interconnect; every address follows": "← interconnect'teki base adresi buraya yaz; tüm adresler güncellenir"
+ "← enter the base address set on the interconnect; every address follows": "← interconnect'teki base adresi buraya yaz; tüm adresler güncellenir",
+ "Lock taken away by the user: {0}": "Kilit kullanıcı tarafından kaldırıldı: {0}",
+ "Click to take a lock away from an interface that hangs": "Takılan bir arayüzün kilidini kaldırmak için tıklayın",
+ "Force release: {0}": "Zorla bırak: {0}",
+ "Force release all": "Hepsini zorla bırak",
+ "Force release": "Zorla bırak",
+ "Take these locks away from their interfaces?\n{0}\n\nWhat they are doing (a capture, a program load) may be cut in the middle.": "Bu kilitler arayüzlerinden alınsın mı?\n{0}\n\nYaptıkları iş (yakalama, program yükleme) yarıda kesilebilir."
 }

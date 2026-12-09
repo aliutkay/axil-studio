@@ -195,3 +195,21 @@ def test_waiting_link_lock_is_not_starved(qapp, bridge, no_dialogs):
     assert page.service.lock_owner is not None
     for c in (c0, c1, c2):
         c.close()
+
+
+def test_force_release_from_the_lock_badge(qapp, bridge, no_dialogs):
+    page = bridge
+    c0, c1 = _client(qapp, page, "UART0"), _client(qapp, page, "UART1")
+    ev0 = []
+    c0.on_event = ev0.append
+    _in_thread(qapp, lambda: c0.lock(label="hung capture"))
+    box = _bg(lambda: c1.read(0x10))                     # waits for the link
+    _pump_until(qapp, lambda: page.service._parked, 2)
+    assert page._exclusive is not None and not page.lock_pill.isHidden()
+    assert page.force_release()                          # no_dialogs: the user says yes
+    assert not page.arbiter.locks and page._exclusive is None and page.lock_pill.isHidden()
+    assert _pump_until(qapp, lambda: not box["thread"].is_alive(), 3) and "error" not in box
+    assert _pump_until(qapp, lambda: any(e["event"] == "locks_lost" and e["reason"] == "forced" for e in ev0), 3)
+    _in_thread(qapp, c0.unlock)                          # the late unlock of the owner does no harm
+    c0.close()
+    c1.close()

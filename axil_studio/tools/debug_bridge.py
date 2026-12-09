@@ -58,6 +58,20 @@ def raw_ip(addr):
                                                          [Field("DATA", 0, 32, "", "", [], "hex")])])
 
 
+class _ClickPill(ui.Pill):
+    """Status badge that can be clicked."""
+    clicked = Signal()
+
+    def __init__(self, text="", state=""):
+        super().__init__(text, state)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+
+    def mousePressEvent(self, ev):
+        if ev.button() == Qt.MouseButton.LeftButton:
+            self.clicked.emit()
+        super().mousePressEvent(ev)
+
+
 class DebugBridgePage(ToolPage):
     tool_id = "debug"
     title = "UART-to-AXI Debug Bridge"
@@ -123,7 +137,8 @@ class DebugBridgePage(ToolPage):
         row.addStretch(1)
         self.conn_pill = ui.Pill("● " + tr("Not connected"), "off")
         row.addWidget(self.conn_pill)
-        self.lock_pill = ui.Pill("", "warn")
+        self.lock_pill = _ClickPill("", "warn")
+        self.lock_pill.clicked.connect(self._lock_menu)
         self.lock_pill.hide()
         row.addWidget(self.lock_pill)
         conn.lay.addLayout(row)
@@ -1195,8 +1210,42 @@ class DebugBridgePage(ToolPage):
         if len(locks) > 1:
             text += f"  +{len(locks) - 1}"
         self.lock_pill.set(text, "err" if main.mode == A.LINK else "warn")
-        self.lock_pill.setToolTip("\n".join(x.describe() for x in locks))
+        self.lock_pill.setToolTip("\n".join(x.describe() for x in locks) + "\n\n" +
+                                  tr("Click to take a lock away from an interface that hangs"))
         self.lock_pill.show()
+
+    def _lock_menu(self):
+        """Locks of the IP interfaces; the user can take one away (force release)."""
+        locks = list(self.arbiter.locks.values())
+        if not locks:
+            return
+        menu = QMenu(self)
+        for lk in locks:
+            menu.addAction(tr("Force release: {0}").format(lk.describe()),
+                           lambda lk=lk: self.force_release([lk.id]))
+        if len(locks) > 1:
+            menu.addSeparator()
+            menu.addAction(tr("Force release all"), lambda: self.force_release(None))
+        menu.exec(self.lock_pill.mapToGlobal(self.lock_pill.rect().bottomLeft()))
+
+    def force_release(self, ids=None):
+        """Take locks away from their interfaces (after asking). The interfaces are told
+        ("locks_lost", reason "forced"); what they were doing may be cut in the middle."""
+        locks = [lk for lk in self.arbiter.locks.values() if ids is None or lk.id in ids]
+        if not locks:
+            return False
+        text = "\n".join(f"• {lk.describe()}" for lk in locks)
+        if not ui.confirm(self, tr("Force release"),
+                          tr("Take these locks away from their interfaces?\n{0}\n\n"
+                             "What they are doing (a capture, a program load) may be cut in the middle.")
+                          .format(text), ok=tr("Force release")):
+            return False
+        if self.service is not None:
+            self.service.force_release(None if ids is None else set(ids))
+        else:
+            for lk in locks:
+                self.arbiter.release(lk.id)
+        return True
 
     def _locked_out(self, addrs, quiet=False):
         """An IP interface holds a window with one of `addrs` (or the link): say so; True: don't access."""
