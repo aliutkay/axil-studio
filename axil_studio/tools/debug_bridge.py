@@ -21,7 +21,7 @@ import datetime
 import os
 import time
 
-from PySide6.QtCore import QRectF, Qt, QTimer, Signal
+from PySide6.QtCore import QRectF, QSettings, Qt, QTimer, Signal
 from PySide6.QtGui import (QAction, QBrush, QColor, QFont, QFontMetrics, QKeySequence, QPainter, QPalette, QPen)
 from PySide6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QComboBox, QFileDialog, QFrame,
                                QGridLayout, QHBoxLayout, QHeaderView, QInputDialog, QLabel, QLineEdit, QMenu,
@@ -54,6 +54,7 @@ T_TIME, T_SRC, T_OP, T_TARGET, T_ADDR, T_REG, T_DATA, T_RTT, T_ST = range(9)
 TRAFFIC_ROWS = 3000
 TXN_LOG = 20000              # transactions kept for the traffic window (all of them, quiet ones too)
 HEALTH_MS = 1000             # board state refresh
+RECONNECT_MS = 1500          # auto reconnect: look for the lost port this often
 SEARCH_MAX = 200
 PING_IDLE_S = 3.0            # ping the bridge after this long without an answer (link idle)
 # field table columns
@@ -397,6 +398,15 @@ class DebugBridgePage(ToolPage):
         self.health_timer = QTimer(self)
         self.health_timer.setInterval(HEALTH_MS)
         self.health_timer.timeout.connect(self._health_tick)
+        # the port went away: open it again (same port, same baud) as soon as it is back
+        self.auto_reconnect = QSettings().value("debug_bridge/auto_reconnect", True, type=bool)
+        self.reconnect_timer = QTimer(self)
+        self.reconnect_timer.setInterval(RECONNECT_MS)
+        self.reconnect_timer.timeout.connect(self._try_reconnect)
+        self._reconnecting = False
+        self._lost = None                 # dict(port, baud, watch, tries, dropped) while the port is lost
+        self.board_id = None              # dict(label, addr, expected, value, err) once read after connecting
+        self._id_checked = False
 
         split = QSplitter(Qt.Orientation.Horizontal)
         split.setChildrenCollapsible(False)
@@ -758,6 +768,12 @@ class DebugBridgePage(ToolPage):
         m.addAction(tr("Connection details…"), self.open_connection)
         m.addAction(tr("Link clients…"), self.open_clients)
         m.addAction(tr("Clear traffic"), self.clear_traffic)
+        m.addSeparator()
+        a = QAction(tr("Auto reconnect"), win)
+        a.setCheckable(True)
+        a.setChecked(self.auto_reconnect)
+        a.toggled.connect(self.set_auto_reconnect)
+        m.addAction(a)
 
     # ================================================================ connection
     def refresh_ports(self):
@@ -809,6 +825,9 @@ class DebugBridgePage(ToolPage):
         if on and self._board == "closed":
             self.cstats["since"] = time.time()
             self._port_lost = None
+            self.reconnect_timer.stop()
+            self._lost = None
+            self.board_id, self._id_checked = None, False
             self.reset_counters()
             self._set_board("checking")
             self.health_timer.start()
@@ -2674,13 +2693,18 @@ class DebugBridgePage(ToolPage):
                      lambda e: self.error(tr("Read error"), e))
 
     def _as(self, source, fn):
-        """A bus job whose transactions the traffic shows as made by `source`."""
+        """A bus job whose transactions the traffic shows as made by `source` (with the time it
+        waited in the queue)."""
+        queued = time.monotonic()
+
         def job():
             self.link.source = source
+            self.link.req_t = queued
             try:
                 return fn()
             finally:
                 self.link.source = tr("Debug Bridge")
+                self.link.req_t = None
         return job
 
     # ================================================================ search
@@ -2878,14 +2902,18 @@ class DebugBridgePage(ToolPage):
         if "seq" not in t:
             self._txn_seq += 1
             t["seq"] = self._txn_seq
-            t["raw"], self._raw_pending = self._raw_pending, []
-            t["dt"] = t["time"] - self._last_txn_t if self._last_txn_t else None
-            self._last_txn_t = t["time"]
+            idle = t["op"] == "Z"
+            t["raw"], self._raw_pending = ([], self._raw_pending) if idle else (self._raw_pending, [])
+            t["dt"] = t["time"] - self._last_txn_t if self._last_txn_t and not idle else None
+            if not idle:
+                self._last_txn_t = t["time"]
             self.describe_txn(t)
             st = self.cstats
             if t.get("rtt") is not None:
                 st["rtts"].append(t["rtt"])
             err = t.get("err")
+            if err and self._lost is not None and t["op"] not in ("ERR", "WARN", "INFO"):
+                self._lost["dropped"] += 1
             if err and t["op"] not in ("ERR", "WARN", "INFO"):
                 if "imeout" in err or "zaman" in err.lower():
                     st["timeouts"] += 1
@@ -2893,14 +2921,14 @@ class DebugBridgePage(ToolPage):
                     st["bus_errors"] += 1
                     hit = self._where(t["addr"]) if t.get("addr") is not None else None
                     st["last_err"] = (t["time"], err, self._reg_label(t["addr"], hit))
-            if t["op"] not in ("ERR", "WARN", "INFO"):
+            if t["op"] not in ("ERR", "WARN", "INFO", "Z"):
                 st["last_tx"] = t
             self.txn_log.append(t)
             for v in self.views.values():
                 if hasattr(v, "txn_added"):
                     v.txn_added(t)
-        if t["quiet"] and not self.bg_chk.isChecked():
-            return
+        if (t["quiet"] and not self.bg_chk.isChecked()) or t["op"] == "Z":
+            return                              # idle characters: only in the traffic window
         self._txn_buf.append(t)
         if not self._txn_timer.isActive():
             self._txn_timer.start()
@@ -2927,7 +2955,7 @@ class DebugBridgePage(ToolPage):
     def _describe(self, x):
         op, addr, data, n = x["op"], x["addr"], x["data"], x["n"]
         ops = {"R": "RD ←", "W": "WR →", "RB": f"RD ← ×{n}", "WB": f"WR → ×{n}", "P": f"SCAN ×{n}",
-               "T": "PING", "INFO": "INFO", "WARN": "WARN", "ERR": "ERR"}
+               "T": "PING", "INFO": "INFO", "WARN": "WARN", "ERR": "ERR", "Z": "IDLE"}
         target = reg_name = decoded = data_text = addr_text = ""
         key = None
         if addr is not None:
@@ -3086,7 +3114,124 @@ class DebugBridgePage(ToolPage):
                                          "check the board power, the bitstream, the cable and the baud rate."))
         if state != "silent":
             self.conn_pill.setToolTip("")
+        if state == "ok" and not self._id_checked:
+            self._id_checked = True
+            self.read_board_id()
         self._show_board_info()
+
+    # ---------------------------------------------------------------- board ID
+    ID_NAMES = ("ID", "BOARD_ID", "CHIP_ID", "MAGIC", "SIGNATURE", "IDENT")
+
+    def id_register(self):
+        """(label, addr, expected) of the register that identifies the bitstream: the first block of
+        the address map with a read-only ID / MAGIC / SIGNATURE register that has a fixed (reset)
+        value; None when there is none."""
+        for _lo, _hi, _group, ip, _path in self._addr_index:
+            for r in ip.registers:
+                if r.name.upper() in self.ID_NAMES and r.access == "RO" and r.reset:
+                    return f"{ip.name}.{r.name}", ip.address(r), r.reset & 0xFFFFFFFF
+        return None
+
+    def read_board_id(self):
+        """Read the ID register once after connecting and compare it with the address map: is the
+        bitstream on the board the one this project describes?"""
+        reg = self.id_register()
+        if reg is None or not self.link.connected:
+            self.board_id = None
+            return
+        label, addr, expected = reg
+        if self.arbiter.blocker(self, [addr]):
+            return
+        sim = getattr(self.link, "ser", None)
+        if isinstance(sim, hexbus.SimulatedHexbus):
+            sim._mem.setdefault(addr, expected)     # the simulated board carries this project's bitstream
+        self.board_id = {"label": label, "addr": addr, "expected": expected, "value": None, "err": None}
+
+        def ok(v):
+            self.board_id["value"] = v
+            if v != expected:
+                self._log.emit("WARN", tr("Board ID {0} = 0x{1:08X}, the address map expects 0x{2:08X}: "
+                                          "another bitstream on the board?").format(label, v, expected))
+            self._show_board_info()
+
+        def err(exc):
+            self.board_id["err"] = str(exc)
+            self._show_board_info()
+        self.bus.run(self._as(tr("Board ID"), lambda: self.link.read(addr)), ok, err)
+
+    def board_id_text(self):
+        """(text, state) of the board ID for the connection panel: state ok | err | ''."""
+        b = self.board_id
+        if b is None:
+            return (tr("— (no ID register in the address map)") if self.id_register() is None else "—"), ""
+        v = b["value"]
+        if b["err"]:
+            return f"{b['label']} · {tr('read failed')}", "err"
+        if v is None:
+            return f"{b['label']} · {tr('reading…')}", ""
+        s = f"{v:08X}"
+        if v == b["expected"]:
+            return f"{b['label']} 0x{s[:4]}_{s[4:]} ✓", "ok"
+        e = f"{b['expected']:08X}"
+        return f"{b['label']} 0x{s[:4]}_{s[4:]} ✗ ({tr('expected')} 0x{e[:4]}_{e[4:]})", "err"
+
+    # ---------------------------------------------------------------- auto reconnect
+    def set_auto_reconnect(self, on):
+        self.auto_reconnect = bool(on)
+        QSettings().setValue("debug_bridge/auto_reconnect", self.auto_reconnect)
+        if not on:
+            self.reconnect_timer.stop()
+        elif self._lost is not None and not self.link.connected:
+            self.reconnect_timer.start()
+
+    def _on_port_lost(self, text):
+        self._port_lost = (time.time(), text)
+        try:
+            baud = int(self.baud_cb.currentText())
+        except ValueError:
+            baud = 115200
+        self._lost = {"port": self.port_cb.currentText(), "baud": baud, "watch": self.poll_timer.isActive(),
+                      "tries": 0, "dropped": 0}
+        self._update_controls()             # the port went away: show it as disconnected
+        if self.auto_reconnect:
+            self.reconnect_timer.start()
+
+    def _try_reconnect(self):
+        lost = self._lost
+        if lost is None or self.link.connected or not self.auto_reconnect:
+            self.reconnect_timer.stop()
+            return
+        if self._reconnecting:
+            return
+        self._reconnecting = True
+        lost["tries"] += 1
+        port, baud = lost["port"], lost["baud"]
+        link = self.link
+
+        def job():
+            if port not in hexbus.list_ports():
+                return False                # not back yet
+            try:
+                link.close()
+            except Exception:  # noqa: BLE001  (the old handle of a removed port)
+                link.ser = None
+            link.open(port, baud)
+            return True
+
+        def ok(back):
+            self._reconnecting = False
+            if not back or self._lost is not lost:
+                return
+            self._lost = None
+            self.reconnect_timer.stop()
+            self._log.emit("INFO", tr("Reconnected to {0} @ {1}").format(port, baud))
+            self._update_controls()
+            if lost["watch"] and self.watch and not self.poll_timer.isActive():
+                self.toggle_poll()          # the live watch goes on where it stopped
+
+        def err(_exc):
+            self._reconnecting = False      # still away (or busy): the next tick tries again
+        self.bus.run(job, ok, err)
 
     def _show_board_info(self):
         link = self.link
@@ -3195,8 +3340,24 @@ class DebugBridgePage(ToolPage):
         self.bus.run(self._as(tr("Debug Bridge"), self.link.ping), ok, err)
 
     # ================================================================ log / theme / close
+    def _idle_in(self):
+        """An idle character ('Z') from the bridge: it is alive and has nothing to send. A run of
+        them with nothing else in between is one traffic entry (op "Z", n = how many)."""
+        now = time.time()
+        last = self.txn_log[-1] if self.txn_log else None
+        if last is not None and last["op"] == "Z":
+            last["n"] += 1
+            last["last"] = now
+            for v in self.views.values():
+                if hasattr(v, "idle_updated"):
+                    v.idle_updated(last)
+            return
+        self._txn_in({"time": now, "last": now, "src": tr("Bridge"), "op": "Z", "addr": None, "data": None,
+                      "n": 1, "rtt": None, "err": None, "quiet": False})
+
     def _append_log(self, direction, text):
         if direction == "IDLE":
+            self._idle_in()
             return
         if direction in ("TX", "RX"):
             self._raw_pending.append(f"{direction} {text}")
@@ -3205,9 +3366,9 @@ class DebugBridgePage(ToolPage):
         if direction in ("WARN", "ERR"):         # notices in the transaction list too, in their place
             self._txn_in({"time": time.time(), "src": "Studio", "op": direction, "addr": None, "data": text,
                           "n": 1, "rtt": None, "err": text if direction == "ERR" else None, "quiet": False})
-        if direction == "ERR" and getattr(self.link, "ser", None) is not None and not self.link.connected:
-            self._port_lost = (time.time(), text)
-            self._update_controls()             # the port went away: show it as disconnected
+        if direction == "ERR" and getattr(self.link, "ser", None) is not None and not self.link.connected \
+                and self._lost is None:
+            self._on_port_lost(text)
 
     def on_theme(self):
         self.refresh_btn.setIcon(icons.icon("refresh", "text", 16))
@@ -3228,5 +3389,6 @@ class DebugBridgePage(ToolPage):
             self.service.shutdown()
         self.poll_timer.stop()
         self.health_timer.stop()
+        self.reconnect_timer.stop()
         self.link.close()
         self.bus.shutdown()

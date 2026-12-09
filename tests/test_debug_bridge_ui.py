@@ -233,3 +233,83 @@ def test_connection_panel_and_link_clients(qapp, sim_page):
     p = page.open_connection()
     assert "Not connected" in p.title.text()
     p.hide()
+
+
+def test_measured_timing_merge_and_idle(qapp, sim_page):
+    page = sim_page
+    page.clear_traffic()
+    page.select_key(("project", "UART1", "SETUP"))
+    page.read_reg()
+    assert _wait_bus(qapp, page)
+    t = next(x for x in reversed(page.txn_log) if x["op"] == "R")
+    # measured: the wait in the queue, the round trip on the port and the bytes of both ways
+    assert t["queue"] is not None and t["queue"] >= 0 and t["rtt"] > 0
+    assert t["tx_n"] >= 2 and t["rx_n"] >= 10
+    w = page.open_traffic()
+    _pump_until(qapp, lambda: w.tree.topLevelItemCount() > 0, 2)
+    n = w.tree.topLevelItemCount()
+    w.tree.setCurrentItem(w.tree.topLevelItem(n - 1))
+    assert "B)" in w.t_vals[1].text() and w.t_vals[0].text().endswith("ms")
+    # request and response on rows of their own
+    w.merge_chk.setChecked(False)
+    ops = [w.tree.topLevelItem(i).text(4) for i in range(w.tree.topLevelItemCount())]
+    assert "→ R" in ops and "← R" in ops and w.tree.topLevelItemCount() > n
+    w.merge_chk.setChecked(True)
+    assert w.tree.topLevelItemCount() == n
+    # idle characters of the bridge: a run of them is one row, shown with "Idle Z"
+    page._append_log("IDLE", "Z")
+    page._append_log("IDLE", "Z")
+    page._append_log("IDLE", "Z")
+    _pump_until(qapp, lambda: False, 0.2)
+    assert page.txn_log[-1]["op"] == "Z" and page.txn_log[-1]["n"] == 3
+    assert not any(w.tree.topLevelItem(i).text(4) == "IDLE" for i in range(w.tree.topLevelItemCount()))
+    w.idle_chk.setChecked(True)
+    last = w.tree.topLevelItem(w.tree.topLevelItemCount() - 1)
+    assert last.text(4) == "IDLE" and last.text(8) == "Z ×3"
+    page._append_log("IDLE", "Z")
+    assert last.text(8) == "Z ×4"
+    assert all(r[4] != "IDLE" for r in _rows(page))     # not in the traffic card of the page
+    w.close()
+
+
+def test_board_id_and_auto_reconnect(qapp, no_dialogs):
+    from axil_studio.project import ProjectContext
+    from axil_studio.tools.debug_bridge import DebugBridgePage
+    ctx = ProjectContext(qapp)
+    ctx.project = Project.load(os.path.join(ROOT, "examples", "cmd_seq", "cmd_seq_demo.axproj.json"))
+    page = DebugBridgePage(ctx)
+    try:
+        label, addr, expected = page.id_register()
+        assert label.endswith(".ID") and expected == 0x5EC00200
+        page.link.open(hexbus.SIM_PORT, 115200)
+        page.link.ser._mem[addr] = expected
+        page.port_cb.setCurrentText(hexbus.SIM_PORT)
+        page._update_controls()
+        assert _pump_until(qapp, lambda: page.board_id is not None and page.board_id["value"] is not None, 5)
+        text, state = page.board_id_text()
+        assert state == "ok" and "0x5EC0_0200 ✓" in text
+        # another bitstream: the value differs
+        page.link.ser._mem[addr] = 0x12345678
+        page.read_board_id()
+        assert _pump_until(qapp, lambda: page.board_id["value"] == 0x12345678, 5)
+        assert page.board_id_text()[1] == "err"
+        # the port goes away: the page waits for it and opens it again, the live watch goes on
+        page.set_auto_reconnect(True)
+        page.reconnect_timer.setInterval(50)
+        page.add_watch([page._cur_key() or ("project", "SEQ0", "ID")])
+        page.toggle_poll()
+        assert page.poll_timer.isActive()
+        ser = page.link.ser
+
+        def gone(_n=1):
+            raise OSError("device disconnected")
+        ser.read = gone
+        assert _pump_until(qapp, lambda: page._port_lost is not None, 3)
+        p = page.open_connection()
+        assert p.title.text() == "Port lost" and "Auto reconnect" in p.kv and "Dropped requests" in p.kv
+        p.hide()
+        assert _pump_until(qapp, lambda: page.link.connected and page._lost is None, 5)
+        assert page._port_lost is None and page.poll_timer.isActive()
+    finally:
+        page.set_auto_reconnect(True)
+        page.shutdown()

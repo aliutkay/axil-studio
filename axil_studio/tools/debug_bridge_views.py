@@ -56,7 +56,7 @@ def _op_class(t):
 
 def _op_text(t):
     op, n = t["op"], t.get("n", 1)
-    return {"W": "W", "R": "R", "WB": f"W×{n}", "RB": f"R×{n}", "P": "SCAN", "T": "PING"}.get(op, "LINK")
+    return {"W": "W", "R": "R", "WB": f"W×{n}", "RB": f"R×{n}", "P": "SCAN", "T": "PING", "Z": "IDLE"}.get(op, "LINK")
 
 
 def _status(t):
@@ -382,12 +382,21 @@ class TrafficWindow(_Window):
         self.bg_chk = QCheckBox(tr("Background reads"))
         self.bg_chk.setChecked(page.bg_chk.isChecked())
         self.bg_chk.toggled.connect(self.refill)
+        self.merge_chk = QCheckBox(tr("Merge request + response"))
+        self.merge_chk.setChecked(True)
+        self.merge_chk.setToolTip(tr("One row per transaction. Off: the request (→, when it went out) "
+                                     "and the response (←, when it came back) on rows of their own."))
+        self.merge_chk.toggled.connect(self.refill)
         self.raw_chk = QCheckBox(tr("Raw hexbus"))
         self.raw_chk.setChecked(True)
         self.raw_chk.toggled.connect(lambda *_: self._show(self.tree.currentItem()))
+        self.idle_chk = QCheckBox(tr("Idle Z"))
+        self.idle_chk.setToolTip(tr("The idle characters ('Z') the bridge sends while it has nothing to say: "
+                                    "it is alive. A run of them is one row."))
+        self.idle_chk.toggled.connect(self.refill)
         self.auto_chk = QCheckBox(tr("Auto-scroll"))
         self.auto_chk.setChecked(True)
-        for w in (self.bg_chk, self.raw_chk, self.auto_chk):
+        for w in (self.bg_chk, self.merge_chk, self.raw_chk, self.idle_chk, self.auto_chk):
             bl.addSpacing(6)
             bl.addWidget(w)
         bl.addStretch(1)
@@ -553,7 +562,7 @@ class TrafficWindow(_Window):
         self.tgrid.setHorizontalSpacing(10)
         self.tgrid.setVerticalSpacing(1)
         self.t_vals = []
-        for r, k in enumerate((tr("queue"), tr("UART TX+RX"), tr("bridge + AXI"), "RTT")):
+        for r, k in enumerate((tr("queue"), tr("UART TX+RX"), tr("USB + bridge + AXI"), "RTT")):
             self.tgrid.addWidget(_mono(k), r, 0)
             v = _mono(bold=(k == "RTT"))
             self.tgrid.addWidget(v, r, 1)
@@ -678,6 +687,8 @@ class TrafficWindow(_Window):
 
     # ---------------------------------------------------------------- filter
     def match(self, t):
+        if t["op"] == "Z" and not self.idle_chk.isChecked():
+            return False
         if t.get("quiet") and not self.bg_chk.isChecked():
             return False
         cur = self.src_tree.currentItem()
@@ -703,16 +714,38 @@ class TrafficWindow(_Window):
         return True
 
     # ---------------------------------------------------------------- rows
-    def _item(self, t, tok, mono, bold, alt):
+    def _item(self, t, tok, mono, bold, alt, part=None):
+        """The row of a transaction; part "req" / "res": only its request / its response."""
         d = self.page.describe_txn(t)
         dt = t.get("dt")
         st = _status(t)
         data = t.get("data")
         data_text = _hx(data) if t["op"] in ("R", "W") and data is not None else d["data"]
-        it = QTreeWidgetItem([str(t["seq"]), _ts(t["time"]), "" if dt is None else f"{dt * 1000:.0f}",
-                              t.get("src") or "", _op_text(t), d["target"], _hx(t.get("addr")), d["reg"], data_text,
-                              d["decoded"], "" if t.get("rtt") is None else f"{t['rtt'] * 1000:.0f}",
-                              "!" if st == "WARN" else st])
+        decoded = d["decoded"]
+        when = t["time"]
+        if t["op"] == "Z":
+            n = t.get("n", 1)
+            data_text = f"Z ×{n}"
+            decoded = tr("bridge idle · alive") + (f" · {tr('until')} {_ts(t.get('last', when))}" if n > 1 else "")
+        rtt = "" if t.get("rtt") is None else f"{t['rtt'] * 1000:.0f}"
+        op = _op_text(t)
+        st_text = "!" if st == "WARN" else st
+        if part == "req":           # what went out, when it went out
+            when = t["time"] - (t.get("rtt") or 0)
+            op = "→ " + op
+            if t["op"] not in ("W", "WB", "P"):
+                data_text = ""
+            decoded = decoded if t["op"] in ("W", "WB") else ""
+            rtt = st_text = ""
+        elif part == "res":         # what came back
+            op = "← " + op
+            dt = None
+            if t["op"] in ("W", "WB"):
+                data_text = "K" if st == "OK" else ""
+                decoded = ""
+        it = QTreeWidgetItem([str(t["seq"]), _ts(when), "" if dt is None else f"{dt * 1000:.0f}",
+                              t.get("src") or "", op, d["target"], _hx(t.get("addr")), d["reg"], data_text,
+                              decoded, rtt, st_text])
         for c in range(12):
             if c != self.C_SRC:
                 it.setFont(c, mono)
@@ -734,9 +767,13 @@ class TrafficWindow(_Window):
                 it.setBackground(c, bg)
         if st != "OK":
             it.setToolTip(self.C_ST, t.get("err") or str(t.get("data") or ""))
-        it.setToolTip(self.C_DEC, d["decoded"])
+        it.setToolTip(self.C_DEC, decoded)
         it.setData(0, ROLE, t)
         return it
+
+    def _split(self, t):
+        """Request and response on rows of their own (only bus transactions that had an answer)."""
+        return not self.merge_chk.isChecked() and t["op"] in ("R", "W", "RB", "WB", "T")
 
     def _items(self, txns):
         tok = _tok()
@@ -745,7 +782,27 @@ class TrafficWindow(_Window):
         bold.setBold(True)
         alt = QColor(tok["row"])
         n0 = self.tree.topLevelItemCount()
-        return [self._item(t, tok, mono, bold, alt if (n0 + k) % 2 else None) for k, t in enumerate(txns)]
+        out = []
+        for t in txns:
+            for part in (("req", "res") if self._split(t) else (None,)):
+                out.append(self._item(t, tok, mono, bold, alt if (n0 + len(out)) % 2 else None, part))
+        return out
+
+    def idle_updated(self, t):
+        """One more idle character in the run `t`: update its row (the last ones)."""
+        if self.pause_btn.isChecked() or not self.match(t):
+            return
+        n = self.tree.topLevelItemCount()
+        for i in range(n - 1, max(-1, n - 4), -1):
+            it = self.tree.topLevelItem(i)
+            x = it.data(0, ROLE)
+            if x is not None and x.get("seq") == t["seq"]:
+                fresh = self._item(t, _tok(), theme.mono_font(), theme.mono_font(), None)
+                for c in (self.C_DATA, self.C_DEC):
+                    it.setText(c, fresh.text(c))
+                if self.tree.currentItem() is it:
+                    self._show(it)
+                return
 
     def refill(self, *_):
         self.tree.clear()
@@ -806,15 +863,16 @@ class TrafficWindow(_Window):
         with open(path, "w", newline="", encoding="utf-8") as fh:
             w = csv.writer(fh)
             w.writerow(["seq", "time", "dt_ms", "source", "op", "target", "address", "register", "data",
-                        "decoded", "rtt_ms", "status", "error"])
+                        "decoded", "queue_ms", "rtt_ms", "tx_bytes", "rx_bytes", "status", "error"])
             for t in self.page.txn_log:
                 if not self.match(t):
                     continue
                 d = self.page.describe_txn(t)
                 w.writerow([t["seq"], _ts(t["time"]), "" if t.get("dt") is None else f"{t['dt'] * 1000:.3f}",
                             t.get("src") or "", _op_text(t), d["target"], d["addr"], d["reg"], d["data"],
-                            d["decoded"], "" if t.get("rtt") is None else f"{t['rtt'] * 1000:.1f}", _status(t),
-                            t.get("err") or ""])
+                            d["decoded"], "" if t.get("queue") is None else f"{t['queue'] * 1000:.2f}",
+                            "" if t.get("rtt") is None else f"{t['rtt'] * 1000:.1f}", t.get("tx_n", ""),
+                            t.get("rx_n", ""), _status(t), t.get("err") or ""])
 
     def _retheme(self, *_):
         super()._retheme()
@@ -923,7 +981,8 @@ class TrafficWindow(_Window):
         self.h_no.setText(f"#{t['seq']}")
         self.h_op.setText(_op_text(t))
         self.h_op.setStyleSheet(f"color: {_op_color(_op_class(t), tok)};")
-        self.h_reg.setText(page._reg_label(t["addr"]) if t.get("addr") is not None else _op_text(t))
+        self.h_reg.setText(page._reg_label(t["addr"]) if t.get("addr") is not None else
+                           f"Z ×{t.get('n', 1)}" if t["op"] == "Z" else _op_text(t))
         self.h_addr.setText(_hx(t.get("addr")))
         self.h_addr.setStyleSheet(f"color: {tok['blk_ext_t']};")
         fill, ink, edge = _chip_colors(t.get("src") or "", tok)
@@ -948,14 +1007,19 @@ class TrafficWindow(_Window):
             self.path.hide()
             self.legend.hide()
             self.no_path.setText(tr("Link event · no bus transaction") +
-                                 (f"  ·  {t.get('data')}" if t.get("data") else ""))
+                                 (f"  ·  {t.get('data')}" if t.get("data") else "") +
+                                 (f"  ·  {tr('bridge idle · alive')}" if t["op"] == "Z" else ""))
             self.no_path.show()
         # raw hexbus
         raw = t.get("raw") or []
         tx = [ln[3:] for ln in raw if ln.startswith("TX ")]
         rx = [ln[3:] for ln in raw if ln.startswith("RX ")]
         show_raw = self.raw_chk.isChecked()
-        if raw:
+        if t["op"] == "Z":
+            self.d_tx.setText(f"<b style='color:{tok['accent']}'>TX</b>&nbsp; —")
+            self.d_rx.setText(f"<b style='color:{tok['changed']}'>RX</b>&nbsp; " + "Z" * min(t.get("n", 1), 64) +
+                              (" …" if t.get("n", 1) > 64 else ""))
+        elif raw:
             self.d_tx.setText(f"<b style='color:{tok['accent']}'>TX</b>&nbsp; " + (" ".join(tx) or "—"))
             self.d_rx.setText(f"<b style='color:{tok['changed']}'>RX</b>&nbsp; " + (" ".join(rx) or "—"))
         else:
@@ -963,21 +1027,29 @@ class TrafficWindow(_Window):
             self.d_rx.setText("")
         for w in (self.raw_head, self.d_tx, self.d_rx):
             w.setVisible(show_raw)
-        # timing: the UART time from the characters sent and received, the rest is bridge + AXI
-        rtt = t.get("rtt")
+        # timing. queue: measured (queued by the client -> command on the port). UART: the bytes
+        # counted on the port during the transaction at the line rate (8N1). The rest of the
+        # round trip is the USB-serial adapter, the bridge and the AXI access.
+        rtt, queue = t.get("rtt"), t.get("queue")
         try:
             baud = int(page.baud_cb.currentText())
         except ValueError:
             baud = 115200
-        chars = sum(len(x) + 1 for x in tx + rx)
-        uart = chars * 10 / baud if chars else None
-        if rtt is not None and uart is not None:
-            axi = max(0.0, rtt - uart)
-            self.t_vals[1].setText(f"≈ {uart * 1000:.1f} ms")
-            self.t_vals[2].setText(f"≈ {axi * 1000:.1f} ms")
-            self.tbar.set([(uart, tok["blk_ip_b"]), (axi, tok["blk_master_b"])])
+        if t.get("tx_n") is not None:
+            chars = t["tx_n"] + t.get("rx_n", 0)
         else:
-            self.tbar.set([])
+            chars = sum(len(x) + 1 for x in tx + rx)
+        uart = chars * 10 / baud if chars else None
+        if queue is not None:
+            self.t_vals[0].setText(f"{queue * 1000:.1f} ms")
+        parts = [(queue, tok["blk_master_b"])] if queue else []
+        if rtt is not None and uart is not None:
+            uart = min(uart, rtt)
+            rest = rtt - uart
+            self.t_vals[1].setText(f"{uart * 1000:.1f} ms  ({chars} B)")
+            self.t_vals[2].setText(f"{rest * 1000:.1f} ms")
+            parts += [(uart, tok["blk_ip_b"]), (rest, tok["changed"])]
+        self.tbar.set(parts)
         self.t_vals[3].setText(f"{rtt * 1000:.1f} ms" if rtt is not None else "—")
         # bit fields of the value
         self.f_head.setText((tr("Fields") + (f" · {d['reg']}" if d["reg"] else "")).upper())
@@ -1109,17 +1181,18 @@ class ConnectionPanel(QFrame):
         """)
         self.dot.setStyleSheet(f"color: {dot};")
         _clear(self.body)
-        keys = {"ok": ["Port", "Bridge", "RTT min / avg / max", "@rtt", "TX / RX", "Link load", "Timeouts",
+        keys = {"ok": ["Port", "Bridge", "Board ID", "RTT min / avg / max", "@rtt", "TX / RX", "Link load", "Timeouts",
                        "Bus errors"],
                 "checking": ["Port", "Bridge", "TX / RX"],
                 "silent": ["Port", "Last TX", "Last RX", "Queued requests", "@rx", "@check"],
-                "lost": ["Error", "Live watch", "IP interfaces", "TX / RX"],
+                "lost": ["Error", "Live watch", "IP interfaces", "Dropped requests", "Auto reconnect"],
                 "closed": ["Port"]}[state]
         labels = {"Port": tr("Port"), "Bridge": tr("Bridge"), "RTT min / avg / max": tr("RTT min / avg / max"),
                   "TX / RX": "TX / RX", "Link load": tr("Link load"), "Timeouts": tr("Timeouts"),
                   "Bus errors": tr("Bus errors"), "Last TX": tr("Last TX"), "Last RX": tr("Last RX"),
                   "Queued requests": tr("Queued requests"), "Error": tr("Error"), "Live watch": tr("Live watch"),
-                  "IP interfaces": tr("IP interfaces")}
+                  "IP interfaces": tr("IP interfaces"), "Board ID": tr("Board ID"),
+                  "Dropped requests": tr("Dropped requests"), "Auto reconnect": tr("Auto reconnect")}
         self.kv = {}
         self.rtt_bars = self.rx_bars = None
         for k in keys:
@@ -1222,6 +1295,8 @@ class ConnectionPanel(QFrame):
             avg = sum(rt) / len(rt) if rt else 0
             self._set("Port", port)
             self._set("Bridge", "hexbus + hbauto" if getattr(link, "hbauto", None) else "hexbus")
+            text, idst = page.board_id_text()
+            self._set("Board ID", text, {"ok": tok["ok_t"], "err": tok["danger"]}.get(idst))
             self._set("RTT min / avg / max",
                       f"{min(rt) * 1000:.0f} / {avg * 1000:.0f} / {max(rt) * 1000:.0f} ms" if rt else "—")
             if self.rtt_bars is not None:
@@ -1255,11 +1330,22 @@ class ConnectionPanel(QFrame):
             t0, err = page._port_lost
             self.title.setText(tr("Port lost"))
             self.since.setText(tr("since {0}").format(_ts(t0, False)))
-            self.msg.setText(tr("{0} disappeared from the system.").format(page.port_cb.currentText()))
-            self._set("Error", err)
-            self._set("Live watch", tr("stopped · {0} registers").format(len(page.watch)))
+            lost = page._lost or {}
+            port = lost.get("port") or page.port_cb.currentText()
+            self.msg.setText(tr("{0} disappeared from the system.").format(port) + (
+                " " + tr("Waiting for it to come back.") if page.auto_reconnect else ""))
+            self._set("Error", _first_line(err))
+            n = len(page.watch)
+            self._set("Live watch", (tr("paused · {0} registers") if lost.get("watch") and page.auto_reconnect
+                                     else tr("stopped · {0} registers")).format(n))
             self._set("IP interfaces", ", ".join(page._clients()) or "—")
-            self._set("TX / RX", f"{tx:,} B / {rx:,} B".replace(",", " "))
+            self._set("Dropped requests", str(lost.get("dropped", 0)),
+                      tok["danger"] if lost.get("dropped") else None)
+            if page.auto_reconnect:
+                self._set("Auto reconnect", tr("on · same port, same baud · try {0}").format(lost.get("tries", 0)),
+                          tok["ok_t"])
+            else:
+                self._set("Auto reconnect", tr("off (Debug menu)"), tok["muted"])
         else:
             self.title.setText(tr("Not connected"))
             self.since.setText("")

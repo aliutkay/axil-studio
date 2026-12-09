@@ -57,6 +57,11 @@ class HexbusLink:
         # one call per bus transaction (dict, see _txn), on the thread that made it
         self.txn_cb = txn_cb
         self.source = ""        # who makes the current transactions (set by the caller around a job)
+        # time.monotonic() at which the caller queued the current job (set around a job, like
+        # `source`): the first transaction of the job reports the wait as its queue time
+        self.req_t = None
+        self._t_tx = None       # ... when the last command went out on the port
+        self._tx_n = self._rx_n0 = 0
         self.tx_bytes = self.rx_bytes = 0
         self.last_rx = None     # time.monotonic() of the last byte from the board
         self.last_ok = None     # ... of the last complete answer
@@ -144,22 +149,34 @@ class HexbusLink:
 
     def _txn(self, op, addr, data=None, n=1, t0=None, err=None):
         """Report one bus transaction: op R / W / RB (burst read) / WB (pipelined writes) /
-        P (periodic scan start) / T (bridge ping)."""
+        P (periodic scan start) / T (bridge ping).
+
+        t0: when the transaction was asked for (before waiting for the link). Measured:
+        queue = asked (or queued by the caller, `req_t`) -> command written to the port,
+        rtt = written -> answer complete, tx_n / rx_n = bytes sent / received meanwhile."""
+        now = time.monotonic()
+        q0, self.req_t = (self.req_t if self.req_t is not None else t0), None
+        t_tx = self._t_tx if t0 is not None else None
+        self._t_tx = None
         cb = self.txn_cb
         if cb is None:
             return
+        rec = {"time": time.time(), "src": self.source, "op": op, "addr": addr, "data": data, "n": n,
+               "rtt": None if t0 is None or err else now - (t_tx if t_tx is not None else t0), "err": err,
+               "quiet": self.quiet}
+        if t_tx is not None:
+            rec["queue"] = max(0.0, t_tx - q0) if q0 is not None else None
+            rec["tx_n"], rec["rx_n"] = self._tx_n, max(0, self.rx_bytes - self._rx_n0)
         try:
-            cb({"time": time.time(), "src": self.source, "op": op, "addr": addr, "data": data, "n": n,
-                "rtt": None if t0 is None or err else time.monotonic() - t0, "err": err,
-                "quiet": self.quiet})
+            cb(rec)
         except Exception:  # noqa: BLE001  (a display bug must not break the bus)
             pass
 
     def ping(self):
         """Is the bridge answering? `T` (bridge reset: no AXI access, the address register is
         reloaded on the next access). Returns the round trip in s."""
+        t0 = time.monotonic()
         with self._lock:
-            t0 = time.monotonic()
             self._cur_addr = None
             try:
                 tokens = self._transact("T\n", 1)
@@ -168,8 +185,9 @@ class HexbusLink:
                 raise
             if tokens[0][0] != "T":
                 raise HexbusError(tr("Unexpected reset response {0}").format(tokens[0]))
+            t_tx = self._t_tx or t0
             self._txn("T", None, t0=t0)
-            return time.monotonic() - t0
+            return time.monotonic() - t_tx
 
     def _start_reader(self):
         self._running = True
@@ -315,10 +333,13 @@ class HexbusLink:
                 self._rx.get_nowait()
             if not self.quiet:
                 self.log_cb("TX", label)
+            self._t_tx = None
+            self._rx_n0 = self.rx_bytes
             t0 = time.monotonic()
             try:
                 self.ser.write(text.encode("ascii"))
                 self.tx_bytes += len(text)
+                self._t_tx, self._tx_n = time.monotonic(), len(text)
             except Exception as exc:
                 self._running = False
                 raise HexbusError(tr("Serial write failed: {0}").format(exc)) from exc
@@ -367,10 +388,10 @@ class HexbusLink:
         target = (addr & 0xFFFFFFFC) | 1
         op = "R" if cmd == "R" else "W"
         wval = None if cmd == "R" else int(cmd[1:], 16)
+        t0 = time.monotonic()           # asked: the wait for the link counts as queue time
         with self._lock:
             self._stop_periodic_locked()
             prefix = "" if self._cur_addr == target else f"A{target:x}"
-            t0 = time.monotonic()
             try:
                 what = (tr("read of 0x{0:08X}") if cmd == "R" else tr("write of 0x{0:08X}")).format(addr & 0xFFFFFFFC)
                 tokens = self._transact(prefix + cmd + "\n", 2 if prefix else 1, what)
