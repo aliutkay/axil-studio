@@ -48,6 +48,7 @@ class WrapperPage(ToolPage):
     subtitle = tr("Generate AXI4-Lite slave HDL, testbench and documentation from a register map.")
     description = tr("AXI4-Lite slave generation from a register map: synthesizable Verilog, a self-checking testbench and register documentation, plus HDL Designer wrappers for existing AXI4-Lite modules.")
     icon_name = "wrapper"
+    hub_text = tr("Generate AXI4-Lite slave HDL")
 
     def __init__(self, ctx, parent=None):
         super().__init__(ctx, parent)

@@ -304,6 +304,7 @@ class AddressMapPage(ToolPage):
     subtitle = tr("Arrange the system address map: base addresses, windows, port order and subsystems.")
     description = tr("System address map: IP instances, external slaves and subsystems in a bus hierarchy, with automatic or fixed base addresses, window sizing, alignment and overlap checks and Excel export.")
     icon_name = "addrmap"
+    hub_text = tr("Assign base addresses and windows")
 
     def __init__(self, ctx, parent=None):
         super().__init__(ctx, parent)

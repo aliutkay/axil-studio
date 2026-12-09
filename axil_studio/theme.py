@@ -175,6 +175,21 @@ QPushButton[variant="danger"]:disabled, #ActionBar QPushButton[variant="danger"]
 #IconTile {{ background: {accent_soft}; border-radius: 10px; }}
 #Divider {{ background: {border}; max-height: 1px; min-height: 1px; border: none; }}
 
+/* ---------------------------------------------------------------- hub (start page) */
+#HubPage, #HubPage > QWidget {{ background: {surface}; }}
+QLabel[role="hubHead"] {{ color: {muted}; font-size: 13px; font-weight: 600; }}
+QLabel[role="hubName"] {{ color: {accent}; font-size: 14px; }}
+QLabel[role="hubName"][current="true"] {{ color: {text}; font-weight: 600; }}
+QLabel[role="hubPath"] {{ color: {muted}; font-family: "{mono}"; font-size: 11px; }}
+QPushButton#HubTool {{ background: transparent; border: none; border-radius: 7px; padding: 0; text-align: left; }}
+QPushButton#HubTool:hover {{ background: {hover}; }}
+QPushButton#HubTool:focus {{ background: {accent_soft}; }}
+QPushButton#HubLink {{ background: transparent; border: none; color: {accent}; padding: 5px 0; font-size: 14px; text-align: left; }}
+QPushButton#HubLink:hover {{ text-decoration: underline; }}
+QPushButton#HubRecent {{ background: transparent; border: none; border-radius: 6px; padding: 0; text-align: left; }}
+QPushButton#HubRecent:hover {{ background: {hover}; }}
+#HubTile {{ background: {accent_soft}; border-radius: 7px; }}
+
 /* ---------------------------------------------------------------- buttons */
 QPushButton, QToolButton {{
     background: {surface}; border: 1px solid {border}; border-radius: 7px;

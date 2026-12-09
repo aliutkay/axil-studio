@@ -13,20 +13,19 @@ _HEAD = ('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none
 
 PATHS = {
     "home": '<path d="M3 11l9-7 9 7"/><path d="M5 10v10h14V10"/><path d="M10 20v-6h4v6"/>',
-    # chip with pins: Slave Interface Wrapper
-    "wrapper": '<rect x="6" y="6" width="12" height="12" rx="2"/><rect x="9.5" y="9.5" width="5" height="5" rx="1"/>'
-               '<path d="M9 2v4M15 2v4M9 18v4M15 18v4M2 9h4M2 15h4M18 9h4M18 15h4"/>',
+    # block inside a frame: Slave Interface Wrapper (the slave wrapped around the register block)
+    "wrapper": '<rect x="3.5" y="3.5" width="17" height="17" rx="2.5"/><rect x="8.5" y="8.5" width="7" height="7" rx="1"/>',
     # table with a bit row: Register Map Editor
     "regmap": '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18M3 14h18M9 9v11M15 9v11"/>',
     # stacked address blocks with a pointer: Address Map Editor
     "addrmap": '<rect x="8" y="3" width="13" height="5" rx="1"/><rect x="8" y="10" width="13" height="5" rx="1"/>'
                '<rect x="8" y="17" width="13" height="4" rx="1"/><path d="M2 12.5h4M4.5 10.5l2 2-2 2"/>',
-    # nodes on a bus: Interconnect
-    "interconnect": '<circle cx="5" cy="5" r="2.2"/><circle cx="5" cy="19" r="2.2"/><circle cx="19" cy="5" r="2.2"/>'
-                    '<circle cx="19" cy="12" r="2.2"/><circle cx="19" cy="19" r="2.2"/>'
-                    '<path d="M7.2 5H11v14H7.2M11 12h5.8M11 5h5.8M11 19h5.8"/>',
-    # terminal prompt: Debug Bridge
-    "debug": '<rect x="3" y="4" width="18" height="16" rx="2.5"/><path d="M7 9l3 3-3 3M12.5 15H17"/>',
+    # crossbar, every input to every output: Interconnect
+    "interconnect": '<circle cx="4" cy="6" r="1.8"/><circle cx="4" cy="18" r="1.8"/><circle cx="20" cy="6" r="1.8"/>'
+                    '<circle cx="20" cy="18" r="1.8"/><path d="M5.8 6h12.4M5.8 18h12.4M5.6 7.2l12.8 9.6M5.6 16.8l12.8-9.6"/>',
+    # chip with pins: Debug Bridge (registers on the real hardware)
+    "debug": '<rect x="6" y="6" width="12" height="12" rx="2"/><rect x="9.5" y="9.5" width="5" height="5" rx="1"/>'
+             '<path d="M9 2v4M15 2v4M9 18v4M15 18v4M2 9h4M2 15h4M18 9h4M18 15h4"/>',
     "folder": '<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>',
     "file": '<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/>',
     "save": '<path d="M5 3h11l5 5v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z"/><path d="M7 3v5h8M7 21v-7h10v7"/>',

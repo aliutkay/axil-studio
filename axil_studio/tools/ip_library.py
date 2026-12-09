@@ -44,6 +44,7 @@ class IPLibraryPage(ToolPage):
     subtitle = tr("Manage the project's IPs and reusable, versioned IP libraries.")
     description = tr("IP management for the project and shared IP libraries (.axlib.json): versioned IPs, their address-map instances, and transfer between projects and libraries.")
     icon_name = "library"
+    hub_text = tr("Manage the project's IPs and libraries")
 
     picked = Signal()          # picker mode: an IP was double-clicked
 

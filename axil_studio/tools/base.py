@@ -14,6 +14,7 @@ class ToolPage(QWidget):
     subtitle = ""
     description = ""        # home page card text
     icon_name = "file"
+    hub_text = ""           # one line under the tool on the start page
 
     def __init__(self, ctx: ProjectContext, parent=None):
         super().__init__(parent)

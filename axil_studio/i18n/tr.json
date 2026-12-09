@@ -1380,5 +1380,22 @@
  "“{0}” in the project will be updated.": "Projedeki “{0}” güncellenecek.",
  "“{0}” is not an IP definition of the project.": "“{0}” projede bir IP tanımı değil.",
  "“{0}” will be added to the project as a new IP.": "“{0}” projeye yeni IP olarak eklenecek.",
- "← enter the base address set on the interconnect; every address follows": "← interconnect'teki base adresi buraya yaz; tüm adresler güncellenir"
+ "← enter the base address set on the interconnect; every address follows": "← interconnect'teki base adresi buraya yaz; tüm adresler güncellenir",
+ "Version {0}": "Sürüm {0}",
+ "Recent": "Son projeler",
+ "Tools": "Araçlar",
+ "New project…": "Yeni proje…",
+ "Open project…": "Proje aç…",
+ "Start an empty project": "Boş bir proje başlat",
+ "Open a project file": "Bir proje dosyası aç",
+ "No recent projects": "Son proje yok",
+ "Open now": "Şu an açık",
+ "IP Library: the project's IPs and their address-map instances, IP libraries": "IP Kütüphanesi: projenin IP'leri, adres haritasındaki örnekleri ve IP kütüphaneleri",
+ "Define registers and bit fields": "Register'ları ve bit alanlarını tanımla",
+ "Generate AXI4-Lite slave HDL": "AXI4-Lite slave HDL'i üret",
+ "Assign base addresses and windows": "Taban adresleri ve pencereleri ata",
+ "Configure crossbars": "Crossbar'ları yapılandır",
+ "Write HDL Designer blocks": "HDL Designer bloklarını yaz",
+ "Test registers on hardware": "Register'ları donanımda test et",
+ "Manage the project's IPs and libraries": "Projenin IP'lerini ve kütüphanelerini yönet"
 }

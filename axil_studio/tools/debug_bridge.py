@@ -308,6 +308,7 @@ class DebugBridgePage(ToolPage):
     subtitle = tr("Read and write AXI4-Lite registers on hardware over UART.")
     description = tr("Register access on hardware through a UART hexbus bridge, organized by the project's address map: decoded register views, periodic reads and a built-in simulator for work without a board.")
     icon_name = "debug"
+    hub_text = tr("Test registers on hardware")
 
     _log = Signal(str, str)
     _txn_sig = Signal(object)               # hexbus transaction (worker thread -> GUI)

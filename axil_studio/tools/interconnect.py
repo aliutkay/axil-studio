@@ -44,6 +44,7 @@ class InterconnectPage(ToolPage):
     subtitle = tr("Configure the system's AXI4-Lite crossbars and generate their HDL.")
     description = tr("Crossbar configuration for every bus of the address map: masters, module names and port style, with slave ports and address decoding that follow the address map, system and crossbar block diagrams (PDF, draw.io) and HDL wrappers for ZipCPU axilxbar.")
     icon_name = "interconnect"
+    hub_text = tr("Configure crossbars")
 
     def __init__(self, ctx, parent=None):
         super().__init__(ctx, parent)

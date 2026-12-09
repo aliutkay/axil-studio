@@ -32,6 +32,7 @@ class HdlGeneratorPage(ToolPage):
     subtitle = tr("Set up IP blocks with their own generators and write parameterless HDL Designer blocks.")
     description = tr("IP blocks set up with meaningful values (clock, baud rate, line type, pins) in each IP's own generator application; writes <instance>_pk.v per instance: packed AXI ports, no parameters, port widths and values built in.")
     icon_name = "generator"
+    hub_text = tr("Write HDL Designer blocks")
 
     def __init__(self, ctx, parent=None):
         super().__init__(ctx, parent)
