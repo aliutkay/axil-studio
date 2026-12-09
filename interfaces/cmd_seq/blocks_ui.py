@@ -9,6 +9,7 @@ Ctrl+click or a rectangle drawn on the empty canvas selects several blocks; Ctrl
 Delete and Ctrl+/ (disable) work on the selection. The middle button (or Space + drag) pans.
 """
 
+import html
 import json
 import os
 import re
@@ -1509,7 +1510,7 @@ class BlocksTab(QWidget):
         self.io_buttons.append(self.btn_run)
         self.file_lbl = QLabel("")
         self.file_lbl.setFont(look.mono_font(-1))
-        self.file_lbl.setProperty("role", "muted")
+        self.file_lbl.setTextFormat(Qt.TextFormat.RichText)
         self.canvas = Canvas(self)
         file_menu = QMenu(self)
         file_menu.addAction(tr("New"), self.new)
@@ -1623,13 +1624,12 @@ class BlocksTab(QWidget):
         bar = QFrame()
         bar.setObjectName("PanelHead")
         bl = QHBoxLayout(bar)
-        bl.setContentsMargins(8, 5, 8, 5)
+        bl.setContentsMargins(12, 5, 8, 5)
         bl.setSpacing(6)
-        for w in (menu_button(tr("File"), file_menu), menu_button(tr("Edit"), edit_menu)):
-            bl.addWidget(w)
-        bl.addSpacing(6)
         bl.addWidget(self.file_lbl)
         bl.addStretch(1)
+        for w in (menu_button(tr("File"), file_menu), menu_button(tr("Edit"), edit_menu)):
+            bl.addWidget(w)
         bl.addWidget(icon_button("↶", self.undo, tr("Undo (Ctrl+Z)")))
         bl.addWidget(icon_button("↷", self.redo, tr("Redo (Ctrl+Shift+Z)")))
         vline = QFrame()
@@ -2049,9 +2049,11 @@ class BlocksTab(QWidget):
 
     # ---- files
     def _file_text(self):
-        name = os.path.basename(self.path) if self.path else tr("(not saved)")
-        self.file_lbl.setText(name + (" <span style='color:#F79009'>●</span>" if self.modified else ""))
-        self.file_lbl.setToolTip(self.path)
+        name = os.path.basename(self.path) if self.path else tr("untitled") + ".seqblocks.json"
+        unsaved = self.modified or not self.path
+        self.file_lbl.setText(f"<span style='color:{look.tokens().get('muted', '#5A6475')}'>{html.escape(name)}</span>" +
+                              ("&nbsp;<span style='color:#F79009'>●</span>" if unsaved else ""))
+        self.file_lbl.setToolTip((self.path or tr("(not saved)")) + ("\n" + tr("Unsaved changes") if unsaved else ""))
 
     def confirm_discard(self):
         return not self.modified or look.confirm(self, tr("Blocks"), tr("Discard the unsaved changes?"), tr("Discard"))
