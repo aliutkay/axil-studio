@@ -103,10 +103,16 @@ QPushButton[variant="ghost"] {{ background: transparent; border-color: transpare
 QPushButton[variant="ghost"]:hover {{ background: {t['hover']}; border-color: {t['border']}; }}
 QFrame#Toolbar {{ background: {t['surface']}; border-bottom: 1px solid {t['border']}; }}
 QFrame#Toolbar QLabel[role="title"] {{ font-size: 13px; }}
-QPushButton[view] {{ background: transparent; border: 1px solid transparent; border-radius: 5px; padding: 5px 12px;
+QFrame#ViewGroup {{ background: {t['surface2']}; border: 1px solid {t['border']}; border-radius: 7px; }}
+QPushButton[view] {{ background: transparent; border: 1px solid transparent; border-radius: 5px; padding: 4px 14px;
     color: {t['muted']}; font-weight: 500; }}
-QPushButton[view]:hover {{ background: {t['hover']}; }}
-QPushButton[view]:checked {{ background: {t['accent_soft']}; color: {t['accent']}; font-weight: 600; }}
+QPushButton[view]:hover {{ color: {t['text']}; }}
+QPushButton[view]:checked {{ background: {t['surface']}; border-color: {edge}; color: {t['accent']}; font-weight: 600; }}
+QPushButton:checked {{ background: {t['accent_soft']}; color: {t['accent']}; border-color: {t['accent']}; }}
+QTableWidget#FlatTable, QListWidget#FlatTable {{ border: none; border-radius: 0; }}
+QFrame#PanelHead[top="true"] {{ border-top: 1px solid {t['border']}; }}
+QLabel#EditorStatus {{ background: {t['surface']}; border-top: 1px solid {t['border']}; }}
+QLabel[role="pill"][state="neutral"] {{ color: {t['muted']}; border-color: {t['border']}; }}
 QPushButton[tab] {{ background: transparent; border: none; border-bottom: 2px solid transparent; border-radius: 0;
     padding: 6px 2px; margin-right: 12px; color: {t['muted']}; }}
 QPushButton[tab]:hover {{ color: {t['text']}; }}

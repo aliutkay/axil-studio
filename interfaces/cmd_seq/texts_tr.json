@@ -485,5 +485,16 @@
  "No problems": "Sorun yok",
  "Show every block": "Tüm blokları göster",
  "Fit": "Sığdır",
- "Unsaved changes": "Kaydedilmemiş değişiklikler"
+ "Unsaved changes": "Kaydedilmemiş değişiklikler",
+ "Bus error": "Bus hatası",
+ "Core": "Çekirdek",
+ "Counters": "Sayaçlar",
+ "Execution": "Yürütme",
+ "Filter names": "İsimleri filtrele",
+ "Labels, constants and the register names of the project. Double-click to insert at the cursor.": "Etiketler, sabitler ve projenin register adları. İmlecin olduğu yere eklemek için çift tıklayın.",
+ "Line": "Satır",
+ "Machine code": "Makine kodu",
+ "Machine word": "Makine kelimesi",
+ "Names": "İsimler",
+ "What Load writes into the device: one 64-bit word per instruction, at its address. Double-click a row to go to its line.": "Yükle'nin cihaza yazdığı: her komut için, kendi adresine bir 64 bit kelime. Satırına gitmek için bir satıra çift tıklayın."
 }

@@ -14,6 +14,7 @@ POLICIES); nothing pops up.
 
 import concurrent.futures
 import csv
+import html
 import os
 import re
 import sys
@@ -451,6 +452,11 @@ class SeqWindow(QWidget):
         row.addSpacing(14)
         self.view_btns = {}
         self.view_group = QButtonGroup(self)
+        group = QFrame()
+        group.setObjectName("ViewGroup")
+        gl = QHBoxLayout(group)
+        gl.setContentsMargins(2, 2, 2, 2)
+        gl.setSpacing(2)
         for i, (key, text) in enumerate(VIEWS):
             b = QPushButton(tr(text))
             b.setProperty("view", key)
@@ -459,7 +465,8 @@ class SeqWindow(QWidget):
             b.clicked.connect(lambda _c=False, i=i: self.tabs.setCurrentIndex(i))
             self.view_group.addButton(b)
             self.view_btns[key] = b
-            row.addWidget(b)
+            gl.addWidget(b)
+        row.addWidget(group)
         row.addStretch(1)
         # one button for Run and Pause: the core either runs or not
         self.run_btn = look.button("", "go", self.run_or_pause)
@@ -729,9 +736,10 @@ class SeqWindow(QWidget):
         page = QWidget()
         page.setObjectName("Page")
         lay = QVBoxLayout(page)
-        lay.setContentsMargins(12, 10, 12, 8)
-        lay.setSpacing(8)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(0)
         self.editor = asm_editor.CodeEditor()
+        self.editor.setFrameShape(QFrame.Shape.NoFrame)
         self.editor.textChanged.connect(self._text_changed)
         self.editor.cursorPositionChanged.connect(self._update_status_bar)
         self.editor.gutter_line.connect(lambda no: self.editor.goto_line(no))
@@ -757,7 +765,8 @@ class SeqWindow(QWidget):
             a = edit_menu.addAction(entry[0], entry[1])
             a.setShortcut(QKeySequence(entry[2]))
             a.setShortcutContext(Qt.ShortcutContext.WidgetShortcut)
-        self.file_lbl = look.label("", "muted")
+        self.file_lbl = QLabel("")
+        self.file_lbl.setFont(look.mono_font(-1))
         self.load_btn = look.button(tr("Load"), None, self.load,
                                     tr("Stop the sequencer, write the code into the device and check it"))
         self.load_run_btn = look.button(tr("Load & Run").replace("&", "&&"), "primary", lambda: self.load(run=True),
@@ -769,68 +778,82 @@ class SeqWindow(QWidget):
         self.follow.setChecked(self.client.settings.get("follow_pc", True) is not False)
         self.follow.toggled.connect(lambda on: self._remember(follow_pc=on))
         self._io += [self.load_btn, self.load_run_btn, self.run_to_btn]
-        lay.addLayout(look.hline(
-            blocks_ui.menu_button(tr("File"), file_menu), blocks_ui.menu_button(tr("Edit"), edit_menu), 8,
-            self.file_lbl, "stretch", self.follow, 4, self.run_to_btn, 12,
+        bar = QFrame()
+        bar.setObjectName("PanelHead")
+        bar.setLayout(look.hline(
+            self.file_lbl, "stretch", blocks_ui.menu_button(tr("File"), file_menu),
+            blocks_ui.menu_button(tr("Edit"), edit_menu), 10, self.follow, 4, self.run_to_btn, 10,
             look.button(tr("Send to Blocks") + "  →", None, self.to_blocks, tr("Open this code as blocks in the Blocks view")),
             look.button(tr("Assemble"), None, self.assemble, tr("Assemble the code and list the problems, without touching the device (F7)")),
             self.load_btn, self.load_run_btn, stretch=False))
-        lay.addWidget(self.find_bar)
+        bar.layout().setContentsMargins(12, 5, 8, 5)
+        lay.addWidget(bar)
 
         split = QSplitter(Qt.Orientation.Horizontal)
-        left = QWidget()
+        split.setObjectName("Flat")
+        split.setHandleWidth(1)
+        left = QFrame()
+        left.setObjectName("Panel")
         ll = QVBoxLayout(left)
         ll.setContentsMargins(0, 0, 0, 0)
-        ll.setSpacing(4)
+        ll.setSpacing(0)
+        ll.addWidget(self.find_bar)
         ll.addWidget(self.editor, 1)
+        # problems: under the editor, only while there are some
+        self.problems_box = QFrame()
+        self.problems_box.setObjectName("PanelFoot")
+        pl = QVBoxLayout(self.problems_box)
+        pl.setContentsMargins(12, 6, 12, 6)
+        pl.setSpacing(4)
+        self.problems_title = look.label("", "section")
+        pl.addWidget(self.problems_title)
+        self.problems = QListWidget()
+        self.problems.setObjectName("FlatTable")
+        self.problems.itemClicked.connect(lambda it: self.editor.goto_line(it.data(Qt.ItemDataRole.UserRole) or 1))
+        pl.addWidget(self.problems)
+        self.problems_box.hide()
+        ll.addWidget(self.problems_box)
         self.status_bar = look.label("", "muted")
+        self.status_bar.setObjectName("EditorStatus")
+        self.status_bar.setContentsMargins(12, 4, 12, 4)
         ll.addWidget(self.status_bar)
         split.addWidget(left)
 
+        # side: the names the code can use, and what the device receives
         self.side = QTabWidget()
         self.side.setObjectName("Side")
         self.side.setDocumentMode(True)
         sym = QWidget()
         sl = QVBoxLayout(sym)
-        sl.setContentsMargins(0, 6, 0, 0)
+        sl.setContentsMargins(8, 8, 8, 6)
+        sl.setSpacing(6)
         self.sym_filter = QLineEdit()
-        self.sym_filter.setPlaceholderText(tr("Filter"))
+        self.sym_filter.setPlaceholderText(tr("Filter names"))
         self.sym_filter.setClearButtonEnabled(True)
         self.sym_filter.textChanged.connect(self._filter_symbols)
         sl.addWidget(self.sym_filter)
-        self.sym_table = QTableWidget(0, 3)
-        self.sym_table.setHorizontalHeaderLabels([tr("Name"), tr("Kind"), tr("Value")])
-        self.sym_table.verticalHeader().hide()
-        self.sym_table.setShowGrid(False)
-        self.sym_table.setAlternatingRowColors(True)
-        self.sym_table.verticalHeader().setDefaultSectionSize(24)
-        self.sym_table.setFont(look.mono_font(-1))
-        self.sym_table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
-        self.sym_table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+        self.sym_table = self._flat_table([tr("Name"), tr("Kind"), tr("Value")])
         self.sym_table.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
         self.sym_table.cellDoubleClicked.connect(
             lambda r, _c: self.editor.insert_word(self.sym_table.item(r, 0).text()))
         sl.addWidget(self.sym_table, 1)
-        self.sym_lbl = look.label(tr("Double-click to insert at the cursor"), "muted")
+        self.sym_lbl = look.label(tr("Labels, constants and the register names of the project. "
+                                     "Double-click to insert at the cursor."), "muted", wrap=True)
         sl.addWidget(self.sym_lbl)
-        self.side.addTab(sym, tr("Symbols"))
-        self.listing = QTableWidget(0, 4)
-        self.listing.setHorizontalHeaderLabels([tr("PC"), tr("Word"), tr("Instruction"), tr("Source")])
-        self.listing.verticalHeader().hide()
-        self.listing.setShowGrid(False)
-        self.listing.setAlternatingRowColors(True)
-        self.listing.verticalHeader().setDefaultSectionSize(24)
-        self.listing.setFont(look.mono_font(-1))
-        self.listing.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
-        self.listing.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+        self.side.addTab(sym, tr("Names"))
+        mc = QWidget()
+        ml = QVBoxLayout(mc)
+        ml.setContentsMargins(8, 8, 8, 6)
+        ml.setSpacing(6)
+        self.listing = self._flat_table([tr("Address"), tr("Line"), tr("Machine word"), tr("Instruction")])
         self.listing.horizontalHeader().setSectionResizeMode(3, QHeaderView.ResizeMode.Stretch)
         self.listing.cellDoubleClicked.connect(self._goto_listing)
-        self.side.addTab(self.listing, tr("Listing"))
-        self.problems = QListWidget()
-        self.problems.itemClicked.connect(lambda it: self.editor.goto_line(it.data(Qt.ItemDataRole.UserRole) or 1))
-        self.side.addTab(self.problems, tr("Problems"))
+        ml.addWidget(self.listing, 1)
+        ml.addWidget(look.label(tr("What Load writes into the device: one 64-bit word per instruction, "
+                                   "at its address. Double-click a row to go to its line."), "muted", wrap=True))
+        self.side.addTab(mc, tr("Machine code"))
         split.addWidget(self.side)
-        split.setSizes([760, 420])
+        split.setSizes([800, 440])
         split.setStretchFactor(0, 1)
         lay.addWidget(split, 1)
         for keys in ("F5", "F7"):
@@ -842,6 +865,21 @@ class SeqWindow(QWidget):
             sc = QShortcut(QKeySequence(keys), page, slot)
             sc.setContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
         return page
+
+    @staticmethod
+    def _flat_table(headers):
+        t = QTableWidget(0, len(headers))
+        t.setObjectName("FlatTable")
+        t.setHorizontalHeaderLabels(headers)
+        t.verticalHeader().hide()
+        t.setShowGrid(False)
+        t.setAlternatingRowColors(True)
+        t.verticalHeader().setDefaultSectionSize(24)
+        t.setFont(look.mono_font(-1))
+        t.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        t.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+        t.horizontalHeader().setDefaultAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
+        return t
 
     def toggle_comment(self):
         """; at the start of the selected lines (removed when every line has one)."""
@@ -879,8 +917,11 @@ class SeqWindow(QWidget):
         self._file_text()
 
     def _file_text(self):
-        name = os.path.basename(self.path) if self.path else tr("(not saved)")
-        self.file_lbl.setText(name + (" •" if self.editor.document().isModified() else ""))
+        name = os.path.basename(self.path) if self.path else tr("untitled") + ".s"
+        unsaved = self.editor.document().isModified() or not self.path
+        self.file_lbl.setText(f"<span style='color:{look.tokens().get('muted', '#5A6475')}'>{html.escape(name)}</span>" +
+                              ("&nbsp;<span style='color:#F79009'>●</span>" if unsaved else ""))
+        self.file_lbl.setToolTip((self.path or tr("(not saved)")) + ("\n" + tr("Unsaved changes") if unsaved else ""))
 
     def _text_changed(self):
         self._file_text()
@@ -967,13 +1008,13 @@ class SeqWindow(QWidget):
             self.listing.setRowCount(0)
             self._mark_error(str(exc))
             self._update_card_pill()
-            self.side.setCurrentWidget(self.problems)
             return False
         self.prog, self.entry, self.pc_line = prog, entry, asm.pc_line
         self.local_syms = {k: v for k, v in asm.syms.items() if k not in self.syms}
         self.listing.setRowCount(len(self.prog))
         for i, (pc, w, raw) in enumerate(self.prog):
-            for c, t in enumerate((str(pc), f"{w:016X}", A.disasm(w), raw)):
+            no = asm.pc_line.get(pc)
+            for c, t in enumerate((str(pc), str(no or ""), f"{w >> 32:08X}_{w & 0xFFFFFFFF:08X}", A.disasm(w))):
                 self.listing.setItem(i, c, QTableWidgetItem(t))
         self.listing.resizeColumnsToContents()
         self.entry_spin.setValue(self.entry)
@@ -995,8 +1036,10 @@ class SeqWindow(QWidget):
             it.setData(Qt.ItemDataRole.UserRole, self._err_line)
             it.setForeground(look.color("danger"))
             self.problems.addItem(it)
-        idx = self.side.indexOf(self.problems)
-        self.side.setTabText(idx, tr("Problems") + (f" ({self.problems.count()})" if self.problems.count() else ""))
+        n = self.problems.count()
+        self.problems.setFixedHeight(min(4, max(1, n)) * 24 + 4)
+        self.problems_title.setText(tr("Problems").upper() + f" · {n}")
+        self.problems_box.setVisible(bool(n))
         self._highlight()
         self._update_status_bar()
 
@@ -1142,36 +1185,79 @@ class SeqWindow(QWidget):
         page = QWidget()
         page.setObjectName("Page")
         lay = QHBoxLayout(page)
-        lay.setContentsMargins(12, 12, 12, 12)
-        lay.setSpacing(12)
-        left = QVBoxLayout()
-        left.setSpacing(12)
-        st = look.Card(tr("Status"))
-        g = QGridLayout()
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(0)
+        split = QSplitter(Qt.Orientation.Horizontal)
+        split.setObjectName("Flat")
+        split.setHandleWidth(1)
+
+        # ---- left: the core and its control bits
+        left = QFrame()
+        left.setObjectName("Panel")
+        col = QVBoxLayout(left)
+        col.setContentsMargins(0, 0, 0, 0)
+        col.setSpacing(0)
+        head = QFrame()
+        head.setObjectName("PanelHead")
+        hl = QHBoxLayout(head)
+        hl.setContentsMargins(14, 8, 12, 8)
+        hl.addWidget(look.label(tr("Core").upper(), "section"))
+        hl.addStretch(1)
+        self.core_badge = look.Pill("")
+        hl.addWidget(self.core_badge)
+        col.addWidget(head)
+        body = QWidget()
+        g = QGridLayout(body)
+        g.setContentsMargins(14, 10, 14, 12)
         g.setHorizontalSpacing(16)
         g.setVerticalSpacing(5)
         self.st_vals = {}
-        for i, (k, label) in enumerate((("state", tr("State")), ("pc", "PC"), ("line", tr("Source")),
-                                        ("flags", tr("Flags")), ("err", tr("Error")), ("err_pc", "ERR_PC"),
-                                        ("err_addr", "ERR_ADDR"), ("irq", "IRQ_STAT"), ("snap", "SNAP_CNT"),
-                                        ("timer", "TIMER"), ("drain", tr("Lower bus")))):
-            g.addWidget(look.label(label, "muted"), i, 0)
-            v = look.label("—", "mono")
-            v.setFont(look.mono_font())
-            v.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
-            g.addWidget(v, i, 1)
-            self.st_vals[k] = v
+        row = 0
+        groups = ((tr("Execution"), (("state", tr("State")), ("pc", "PC"), ("line", tr("Source")), ("flags", tr("Flags")))),
+                  (tr("Bus error"), (("err", tr("Error")), ("err_pc", "ERR_PC"), ("err_addr", "ERR_ADDR"))),
+                  (tr("Counters"), (("irq", "IRQ_STAT"), ("snap", "SNAP_CNT"), ("timer", "TIMER"),
+                                    ("drain", tr("Lower bus")))))
+        for gi, (title, items) in enumerate(groups):
+            if gi:
+                g.setRowMinimumHeight(row, 10)
+                row += 1
+            cap = look.label(title)
+            f = cap.font()
+            f.setBold(True)
+            cap.setFont(f)
+            g.addWidget(cap, row, 0, 1, 2)
+            row += 1
+            for k, label in items:
+                g.addWidget(look.label(label, "muted"), row, 0)
+                v = QLabel("—")
+                v.setFont(look.mono_font())
+                v.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+                g.addWidget(v, row, 1)
+                self.st_vals[k] = v
+                row += 1
         g.setColumnStretch(1, 1)
-        st.lay.addLayout(g)
-        b_irq = look.button(tr("Clear IRQ_STAT"), "ghost", lambda: self._write([(S.IRQ_STAT, 7)], self.refresh))
+        g.setRowMinimumHeight(row, 8)
+        b_irq = look.button(tr("Clear IRQ_STAT"), None, lambda: self._write([(S.IRQ_STAT, 7)], self.refresh))
         self._io.append(b_irq)
-        st.lay.addLayout(look.hline(b_irq))
-        left.addWidget(st)
-        ctl = look.Card(tr("Control"))
+        g.addWidget(b_irq, row + 1, 0, 1, 2, Qt.AlignmentFlag.AlignLeft)
+        col.addWidget(body)
+
+        chead = QFrame()
+        chead.setObjectName("PanelHead")
+        chead.setProperty("top", True)
+        chl = QHBoxLayout(chead)
+        chl.setContentsMargins(14, 8, 12, 8)
+        chl.addWidget(look.label(tr("Control").upper() + " · CTRL", "section"))
+        col.addWidget(chead)
+        ctl = QWidget()
+        cl = QVBoxLayout(ctl)
+        cl.setContentsMargins(14, 10, 14, 10)
+        cl.setSpacing(10)
         self.entry_spin = QSpinBox()
         self.entry_spin.setRange(0, (1 << 16) - 1)
         self.entry_spin.setToolTip(tr("ENTRY: where Run starts"))
-        ctl.lay.addLayout(look.hline(look.label(tr("Start address (ENTRY)")), "stretch", self.entry_spin, stretch=False))
+        self.entry_spin.setFont(look.mono_font())
+        cl.addLayout(look.hline(look.label(tr("Start address (ENTRY)")), "stretch", self.entry_spin, stretch=False))
         self.bit_boxes = {}
         for bit, name, desc in CONTROL_BITS:
             sw = look.Switch()
@@ -1179,22 +1265,33 @@ class SeqWindow(QWidget):
             sw.toggled.connect(self._bits_changed)
             self.bit_boxes[bit] = sw
             self._io.append(sw)
-            col = QVBoxLayout()
-            col.setSpacing(0)
-            col.addWidget(look.label(name, "mono"))
-            col.addWidget(look.label(tr(desc), "muted"))
-            row = QHBoxLayout()
-            row.addLayout(col, 1)
-            row.addWidget(sw)
-            ctl.lay.addLayout(row)
-        left.addWidget(ctl)
-        left.addStretch(1)
-        lay.addLayout(left, 2)
+            txt = QVBoxLayout()
+            txt.setSpacing(0)
+            nm = QLabel(f"{name} <span style='color:{look.tokens().get('muted', '#5A6475')}'>[{bit.bit_length() - 1}]</span>")
+            nm.setFont(look.mono_font())
+            txt.addWidget(nm)
+            txt.addWidget(look.label(tr(desc), "muted"))
+            r = QHBoxLayout()
+            r.addLayout(txt, 1)
+            r.addWidget(sw)
+            cl.addLayout(r)
+        col.addWidget(ctl)
+        col.addStretch(1)
+        left.setMinimumWidth(320)
+        split.addWidget(left)
 
-        rc = look.Card()
-        head = QHBoxLayout()
-        head.addWidget(look.label(tr("Registers"), "cardTitle"))
-        head.addStretch(1)
+        # ---- right: registers above the history
+        rc = QFrame()
+        rc.setObjectName("Panel")
+        rl = QVBoxLayout(rc)
+        rl.setContentsMargins(0, 0, 0, 0)
+        rl.setSpacing(0)
+        rhead = QFrame()
+        rhead.setObjectName("PanelHead")
+        rh = QHBoxLayout(rhead)
+        rh.setContentsMargins(14, 5, 8, 5)
+        rh.addWidget(look.label(tr("Registers").upper(), "section"))
+        rh.addStretch(1)
         self.col_menu = QMenu(self)
         for c in REG_COLUMNS:
             a = self.col_menu.addAction(tr(c))
@@ -1204,19 +1301,13 @@ class SeqWindow(QWidget):
             a.toggled.connect(self._columns_changed)
         cols_btn = blocks_ui.menu_button(tr("Columns"), self.col_menu)
         cols_btn.setToolTip(tr("Show or hide columns"))
-        head.addWidget(cols_btn)
-        rc.lay.addLayout(head)
-        self.regs = QTableWidget(16, 1 + len(REG_COLUMNS))
-        self.regs.setHorizontalHeaderLabels([tr("Register")] + [tr(c) for c in REG_COLUMNS])
-        self.regs.verticalHeader().hide()
+        rh.addWidget(cols_btn)
+        rl.addWidget(rhead)
+        self.regs = self._flat_table([tr("Register")] + [tr(c) for c in REG_COLUMNS])
+        self.regs.setRowCount(16)
         self.regs.setFont(look.mono_font())
-        self.regs.setAlternatingRowColors(True)
-        self.regs.setShowGrid(False)
-        self.regs.verticalHeader().setDefaultSectionSize(28)
-        self.regs.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
-        self.regs.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+        self.regs.verticalHeader().setDefaultSectionSize(26)
         hh = self.regs.horizontalHeader()
-        hh.setDefaultAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
         hh.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         hh.customContextMenuRequested.connect(lambda p: self.col_menu.exec(hh.mapToGlobal(p)))
         hh.setStretchLastSection(True)
@@ -1225,49 +1316,55 @@ class SeqWindow(QWidget):
             self.regs.setItem(i, 0, QTableWidgetItem(name))
             for c in range(1, 1 + len(REG_COLUMNS)):
                 self.regs.setItem(i, c, QTableWidgetItem("—" if c == 1 else ""))
-        self.regs.resizeColumnsToContents()
+        self.regs.setColumnWidth(0, 120)
         self.regs.setColumnWidth(1, 130)
         self.regs.setColumnWidth(2, 120)
         self.regs.setColumnWidth(3, 120)
         self._apply_columns()
-        rc.lay.addWidget(self.regs, 1)
+        rl.addWidget(self.regs, 1)
         right = QSplitter(Qt.Orientation.Vertical)
+        right.setObjectName("Flat")
+        right.setHandleWidth(1)
         right.addWidget(rc)
         right.addWidget(self._build_history())
-        right.setSizes([520, 240])
-        lay.addWidget(right, 3)
+        right.setSizes([520, 260])
+        split.addWidget(right)
+        split.setSizes([340, 1000])
+        split.setStretchFactor(1, 1)
+        split.setCollapsible(0, False)
+        lay.addWidget(split)
         return page
 
     # ---------------------------------------------------------------- history
     def _build_history(self):
         """Core state changes, loads, resets and errors, newest first."""
-        card = look.Card()
-        head = QHBoxLayout()
-        head.addWidget(look.label(tr("History"), "cardTitle"))
+        card = QFrame()
+        card.setObjectName("Panel")
+        cl = QVBoxLayout(card)
+        cl.setContentsMargins(0, 0, 0, 0)
+        cl.setSpacing(0)
+        head = QFrame()
+        head.setObjectName("PanelHead")
+        hl = QHBoxLayout(head)
+        hl.setContentsMargins(14, 5, 8, 5)
+        hl.addWidget(look.label(tr("History").upper(), "section"))
         self.hist_errs = look.Pill("")
-        head.addWidget(self.hist_errs)
-        head.addStretch(1)
+        hl.addWidget(self.hist_errs)
+        hl.addStretch(1)
         self.hist_only_err = QPushButton(tr("Errors only"))
         self.hist_only_err.setCheckable(True)
         self.hist_only_err.toggled.connect(lambda _on: self._fill_history())
-        head.addWidget(self.hist_only_err)
-        head.addWidget(look.button(tr("Clear"), None, self.clear_history, tr("Clear the history")))
-        card.lay.addLayout(head)
-        t = QTableWidget(0, 4)
-        t.setHorizontalHeaderLabels([tr("Time"), tr("Event"), "PC", tr("Detail")])
-        t.verticalHeader().hide()
-        t.setShowGrid(False)
-        t.setAlternatingRowColors(True)
-        t.verticalHeader().setDefaultSectionSize(24)
-        t.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
-        t.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
-        t.horizontalHeader().setDefaultAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
+        hl.addWidget(self.hist_only_err)
+        hl.addWidget(look.button(tr("Clear"), None, self.clear_history, tr("Clear the history")))
+        cl.addWidget(head)
+        t = self._flat_table([tr("Time"), tr("Event"), "PC", tr("Detail")])
+        t.setFont(self.font())
         t.horizontalHeader().setStretchLastSection(True)
         t.setColumnWidth(0, 100)
         t.setColumnWidth(1, 120)
         t.setColumnWidth(2, 60)
         self.hist_table = t
-        card.lay.addWidget(t, 1)
+        cl.addWidget(t, 1)
         self._fill_history()
         return card
 
@@ -1545,6 +1642,7 @@ class SeqWindow(QWidget):
         state_kind = {"RUNNING": "accent", "PAUSED": "warn", "DONE": "ok", "ERROR": "err"}.get(st.state, "")
         state = tr(st.state.capitalize())
         self.state_pill.set(state + (f" · PC {st.pc}" if st.state in ("RUNNING", "PAUSED", "ERROR") else ""), state_kind)
+        self.core_badge.set(state.upper(), state_kind or "neutral")
         no = self.pc_line.get(st.pc) if self.prog is not None else None
         src = ""
         if no:

@@ -415,8 +415,12 @@ def test_dmem_clear_columns_and_symbols(qapp, seq_bridge, no_dialogs):
     assert shown and all("PHY_CTRL" in n for n in shown)
     w.editor.setPlainText("LDI R1, 1\nBOGUS\n")
     assert not w.assemble()
-    assert w.problems.count() == 1 and w.side.currentWidget() is w.problems and w.editor.err_line == 2
-    assert "Problems (1)" in w.side.tabText(w.side.indexOf(w.problems))
+    assert w.problems.count() == 1 and w.problems_box.isVisibleTo(w.program_page) and w.editor.err_line == 2
+    assert w.problems_title.text().endswith("1")
+    w.editor.setPlainText("LDI R1, 1\n")
+    assert w.assemble() and not w.problems_box.isVisibleTo(w.program_page)
+    w.editor.setPlainText("LDI R1, 1\nBOGUS\n")
+    assert not w.assemble()
     # find and comment
     w.find_bar.edit.setText("BOGUS")
     assert w.editor.textCursor().selectedText() == "BOGUS"
