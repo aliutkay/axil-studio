@@ -553,12 +553,17 @@ class InterfaceService(QObject):
         hexbus traffic log while still updating the Debug Bridge register cache."""
         link = self.host.link
 
+        src = f"{s.iface.label(language())} · {s.ip_name}" if s.ip_name else s.iface.label(language())
+
         def work():
             link.quiet = quiet
+            before = getattr(link, "source", "")
+            link.source = src                   # the traffic shows which interface made the access
             try:
                 return job(link)
             finally:
                 link.quiet = False
+                link.source = before
 
         def ok(result):
             self._check_periodic()

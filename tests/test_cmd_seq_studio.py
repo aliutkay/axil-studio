@@ -263,9 +263,11 @@ def test_debug_bridge_tree_opens_the_sequencer(qapp, seq_bridge, monkeypatch):
     it = page._find_item(("project", "SEQ0", None))
     assert it is not None and it.data(0, ROLE) == ("project", "SEQ0", None)
     kids = {it.child(i).text(0) for i in range(it.childCount())}
-    assert {"CTRL", "STATUS", "UART0"} <= kids
-    page.tree.setCurrentItem(page._find_item(("project", "SEQ0", "CTRL")))   # a register of it
-    assert page.panel_btn.isVisibleTo(page) and page.ip.name == "SEQ0"
+    assert "UART0" in kids and "CTRL" not in kids           # blocks only; registers are listed beside
+    page.select_key(("project", "SEQ0", "CTRL"))            # a register of it
+    regs = {page.regs.topLevelItem(i).text(0) for i in range(page.regs.topLevelItemCount())}
+    assert {"CTRL", "STATUS"} <= regs and "UART0" not in regs
+    assert page.panel_btn.isVisibleTo(page) and page.ip.name == "SEQ0" and page.reg.name == "CTRL"
     opened = []
     monkeypatch.setattr(page, "open_panel", lambda g=None, n=None: opened.append((g, n)))
     page._tree_double_click(it)

@@ -52,8 +52,16 @@ def list_ports():
 class HexbusLink:
     """Thread-safe request/response link to the hexbus bridge."""
 
-    def __init__(self, log_cb=None, interrupt_cb=None, timeout=1.0):
+    def __init__(self, log_cb=None, interrupt_cb=None, timeout=1.0, txn_cb=None):
         self.log_cb = log_cb or (lambda direction, text: None)
+        # one call per bus transaction (dict, see _txn), on the thread that made it
+        self.txn_cb = txn_cb
+        self.source = ""        # who makes the current transactions (set by the caller around a job)
+        self.tx_bytes = self.rx_bytes = 0
+        self.last_rx = None     # time.monotonic() of the last byte from the board
+        self.last_ok = None     # ... of the last complete answer
+        self.last_rtt = None    # s, request -> last token of the last transaction
+        self.last_fail = None   # ... of the last transaction that got no answer
         self.interrupt_cb = interrupt_cb or (lambda: None)
         self.timeout = timeout
         self.ser = None
@@ -109,6 +117,7 @@ class HexbusLink:
         self._cur_addr = None
         self.hbauto = None
         self._reset_rx()
+        self._reset_stats()
         if port == SIM_PORT:
             self.ser = SimulatedHexbus()
         else:
@@ -124,8 +133,42 @@ class HexbusLink:
         self._cur_addr = None
         self.hbauto = None
         self._reset_rx()
+        self._reset_stats()
         self.ser = ser
         self._start_reader()
+
+    def _reset_stats(self):
+        self.tx_bytes = self.rx_bytes = 0
+        self.last_rx = self.last_ok = self.last_rtt = self.last_fail = None
+
+    def _txn(self, op, addr, data=None, n=1, t0=None, err=None):
+        """Report one bus transaction: op R / W / RB (burst read) / WB (pipelined writes) /
+        P (periodic scan start) / T (bridge ping)."""
+        cb = self.txn_cb
+        if cb is None:
+            return
+        try:
+            cb({"time": time.time(), "src": self.source, "op": op, "addr": addr, "data": data, "n": n,
+                "rtt": None if t0 is None or err else time.monotonic() - t0, "err": err,
+                "quiet": self.quiet})
+        except Exception:  # noqa: BLE001  (a display bug must not break the bus)
+            pass
+
+    def ping(self):
+        """Is the bridge answering? `T` (bridge reset: no AXI access, the address register is
+        reloaded on the next access). Returns the round trip in s."""
+        with self._lock:
+            t0 = time.monotonic()
+            self._cur_addr = None
+            try:
+                tokens = self._transact("T\n", 1)
+            except HexbusError as exc:
+                self._txn("T", None, t0=t0, err=str(exc))
+                raise
+            if tokens[0][0] != "T":
+                raise HexbusError(tr("Unexpected reset response {0}").format(tokens[0]))
+            self._txn("T", None, t0=t0)
+            return time.monotonic() - t0
 
     def _start_reader(self):
         self._running = True
@@ -164,6 +207,9 @@ class HexbusLink:
                 self._periodic_active = False
                 self.log_cb("ERR", tr("Serial read failed: {0}").format(exc))
                 break
+            if data:
+                self.rx_bytes += len(data)
+                self.last_rx = time.monotonic()
             for b in data:
                 self._feed(chr(b & 0x7F))
 
@@ -268,8 +314,10 @@ class HexbusLink:
                 self._rx.get_nowait()
             if not self.quiet:
                 self.log_cb("TX", label)
+            t0 = time.monotonic()
             try:
                 self.ser.write(text.encode("ascii"))
+                self.tx_bytes += len(text)
             except Exception as exc:
                 self._running = False
                 raise HexbusError(tr("Serial write failed: {0}").format(exc)) from exc
@@ -278,6 +326,7 @@ class HexbusLink:
             while len(tokens) < count:
                 remaining = deadline - time.monotonic()
                 if remaining <= 0:
+                    self.last_fail = time.monotonic()
                     raise HexbusError(tr("Timeout waiting for the response to '{0}'").format(label))
                 try:
                     tok = self._rx.get(timeout=remaining)
@@ -296,9 +345,12 @@ class HexbusLink:
                                 tokens.append(self._rx.get(timeout=rem))
                             except queue.Empty:
                                 break
+                    self.last_ok = time.monotonic()     # the bridge answered (with an AXI error)
                     if what:
                         raise HexbusError(tr("AXI bus error (SLVERR / DECERR) on {0}").format(what))
                     raise HexbusError(tr("AXI bus error on '{0}'").format(label))
+            self.last_ok = time.monotonic()
+            self.last_rtt = self.last_ok - t0
             return tokens
 
     def reset(self):
@@ -312,19 +364,25 @@ class HexbusLink:
         """Run one bus access. The address (no auto-increment) is only sent
         when it differs from the one already loaded in the bridge."""
         target = (addr & 0xFFFFFFFC) | 1
+        op = "R" if cmd == "R" else "W"
+        wval = None if cmd == "R" else int(cmd[1:], 16)
         with self._lock:
             self._stop_periodic_locked()
             prefix = "" if self._cur_addr == target else f"A{target:x}"
+            t0 = time.monotonic()
             try:
                 what = (tr("read of 0x{0:08X}") if cmd == "R" else tr("write of 0x{0:08X}")).format(addr & 0xFFFFFFFC)
                 tokens = self._transact(prefix + cmd + "\n", 2 if prefix else 1, what)
-            except HexbusError:
+            except HexbusError as exc:
                 self._cur_addr = None
+                self._txn(op, addr & 0xFFFFFFFC, wval, t0=t0, err=str(exc))
                 raise
             if (prefix and tokens[0][0] != "A") or tokens[-1][0] != expect:
                 self._cur_addr = None
+                self._txn(op, addr & 0xFFFFFFFC, wval, t0=t0, err="bad response")
                 raise HexbusError(tr("Unexpected response {0}").format(tokens))
             self._cur_addr = target
+            self._txn(op, addr & 0xFFFFFFFC, tokens[-1][1] if op == "R" else wval, t0=t0)
             return tokens[-1][1]
 
     def write(self, addr, value):
@@ -362,17 +420,21 @@ class HexbusLink:
                 chunk = vals[i:i + step]
                 payload = "".join(f"W{v:08x}\n" for v in chunk)
                 label = f"W x{len(chunk)} @ 0x{aligned:08X}"
+                t0 = time.monotonic()
                 try:
                     tokens = self._transact(
                         payload, len(chunk), what,
                         log_text=label, drain_on_error=True,
                     )
-                except HexbusError:
+                except HexbusError as exc:
                     self._cur_addr = None
+                    self._txn("WB", aligned, chunk, len(chunk), t0, str(exc))
                     raise
                 if any(tok[0] != "K" for tok in tokens):
                     self._cur_addr = None
+                    self._txn("WB", aligned, chunk, len(chunk), t0, "bad response")
                     raise HexbusError(tr("Unexpected response {0}").format(tokens))
+                self._txn("WB", aligned, chunk, len(chunk), t0)
 
     def read(self, addr):
         return self._access(addr, "R", "R")
@@ -417,6 +479,7 @@ class HexbusLink:
         cmd = f"{prefix}R{n:x}\n"
         label = f"{prefix}R{n:x}"
         expected = n + (1 if need_addr else 0)
+        t0 = time.monotonic()
         try:
             # probe: wait for the address and the first word; the second one decides
             tokens = self._transact(
@@ -428,17 +491,21 @@ class HexbusLink:
                     tokens.append(self._rx.get(timeout=self.probe_s))
                 except queue.Empty:
                     tokens.append(None)
-        except HexbusError:
+        except HexbusError as exc:
             self._cur_addr = None
+            self._txn("RB", aligned, None, n, t0, str(exc))
             raise
         if probe and tokens[-1] is None:
             tokens.pop()
         data_tokens = tokens[1:] if need_addr else tokens
         if (need_addr and tokens[0][0] != "A") or any(t[0] != "R" for t in data_tokens):
             self._cur_addr = None
+            self._txn("RB", aligned, None, n, t0, "bad response")
             raise HexbusError(tr("Unexpected response {0}").format(tokens))
         self._cur_addr = None if inc else target
-        return [t[1] for t in data_tokens]
+        vals = [t[1] for t in data_tokens]
+        self._txn("RB", aligned, vals, len(vals), t0)
+        return vals
 
     def _probe_burst(self, aligned, inc):
         """Read 2 words with `R2`: hbauto answers both, an older bridge only the first
@@ -504,8 +571,10 @@ class HexbusLink:
             self._cur_addr = None
             if not self.quiet:
                 self.log_cb("TX", f"PERIODIC x{len(addr_list)} every {period} clks")
+            self._txn("P", addr_list[0], list(addr_list), len(addr_list))
             try:
                 self.ser.write(payload.encode("ascii"))
+                self.tx_bytes += len(payload)
             except Exception as exc:
                 self._periodic_active = False
                 self._running = False

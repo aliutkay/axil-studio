@@ -25,9 +25,10 @@ from PySide6.QtCore import Qt, QTimer, Signal
 from PySide6.QtGui import QAction, QColor, QFont, QKeySequence
 from PySide6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QComboBox, QFileDialog, QHBoxLayout,
                                QHeaderView, QInputDialog, QLineEdit, QMenu, QMessageBox, QPlainTextEdit,
-                               QSpinBox, QSplitter, QTableWidget, QTableWidgetItem, QToolButton,
+                               QSpinBox, QSplitter, QTabWidget, QTableWidget, QTableWidgetItem, QToolButton,
                                QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget)
 
+from axil_studio.core import addrmap
 from axil_studio.core import arbiter as A
 from axil_studio.core import axilgen as G
 from axil_studio.core import hexbus
@@ -48,8 +49,21 @@ LOG_LINES = 2000
 HISTORY_MAX = 50000          # samples kept per watched register
 HISTORY_SHOWN = 500          # newest samples listed in the history view
 ROLE = Qt.ItemDataRole.UserRole
+T_TIME, T_SRC, T_OP, T_TARGET, T_ADDR, T_REG, T_DATA, T_RTT, T_ST = range(9)
+TRAFFIC_ROWS = 3000
+HEALTH_MS = 1000             # board state refresh
+SEARCH_MAX = 200
+PING_IDLE_S = 3.0            # ping the bridge after this long without an answer (link idle)
 # field table columns
 F_NAME, F_BITS, F_KIND, F_TYPE, F_READ, F_WRITE, F_MEAN = range(7)
+
+
+def _kb(n):
+    return f"{n / 1024:.1f} kB" if n >= 1024 else f"{n} B"
+
+
+def _ago(s):
+    return f"{s:.1f} s" if s < 10 else (f"{s:.0f} s" if s < 120 else f"{s / 60:.0f} min")
 
 
 def raw_ip(addr):
@@ -81,11 +95,13 @@ class DebugBridgePage(ToolPage):
     icon_name = "debug"
 
     _log = Signal(str, str)
+    _txn_sig = Signal(object)               # hexbus transaction (worker thread -> GUI)
     connection_changed = Signal(bool)       # for IP interfaces
 
     def __init__(self, ctx, parent=None):
         super().__init__(ctx, parent)
         self.link = hexbus.HexbusLink(log_cb=self._log.emit)
+        self.link.source = tr("Debug Bridge")
         self.bus = ui.Async(self)
         self.ip = self.reg = None
         self.read_value = None        # last value read from the board
@@ -110,8 +126,8 @@ class DebugBridgePage(ToolPage):
         self._watch_paused = False
         self._was_connected = False
 
-        # ---- connection bar
-        conn = ui.Card(margins=12)
+        # ---- connection bar: port, baud, and what is at the other end right now
+        conn = ui.Card(margins=10)
         row = QHBoxLayout()
         row.setSpacing(8)
         row.addWidget(ui.label("Port", "muted"))
@@ -134,52 +150,134 @@ class DebugBridgePage(ToolPage):
         row.addSpacing(10)
         self.conn_btn = ui.button(tr("Connect"), "plug", "primary", self.toggle_connection)
         row.addWidget(self.conn_btn)
-        row.addStretch(1)
+        row.addSpacing(14)
         self.conn_pill = ui.Pill("● " + tr("Not connected"), "off")
         row.addWidget(self.conn_pill)
+        self.conn_info = ui.label("", "muted")
+        self.conn_info.setProperty("mono", "true")
+        row.addWidget(self.conn_info)
+        row.addStretch(1)
         self.lock_pill = _ClickPill("", "warn")
         self.lock_pill.clicked.connect(self._lock_menu)
         self.lock_pill.hide()
         row.addWidget(self.lock_pill)
         conn.lay.addLayout(row)
         self.body.addWidget(conn)
+        self._board = "closed"          # closed | checking | ok | silent
+        self._pinging = False
+        self.health_timer = QTimer(self)
+        self.health_timer.setInterval(HEALTH_MS)
+        self.health_timer.timeout.connect(self._health_tick)
 
         split = QSplitter(Qt.Orientation.Horizontal)
         split.setChildrenCollapsible(False)
 
-        # ---- left: address map
-        left = ui.Card(tr("Address map"))
+        # ---- left: blocks (subsystems and IPs) and the search over everything
+        left = ui.Card(tr("Blocks"), margins=10, spacing=6)
+        self.blocks_info = left.add_action(ui.label("", "muted"))
+        more = QToolButton()
+        more.setProperty("variant", "ghost")
+        more.setToolTip(tr("Extra IPs, raw address access"))
+        more.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+        self.more_btn = left.add_action(more)
+        more_menu = QMenu(self)
+        add_menu = more_menu.addMenu(tr("Add extra IP"))
+        add_menu.setToolTip(tr("An IP that is not in the project, for debugging only (to add an IP to the project: Address Map Editor)"))
+        add_menu.addAction(tr("From a register spec (.regspec.json)…"), self.add_from_spec)
+        add_menu.addAction(tr("From another project file (.axproj.json)…"), self.add_from_project)
+        add_menu.addAction(tr("From an IP library…"), self.add_from_library)
+        self.remove_act = more_menu.addAction(tr("Remove extra IP"), self.remove_extra)
+        more_menu.addSeparator()
+        more_menu.addAction(tr("Raw address access…"), self.open_raw)
+        more_menu.addSeparator()
+        more_menu.addAction(tr("IP interface folders…"), self.interface_folders)
+        more.setMenu(more_menu)
+        self.search_ed = QLineEdit()
+        self.search_ed.setPlaceholderText(tr("Search block / register / field / 0xADDR"))
+        self.search_ed.setClearButtonEnabled(True)
+        self.search_ed.textChanged.connect(self._search)
+        self.search_ed.returnPressed.connect(self._search_enter)
+        self.search_ed.installEventFilter(self)
+        left.lay.addWidget(self.search_ed)
         self.tree = QTreeWidget()
-        self.tree.setHeaderLabels([tr("Name"), tr("Address"), tr("Access")])
+        self.tree.setHeaderLabels([tr("Name"), tr("Base"), tr("Regs")])
         self.tree.setUniformRowHeights(True)
+        self.tree.setIndentation(12)
         hdr = self.tree.header()
         hdr.setStretchLastSection(False)
         hdr.setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
         hdr.setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
         hdr.setSectionResizeMode(2, QHeaderView.ResizeMode.ResizeToContents)
-        self.tree.currentItemChanged.connect(self._select)
+        self.tree.currentItemChanged.connect(self._select_block)
         self.tree.itemDoubleClicked.connect(self._tree_double_click)
         self.tree.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.tree.customContextMenuRequested.connect(self._tree_menu)
         left.lay.addWidget(self.tree, 1)
-        lbar = QHBoxLayout()
-        lbar.setSpacing(4)
-        add_menu = QMenu(self)
-        add_menu.addAction(tr("From a register spec (.regspec.json)…"), self.add_from_spec)
-        add_menu.addAction(tr("From another project file (.axproj.json)…"), self.add_from_project)
-        add_menu.addAction(tr("From an IP library…"), self.add_from_library)
-        add_btn = ui.button(tr("Extra IP"), "plus", "ghost", None,
-                            tr("Add an IP that is not in the project, for debugging only (to add an IP to the project: Address Map Editor)"))
-        add_btn.setMenu(add_menu)
-        lbar.addWidget(add_btn)
-        self.remove_btn = ui.button(tr("Remove"), None, "ghost", self.remove_extra, tr("Remove the selected extra IP from the list"))
-        lbar.addWidget(self.remove_btn)
-        lbar.addStretch(1)
-        left.lay.addLayout(lbar)
-        left.setMinimumWidth(320)
+        self.results = QTreeWidget()          # search results (instead of the blocks while searching)
+        self.results.setHeaderLabels([tr("Match"), tr("In"), tr("Address")])
+        self.results.setRootIsDecorated(False)
+        self.results.setUniformRowHeights(True)
+        rh = self.results.header()
+        rh.setStretchLastSection(False)
+        rh.setSectionResizeMode(0, QHeaderView.ResizeMode.ResizeToContents)
+        rh.setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
+        rh.setSectionResizeMode(2, QHeaderView.ResizeMode.ResizeToContents)
+        self.results.setColumnHidden(2, True)     # the address is in the tooltip: the panel is narrow
+        self.results.itemActivated.connect(self._open_result)
+        self.results.itemClicked.connect(self._open_result)
+        self.results.hide()
+        left.lay.addWidget(self.results, 1)
+        left.setMinimumWidth(300)
         split.addWidget(left)
 
-        # ---- right: tabs on top: register · live watch · config · traffic
+        # ---- middle: the registers of the selected block
+        mid = ui.Card(margins=10, spacing=6)
+        self.crumb = ui.label("", "muted")
+        mid.lay.addWidget(self.crumb)
+        brow = QHBoxLayout()
+        brow.setSpacing(6)
+        self.block_title = ui.label(tr("Select a block"), "cardTitle")
+        brow.addWidget(self.block_title, 1)
+        self.panel_btn = ui.button(tr("IP interface"), "external", None, lambda: self.open_panel(),
+                                   tr("Open the IP's own interface (it uses this connection)"))
+        self.panel_btn.hide()
+        brow.addWidget(self.panel_btn, 0, Qt.AlignmentFlag.AlignTop)
+        self.read_all_btn = ui.button(tr("Read all"), "read", None, self.read_all,
+                                      tr("Read every readable register of this block"))
+        brow.addWidget(self.read_all_btn, 0, Qt.AlignmentFlag.AlignTop)
+        mid.lay.addLayout(brow)
+        self.block_sub = ui.label("", "muted")
+        self.block_sub.setProperty("mono", "true")
+        mid.lay.addWidget(self.block_sub)
+        self.reg_filter = QLineEdit()
+        self.reg_filter.setPlaceholderText(tr("Filter registers and fields"))
+        self.reg_filter.setClearButtonEnabled(True)
+        self.reg_filter.textChanged.connect(self._filter_regs)
+        mid.lay.addWidget(self.reg_filter)
+        self.regs = QTreeWidget()
+        self.regs.setHeaderLabels([tr("Register"), tr("Ofs"), tr("Acc"), tr("Reset"), tr("Value")])
+        self.regs.setRootIsDecorated(False)
+        self.regs.setUniformRowHeights(True)
+        self.regs.setAlternatingRowColors(True)
+        gh = self.regs.header()
+        gh.setStretchLastSection(False)
+        gh.setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
+        gh.setMinimumSectionSize(36)
+        for c in range(1, 5):
+            gh.setSectionResizeMode(c, QHeaderView.ResizeMode.ResizeToContents)
+        self.regs.currentItemChanged.connect(self._select)
+        self.regs.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+        self.regs.customContextMenuRequested.connect(self._regs_menu)
+        mid.lay.addWidget(self.regs, 1)
+        mid.setMinimumWidth(360)
+        split.addWidget(mid)
+        self._block = None                # (group, name) whose registers are listed
+        self._regs_timer = QTimer(self)
+        self._regs_timer.setSingleShot(True)
+        self._regs_timer.setInterval(120)
+        self._regs_timer.timeout.connect(self._update_reg_values)
+
+        # ---- right: tabs: register · live watch · config
         right = ui.Card(margins=0)
         self.rtabs = ui.DetachableTabs(self.title)
         right.lay.addWidget(self.rtabs)
@@ -191,20 +289,16 @@ class DebugBridgePage(ToolPage):
         col = QVBoxLayout()
         col.setSpacing(2)
         self.reg_title = ui.label(tr("Select a register"), "cardTitle")
-        self.reg_desc = ui.label(tr("Select a register in the map on the left."), "muted", wrap=True)
+        self.reg_desc = ui.label(tr("Select a register in the list."), "muted", wrap=True)
         col.addWidget(self.reg_title)
         col.addWidget(self.reg_desc)
         top.addLayout(col, 1)
-        self.panel_btn = ui.button(tr("IP interface"), "external", None, lambda: self.open_panel(),
-                                   tr("Open the IP's own interface (it uses this connection)"))
-        self.panel_btn.hide()
-        top.addWidget(self.panel_btn, 0, Qt.AlignmentFlag.AlignTop)
         self.access_pill = ui.Pill("")
         self.access_pill.hide()
         top.addWidget(self.access_pill, 0, Qt.AlignmentFlag.AlignTop)
         self.reg_card.lay.addLayout(top)
 
-        # raw address row (only for "Ham adres erişimi")
+        # raw address row (only for raw address access)
         self.raw_row = QWidget()
         rr = QHBoxLayout(self.raw_row)
         rr.setContentsMargins(0, 0, 0, 0)
@@ -283,24 +377,58 @@ class DebugBridgePage(ToolPage):
         self.cfg_tab = self._build_config_tab()
         self.rtabs.addTab(self.watch_tab, tr("Live watch"))
         self.rtabs.addTab(self.cfg_tab, "Config")
-        # traffic log below the tabs (resizable)
-        log_card = ui.Card(tr("Traffic"), margins=12)
-        log_card.add_action(ui.button(tr("Clear"), None, "ghost", lambda: self.log.clear()))
+        split.addWidget(right)
+        split.setStretchFactor(2, 1)
+        split.setSizes([360, 460, 620])
+
+        # ---- bottom: traffic: every transaction with its source, direction and target block
+        log_card = ui.Card(tr("Traffic"), margins=10, spacing=6)
+        self.traffic_info = log_card.add_action(ui.label("", "muted"))
+        self.bg_chk = QCheckBox(tr("Background reads"))
+        self.bg_chk.setToolTip(tr("Also list the quiet reads: live watch, periodic reads of the IP interfaces"))
+        log_card.add_action(self.bg_chk)
+        log_card.add_action(ui.button(tr("Clear"), None, "ghost", self.clear_traffic))
+        self.ttabs = QTabWidget()
+        self.ttabs.setDocumentMode(True)
+        self.traffic = QTreeWidget()
+        self.traffic.setHeaderLabels([tr("Time"), tr("Source"), tr("Op"), tr("Target block"), tr("Address"),
+                                      tr("Register · fields"), tr("Data"), "RTT", tr("St")])
+        self.traffic.setRootIsDecorated(False)
+        self.traffic.setUniformRowHeights(True)
+        self.traffic.setAlternatingRowColors(True)
+        th = self.traffic.header()
+        th.setStretchLastSection(False)
+        for c in range(9):
+            th.setSectionResizeMode(c, QHeaderView.ResizeMode.Interactive)
+        th.setSectionResizeMode(T_REG, QHeaderView.ResizeMode.Stretch)
+        for c, w in ((T_TIME, 104), (T_SRC, 150), (T_OP, 74), (T_TARGET, 170), (T_ADDR, 92), (T_DATA, 150),
+                     (T_RTT, 58), (T_ST, 40)):
+            self.traffic.setColumnWidth(c, w)
+        self.traffic.itemDoubleClicked.connect(self._traffic_goto)
+        self.ttabs.addTab(self.traffic, tr("Transactions"))
         self.log = QPlainTextEdit()
         self.log.setReadOnly(True)
         self.log.setProperty("mono", "true")
         self.log.setMaximumBlockCount(LOG_LINES)
-        log_card.lay.addWidget(self.log, 1)
+        self.ttabs.addTab(self.log, tr("Raw log"))
+        log_card.lay.addWidget(self.ttabs, 1)
+        self._txn_buf = []
+        self._txn_count = 0
+        self._txn_sig.connect(self._txn_in)
+        self.link.txn_cb = self._txn_sig.emit
+        self._txn_timer = QTimer(self)
+        self._txn_timer.setSingleShot(True)
+        self._txn_timer.setInterval(80)
+        self._txn_timer.timeout.connect(self._flush_traffic)
+        self._addr_index = []             # (lo, hi, group, ip, path) of every block, for the traffic
+
         vsplit = QSplitter(Qt.Orientation.Vertical)
         vsplit.setChildrenCollapsible(True)
-        vsplit.addWidget(right)
+        vsplit.addWidget(split)
         vsplit.addWidget(log_card)
         vsplit.setStretchFactor(0, 1)
-        vsplit.setSizes([640, 150])
-        split.addWidget(vsplit)
-        split.setStretchFactor(1, 1)
-        split.setSizes([340, 900])
-        self.body.addWidget(split, 1)
+        vsplit.setSizes([620, 220])
+        self.body.addWidget(vsplit, 1)
 
         self._log.connect(self._append_log)
         self.refresh_interfaces()
@@ -318,6 +446,10 @@ class DebugBridgePage(ToolPage):
                                 (tr("Write register"), self.write_reg, "Ctrl+Return"),
                                 (tr("Refresh ports"), self.refresh_ports, None),
                                 (None, None, None),
+                                (tr("Find register / field…"), self.focus_search, "Ctrl+F"),
+                                (tr("Read all registers of the block"), self.read_all, None),
+                                (tr("Raw address access…"), self.open_raw, None),
+                                (None, None, None),
                                 (tr("Add IP: from a register spec…"), self.add_from_spec, None),
                                 (tr("Add IP: from a project file…"), self.add_from_project, None)):
             if text is None:
@@ -331,7 +463,7 @@ class DebugBridgePage(ToolPage):
         m.addSeparator()
         m.addAction(tr("IP interface folders…"), self.interface_folders)
         m.addSeparator()
-        m.addAction(tr("Clear traffic"), self.log.clear)
+        m.addAction(tr("Clear traffic"), self.clear_traffic)
 
     # ================================================================ connection
     def refresh_ports(self):
@@ -378,12 +510,17 @@ class DebugBridgePage(ToolPage):
         self.port_cb.setEnabled(not on)
         self.baud_cb.setEnabled(not on)
         self.refresh_btn.setEnabled(not on)
-        if on:
-            self.conn_pill.set("● " + tr("Connected · {0}").format(self.port_cb.currentText()), "ok")
-        else:
-            self.conn_pill.set("● " + tr("Not connected"), "off")
+        if on and self._board == "closed":
+            self._set_board("checking")
+            self.health_timer.start()
+            self._ping()
+        elif not on and self._board != "closed":
+            self.health_timer.stop()
+            self._set_board("closed")
         reg = self.reg
         free = on and self._exclusive is None
+        ip = self._block_ip()
+        self.read_all_btn.setEnabled(bool(free and ip and any(r.readable for r in ip.registers)))
         self.read_btn.setEnabled(bool(free and reg and reg.readable))
         self.write_btn.setEnabled(bool(free and reg and reg.writable))
         self._update_panel_btn()
@@ -422,16 +559,20 @@ class DebugBridgePage(ToolPage):
         return next((ip for ip in ips if ip.name == name), None)
 
     def _fill_tree(self):
-        sel = self._sel_key()
+        """The blocks: subsystems and IPs as the address map nests them, then the extra IPs. Their
+        registers are listed beside it (_fill_regs)."""
+        sel_reg = self._sel_key()
+        sel_block = self._block
         self.tree.blockSignals(True)
         self.tree.clear()
         mono = theme.mono_font()
         muted = theme.manager().color("muted")
+        accent = theme.manager().color("accent")
+        self._addr_index = []
+        n_blocks = n_regs = 0
         target = None
 
-        def add_group(title, ips, group):
-            if not ips and group == "extra":
-                return
+        def group_item(title):
             g = QTreeWidgetItem([title, "", ""])
             f = g.font(0)
             f.setBold(True)
@@ -439,92 +580,223 @@ class DebugBridgePage(ToolPage):
             g.setForeground(0, muted)
             g.setFlags(Qt.ItemFlag.ItemIsEnabled)
             self.tree.addTopLevelItem(g)
-            if not ips:
-                e = QTreeWidgetItem([tr("Address map is empty (Address Map Editor)"), "", ""])
-                e.setForeground(0, muted)
-                e.setFlags(Qt.ItemFlag.ItemIsEnabled)
-                g.addChild(e)
-            if group == "project":           # the address map's tree: IPs under their subsystem
-                by_name = {ip.name: ip for ip in ips}
+            return g
 
-                def level(items, parent_item):
-                    for inst in sorted(items, key=lambda i: i.base):
-                        if inst.bridge and inst.sequencer and inst.name in by_name:
-                            # a command sequencer: its own registers + its interface, then its slaves
-                            node = ip_item(by_name[inst.name], group)
-                            node.setForeground(0, theme.manager().color("accent"))
-                            parent_item.addChild(node)
-                            level(inst.children, node)
-                        elif inst.bridge:
-                            node = QTreeWidgetItem([inst.name, hex32(inst.base), ""])
-                            node.setFont(1, mono)
-                            node.setForeground(0, theme.manager().color("accent"))
-                            node.setFlags(Qt.ItemFlag.ItemIsEnabled)
-                            node.setToolTip(0, tr("Subsystem: the IPs grouped in it (addresses are global)"))
-                            parent_item.addChild(node)
-                            level(inst.children, node)
-                        elif inst.name in by_name:
-                            parent_item.addChild(ip_item(by_name[inst.name], group))
-                level(self.ctx.project.instances, g)
-                return
-            for ip in sorted(ips, key=lambda i: i.base):
-                g.addChild(ip_item(ip, group))
-
-        def ip_item(ip, group):
-            nonlocal target
-            top = QTreeWidgetItem([ip.name, hex32(ip.base), ""])
-            top.setFont(1, mono)
-            bf = top.font(0)
-            bf.setBold(True)
-            top.setFont(0, bf)
-            top.setToolTip(0, single_line(ip.desc))
-            top.setData(0, ROLE, (group, ip.name, None))
+        def ip_item(ip, group, path):
+            nonlocal target, n_blocks, n_regs
+            n_blocks += 1
+            n_regs += len(ip.registers)
+            it = QTreeWidgetItem([ip.name, hex32(ip.base), str(len(ip.registers))])
+            it.setFont(1, mono)
+            it.setTextAlignment(2, Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+            it.setToolTip(0, single_line(ip.desc))
+            it.setData(0, ROLE, (group, ip.name, None))
+            it.setData(1, ROLE, path)
             if ip.panel:
                 info = self.ifaces.get(ip.panel)
-                top.setIcon(0, icons.icon("external", "accent" if info else "muted", 14))
-                top.setToolTip(0, single_line(ip.desc) + "\n" + (
+                it.setIcon(0, icons.icon("external", "accent" if info else "muted", 14))
+                it.setToolTip(0, single_line(ip.desc) + "\n" + (
                     tr("{0}: double-click to open").format(info.label(language())) if info
                     else tr("IP interface: {0} (not found)").format(ip.panel)))
                 pair = ((self.ctx.project.debug or {}).get("interfaces", {}).get(ip.name, {}) or {}).get("pair")
                 if pair and pair.get("peer"):
-                    top.setToolTip(0, top.toolTip(0) + "\n" + tr("4-wire pair with {0} ({1})").format(
+                    it.setToolTip(0, it.toolTip(0) + "\n" + tr("4-wire pair with {0} ({1})").format(
                         pair["peer"], "TX" if pair.get("role") == "tx" else "RX"))
-            for reg in ip.registers:
-                it = QTreeWidgetItem([reg.name, hex32(ip.address(reg)), reg.access])
-                it.setFont(1, mono)
-                it.setData(0, ROLE, (group, ip.name, reg.name))
-                it.setToolTip(0, single_line(reg.desc))
-                top.addChild(it)
-                if sel == (group, ip.name, reg.name):
-                    target = it
-            return top
-        add_group(tr("PROJECT"), self.ctx.address_ips(), "project")
-        add_group(tr("EXTRA IPS"), self._extra(), "extra")
-        raw = QTreeWidgetItem([tr("Raw address access"), "", "RW"])
-        raw.setData(0, ROLE, ("raw", "", "DATA"))
-        raw.setToolTip(0, tr("Read / write any address that has no register map"))
-        self.tree.addTopLevelItem(raw)
-        if sel and sel[0] == "raw":
-            target = raw
+            if sel_block == (group, ip.name):
+                target = it
+            return it
+
+        proj = self.ctx.project
+        ips = self.ctx.address_ips()
+        g = group_item(tr("PROJECT"))
+        if not ips:
+            e = QTreeWidgetItem([tr("Address map is empty (Address Map Editor)"), "", ""])
+            e.setForeground(0, muted)
+            e.setFlags(Qt.ItemFlag.ItemIsEnabled)
+            g.addChild(e)
+        by_name = {ip.name: ip for ip in ips}
+
+        def level(items, parent_item, path):
+            for inst in sorted(items, key=lambda i: i.base):
+                here = path + [inst.name]
+                window = addrmap.window_of(proj, inst)
+                if inst.bridge and inst.sequencer and inst.name in by_name:
+                    # a command sequencer: a block with its own registers, its slaves under it
+                    node = ip_item(by_name[inst.name], "project", here)
+                    node.setForeground(0, accent)
+                    parent_item.addChild(node)
+                    self._addr_index.append((inst.base, inst.base + max(4, inst.self_window or 4),
+                                             "project", by_name[inst.name], here))
+                    level(inst.children, node, here)
+                elif inst.bridge:
+                    node = QTreeWidgetItem([inst.name, hex32(inst.base), ""])
+                    node.setFont(1, mono)
+                    node.setForeground(0, accent)
+                    node.setData(0, ROLE, ("bridge", inst.name, None))
+                    node.setData(1, ROLE, here)
+                    node.setToolTip(0, tr("Subsystem: the IPs grouped in it (addresses are global)"))
+                    parent_item.addChild(node)
+                    if sel_block == ("bridge", inst.name):
+                        nonlocal_target(node)
+                    level(inst.children, node, here)
+                elif inst.name in by_name:
+                    parent_item.addChild(ip_item(by_name[inst.name], "project", here))
+                    self._addr_index.append((inst.base, inst.base + max(4, window), "project", by_name[inst.name], here))
+
+        def nonlocal_target(node):
+            nonlocal target
+            target = node
+        level(proj.instances, g, [])
+        extra = self._extra()
+        if extra:
+            g = group_item(tr("EXTRA IPS"))
+            for ip in sorted(extra, key=lambda i: i.base):
+                g.addChild(ip_item(ip, "extra", [ip.name]))
+                self._addr_index.append((ip.base, ip.base + max(4, ip.span), "extra", ip, [ip.name]))
+        # the most specific block first (a sequencer's slaves before the sequencer)
+        self._addr_index.sort(key=lambda e: e[1] - e[0])
+        self.blocks_info.setText(tr("{0} blocks · {1} regs").format(n_blocks, n_regs))
         self.tree.expandAll()
         self.tree.blockSignals(False)
+        self._search_index = None
         if target is not None:
             self.tree.setCurrentItem(target)
+            self._select_block(target)
+        elif sel_block and sel_block[0] == "raw":
+            self._fill_regs()
         else:
-            self.ip = self.reg = None
-            self.remove_btn.setEnabled(False)
-            self._show_register()
+            self._block = None
+            self._fill_regs()
+        if sel_reg:
+            it = self._reg_item(sel_reg)
+            if it is not None:
+                self.regs.setCurrentItem(it)
+                return
+        if self.reg is not None and self.group != "raw":
+            self.regs.setCurrentItem(None)
+            self._select(None)
 
     def _sel_key(self):
-        it = self.tree.currentItem()
+        it = self.regs.currentItem() if hasattr(self, "regs") else None
         return it.data(0, ROLE) if it else None
+
+    def _block_ip(self):
+        if not self._block or self._block[0] == "bridge":
+            return None
+        return self._find_ip(*self._block)
+
+    def _select_block(self, item, _prev=None):
+        key = item.data(0, ROLE) if item else None
+        block = (key[0], key[1]) if key else None
+        if block == self._block and self.regs.topLevelItemCount():
+            return
+        self._block = block
+        self._fill_regs()
+        if self.reg is not None and (self.group, self.ip.name if self.ip else None) != block:
+            self.regs.setCurrentItem(None)
+            self._select(None)
+        self._update_panel_btn()
+
+    def _fill_regs(self):
+        """The registers of the selected block, with the last value read on any screen."""
+        self.regs.blockSignals(True)
+        self.regs.clear()
+        mono = theme.mono_font()
+        block, ip = self._block, None
+        path = []
+        it = self.tree.currentItem()
+        if it is not None and it.data(1, ROLE):
+            path = list(it.data(1, ROLE))
+        if block and block[0] == "raw":
+            ip = self.raw
+            self.crumb.setText(tr("RAW ACCESS"))
+            self.block_title.setText(tr("Raw address access"))
+            self.block_sub.setText(tr("any address that has no register map"))
+            r = QTreeWidgetItem([tr("Raw address"), hex32(ip.base), "RW", "", ""])
+            r.setData(0, ROLE, ("raw", hex32(ip.base), "DATA"))
+            r.setFont(1, mono)
+            self.regs.addTopLevelItem(r)
+        elif block and block[0] == "bridge":
+            inst = self.ctx.project.get_instance(block[1])
+            self.crumb.setText(" › ".join([tr("PROJECT")] + path[:-1]))
+            self.block_title.setText(block[1])
+            n = len(inst.children) if inst else 0
+            self.block_sub.setText(tr("subsystem · {0} · {1} blocks").format(hex32(inst.base) if inst else "", n))
+        elif block:
+            ip = self._find_ip(*block)
+            if ip is not None:
+                top = tr("PROJECT") if block[0] == "project" else tr("EXTRA IPS")
+                self.crumb.setText(" › ".join([top] + path[:-1]))
+                self.block_title.setText(ip.name)
+                end = self._block_end(block[0], ip)
+                kind = ip.ref or ip.source or ""
+                self.block_sub.setText("  ·  ".join(x for x in (kind, f"{hex32(ip.base)}–{hex32(end - 1)}",
+                                                                 tr("{0} regs").format(len(ip.registers))) if x))
+                for reg in ip.registers:
+                    r = QTreeWidgetItem([reg.name, f"0x{reg.offset:03X}", reg.access, hex32(reg.reset), ""])
+                    r.setData(0, ROLE, (block[0], ip.name, reg.name))
+                    for c in (1, 3, 4):
+                        r.setFont(c, mono)
+                    r.setToolTip(0, single_line(reg.desc))
+                    self.regs.addTopLevelItem(r)
+        if ip is None and not (block and block[0] == "bridge"):
+            self.crumb.setText("")
+            self.block_title.setText(tr("Select a block"))
+            self.block_sub.setText("")
+        self.regs.blockSignals(False)
+        self.read_all_btn.setEnabled(bool(ip and self.link.connected and self._exclusive is None
+                                          and any(r.readable for r in ip.registers)))
+        self._update_reg_values()
+        self._filter_regs()
+
+    def _block_end(self, group, ip):
+        for lo, hi, g, other, _p in self._addr_index:
+            if g == group and other.name == ip.name and lo == ip.base:
+                return hi
+        return ip.base + max(4, ip.span)
+
+    def _update_reg_values(self):
+        """Value column of the register list: the last value read (any screen)."""
+        for i in range(self.regs.topLevelItemCount()):
+            it = self.regs.topLevelItem(i)
+            key = it.data(0, ROLE)
+            ip, reg = self._resolve(key) if key else (None, None)
+            if reg is None:
+                continue
+            got = self.reads.get(ip.address(reg)) if reg.readable else None
+            text = hex32(got[0]) if got else ("" if reg.readable else "—")
+            if it.text(4) != text:
+                it.setText(4, text)
+                if got:
+                    it.setToolTip(4, tr("Read {0} · {1}").format(got[1], got[2]))
+
+    def _filter_regs(self, *_):
+        q = self.reg_filter.text().strip().lower()
+        for i in range(self.regs.topLevelItemCount()):
+            it = self.regs.topLevelItem(i)
+            if not q:
+                it.setHidden(False)
+                continue
+            ip, reg = self._resolve(it.data(0, ROLE))
+            words = [reg.name, reg.desc] + [f.name for f in reg.fields] if reg else [it.text(0)]
+            it.setHidden(not any(q in (w or "").lower() for w in words))
+
+    def _reg_item(self, key):
+        for i in range(self.regs.topLevelItemCount()):
+            it = self.regs.topLevelItem(i)
+            data = it.data(0, ROLE)
+            if data is not None and tuple(data) == tuple(key):
+                return it
+        return None
 
     def _select(self, item, _prev=None):
         key = item.data(0, ROLE) if item else None
-        self.remove_btn.setEnabled(bool(key and key[0] == "extra"))
         if not key or key[2] is None:
             self.ip = self.reg = None
             self.group = None
+        elif key[0] == "raw":
+            self.group = "raw"
+            self.ip, self.reg = self.raw, self.raw.registers[0]
         else:
             self.group = key[0]
             self.ip = self._find_ip(key[0], key[1])
@@ -536,6 +808,40 @@ class DebugBridgePage(ToolPage):
         self.staged = None
         self._show_register()
         self._update_panel_btn()
+
+    def select_key(self, key):
+        """Show a block (key[2] None) or a register: (group, ip, register)."""
+        if key[0] == "raw":
+            self.open_raw(parse_int(key[1]) if key[1] else None)
+            return self._reg_item(("raw", hex32(self.raw.base), "DATA"))
+        blk = self._find_item((key[0], key[1], None))
+        if blk is None:
+            return None
+        if self.tree.currentItem() is not blk:
+            self.tree.setCurrentItem(blk)
+        self.tree.scrollToItem(blk)
+        if key[2] is None:
+            return blk
+        it = self._reg_item(key)
+        if it is not None:
+            self.regs.setCurrentItem(it)
+            self.regs.scrollToItem(it)
+        return it
+
+    def open_raw(self, addr=None):
+        """Raw address access: any address, with no register map."""
+        if addr is not None:
+            self.raw = raw_ip(addr & 0xFFFFFFFC)
+            self.raw_ed.setText(hex32(self.raw.base))
+        self.tree.blockSignals(True)
+        self.tree.setCurrentItem(None)
+        self.tree.clearSelection()
+        self.tree.blockSignals(False)
+        self._block = ("raw", "")
+        self._fill_regs()
+        self._update_panel_btn()
+        self.regs.setCurrentItem(self.regs.topLevelItem(0))
+        self.raw_ed.setFocus()
 
     def on_project_replaced(self):
         self.refresh_interfaces()          # the project's libraries may hold other interfaces
@@ -624,10 +930,11 @@ class DebugBridgePage(ToolPage):
         self.status(tr("{0} IPs added").format(len(new)))
 
     def remove_extra(self):
-        key = self._sel_key()
-        if not key or key[0] != "extra":
+        blk = self._block
+        if not blk or blk[0] != "extra":
             return
-        self._set_extra([ip for ip in self._extra() if ip.name != key[1]])
+        self._set_extra([ip for ip in self._extra() if ip.name != blk[1]])
+        self._block = None
         self._fill_tree()
 
     def _raw_addr_changed(self):
@@ -644,6 +951,12 @@ class DebugBridgePage(ToolPage):
         self.raw = raw_ip(a)
         self.ip, self.reg, self.group = self.raw, self.raw.registers[0], "raw"
         self.read_value = self.staged = None
+        if self._block and self._block[0] == "raw":
+            it = self.regs.topLevelItem(0)
+            if it is not None:
+                it.setText(1, hex32(a))
+                it.setData(0, ROLE, ("raw", hex32(a), "DATA"))
+            self._update_reg_values()
         self._show_register()
 
     # ================================================================ register panel
@@ -880,7 +1193,8 @@ class DebugBridgePage(ToolPage):
                 self.value_ed.setText(hex32(self.staged))
                 self._fill_fields()
             self._record(addr, value, tr("register panel"))
-        self.bus.run(lambda: self.link.read(addr), ok, lambda e: self.error(tr("Read error"), e))
+        self.bus.run(self._as(tr("Register panel"), lambda: self.link.read(addr)), ok,
+                     lambda e: self.error(tr("Read error"), e))
 
     # ---------------------------------------------------------------- shared read cache
     def _record(self, addr, value, source):
@@ -917,6 +1231,7 @@ class DebugBridgePage(ToolPage):
         self._fill_watch()
         self._schedule_history()
         self._fill_config()
+        self._regs_timer.start()
 
     def _update_read_cells(self):
         """Refresh the "Okunan" and meaning cells without rebuilding the editors."""
@@ -951,7 +1266,8 @@ class DebugBridgePage(ToolPage):
                     self.staged = self._base_value()
                     self.value_ed.setText(hex32(self.staged))
                     self._fill_fields()
-        self.bus.run(lambda: self.link.write(addr, value), ok, lambda e: self.error(tr("Write error"), e))
+        self.bus.run(self._as(tr("Register panel"), lambda: self.link.write(addr, value)), ok,
+                     lambda e: self.error(tr("Write error"), e))
 
     def write_reg(self):
         if self.reg is None or not self.reg.writable:
@@ -1087,6 +1403,7 @@ class DebugBridgePage(ToolPage):
                 self._fill_watch()
                 self._schedule_history()
             self._fill_config()
+            self._regs_timer.start()
 
     def port_name(self):
         return self.port_cb.currentText() if self.link.connected else ""
@@ -1104,7 +1421,7 @@ class DebugBridgePage(ToolPage):
             self._update_panel_btn()
 
     def _update_panel_btn(self):
-        ip = self.ip if self.group in ("project", "extra") else None
+        ip = self._block_ip() if self._block and self._block[0] in ("project", "extra") else None
         pid = ip.panel if ip is not None else ""
         self.panel_btn.setVisible(bool(pid))
         if pid:
@@ -1112,6 +1429,8 @@ class DebugBridgePage(ToolPage):
             self.panel_btn.setText(info.label(language()) if info else tr("IP interface"))
             self.panel_btn.setToolTip((info.description(language()) + "\n" + tr("It uses this connection.")) if info
                                       else tr("IP interface: {0} (not found)").format(pid))
+        if hasattr(self, "remove_act"):
+            self.remove_act.setEnabled(bool(self._block and self._block[0] == "extra"))
 
     def _tree_double_click(self, item, _col=0):
         key = item.data(0, ROLE) if item else None
@@ -1123,9 +1442,10 @@ class DebugBridgePage(ToolPage):
     def open_panel(self, group=None, name=None):
         """Start (or bring to the front) the IP interface application of an IP."""
         if group is None:
-            if self.ip is None:
+            ip = self._block_ip()
+            if ip is None:
                 return
-            group, name = self.group, self.ip.name
+            group, name = self._block[0], ip.name
         ip = self._find_ip(group, name)
         if ip is None or not ip.panel:
             return
@@ -1159,10 +1479,8 @@ class DebugBridgePage(ToolPage):
 
     def show_register(self, group, ip_name, reg_name=None):
         """Select a register (or the IP) in the tree and bring this window to the front."""
-        it = self._find_item((group, ip_name, reg_name)) or self._find_item((group, ip_name, None))
-        if it is not None:
-            self.tree.setCurrentItem(it)
-            self.tree.scrollToItem(it)
+        if self.select_key((group, ip_name, reg_name)) is None:
+            self.select_key((group, ip_name, None))
         self.rtabs.show_page(self.reg_card)
         win = self.window()
         win.showNormal()
@@ -1170,6 +1488,15 @@ class DebugBridgePage(ToolPage):
         win.activateWindow()
 
     def _find_item(self, key):
+        """The block item of (group, ip, None); for a register key, its block is selected and the
+        register's row in the register list is returned."""
+        if key[2] is not None:
+            blk = self._find_item((key[0], key[1], None))
+            if blk is None:
+                return None
+            if self.tree.currentItem() is not blk:
+                self.tree.setCurrentItem(blk)
+            return self._reg_item(key)
         stack = [self.tree.topLevelItem(i) for i in range(self.tree.topLevelItemCount())]
         while stack:
             it = stack.pop()
@@ -1301,36 +1628,52 @@ class DebugBridgePage(ToolPage):
     def _tree_menu(self, pos):
         it = self.tree.itemAt(pos)
         key = it.data(0, ROLE) if it else None
-        if not key or key[0] == "raw":
+        if not key or key[0] in ("raw", "bridge"):
             return
         m = QMenu(self)
         ip = self._find_ip(key[0], key[1])
-        if ip is not None and ip.panel:
+        if ip is None:
+            return
+        if ip.panel:
             info = self.ifaces.get(ip.panel)
             m.addAction(tr("Open {0}…").format(info.label(language()) if info else tr("IP interface")),
                         lambda: self.open_panel(key[0], key[1]))
             m.addSeparator()
-        if key[2] is None and ip:
-            regs = [(key[0], ip.name, r.name) for r in ip.registers if r.readable]
-            m.addAction(tr("Watch all its registers ({0})").format(len(regs)), lambda: self.add_watch(regs))
-        elif ip:
-            reg = ip.get_register(key[2])
-            if reg and reg.readable:
-                m.addAction(tr("Add to live watch"), lambda: self.add_watch([key]))
-            if reg and reg.writable:
-                m.addAction(tr("Add to config (with the reset value)"),
-                            lambda: self.add_config(key, reg.reset & ~reg.mask_of("PULSE", "W1C")))
-        if key[0] == "project" and ip and ip.ref:
+        regs = [(key[0], ip.name, r.name) for r in ip.registers if r.readable]
+        m.addAction(tr("Read all"), lambda: (self.tree.setCurrentItem(it), self.read_all()))
+        m.addAction(tr("Watch all its registers ({0})").format(len(regs)), lambda: self.add_watch(regs))
+        self._edit_actions(m, key, ip, None)
+        m.exec(self.tree.viewport().mapToGlobal(pos))
+
+    def _regs_menu(self, pos):
+        it = self.regs.itemAt(pos)
+        key = it.data(0, ROLE) if it else None
+        if not key or key[0] == "raw":
+            return
+        ip, reg = self._resolve(key)
+        if reg is None:
+            return
+        self.regs.setCurrentItem(it)
+        m = QMenu(self)
+        if reg.readable:
+            m.addAction(tr("Read"), self.read_reg).setEnabled(self.read_btn.isEnabled())
+            m.addAction(tr("Add to live watch"), lambda: self.add_watch([key]))
+        if reg.writable:
+            m.addAction(tr("Add to config (with the reset value)"),
+                        lambda: self.add_config(key, reg.reset & ~reg.mask_of("PULSE", "W1C")))
+        m.addAction(tr("Copy address"), lambda: QApplication.clipboard().setText(hex32(ip.address(reg))))
+        self._edit_actions(m, key, ip, reg.name)
+        m.exec(self.regs.viewport().mapToGlobal(pos))
+
+    def _edit_actions(self, m, key, ip, reg_name):
+        if key[0] == "project" and ip.ref:
             m.addSeparator()
-            reg_name = key[2]
             m.addAction(tr("Edit register map (Register Map Editor)…"),
                         lambda: self.edit_register_map(ip.ref, reg_name))
             m.addAction(tr("Edit its address (Address Map Editor)…"), lambda: self.edit_address_map(ip.name))
         if key[0] == "extra":
             m.addSeparator()
             m.addAction(tr("Remove extra IP"), self.remove_extra)
-        if not m.isEmpty():
-            m.exec(self.tree.viewport().mapToGlobal(pos))
 
     def _decode(self, reg, v):
         parts = []
@@ -1647,7 +1990,7 @@ class DebugBridgePage(ToolPage):
             self.poll_timer.stop()
             self._update_watch_controls()
             self.error(tr("Live watch stopped"), exc)
-        self.bus.run(job, ok, err)
+        self.bus.run(self._as(tr("Live watch"), job), ok, err)
 
     def _fill_watch(self, rebuild=False):
         if not hasattr(self, "watch_tree"):
@@ -1690,27 +2033,10 @@ class DebugBridgePage(ToolPage):
     def _goto(self, key):
         """Select a register in the address map."""
         if key[0] == "raw":
-            self.raw_ed.setText(key[1])
-            for i in range(self.tree.topLevelItemCount()):
-                it = self.tree.topLevelItem(i)
-                if it.data(0, ROLE) and it.data(0, ROLE)[0] == "raw":
-                    self.tree.setCurrentItem(it)
+            self.open_raw(parse_int(key[1]))
             self._raw_addr_changed()
             return
-
-        def walk(it):
-            if it.data(0, ROLE) == key:
-                return it
-            for i in range(it.childCount()):
-                found = walk(it.child(i))
-                if found:
-                    return found
-            return None
-        for i in range(self.tree.topLevelItemCount()):
-            found = walk(self.tree.topLevelItem(i))
-            if found:
-                self.tree.setCurrentItem(found)
-                return
+        self.select_key(key)
 
     # ================================================================ config
     def _build_config_tab(self):
@@ -1875,7 +2201,7 @@ class DebugBridgePage(ToolPage):
             self._log.emit("INFO", tr("Config sent ({0} writes)").format(len(rows)))
             for addr, v in readback:
                 self._record(addr, v, tr("config read-back"))
-        self.bus.run(job, ok, lambda e: self.error(tr("Could not send the config"), e))
+        self.bus.run(self._as("Config", job), ok, lambda e: self.error(tr("Could not send the config"), e))
 
     def _read_config_targets(self, on_done):
         if not self.link.connected or self._exclusive is not None:
@@ -1895,7 +2221,7 @@ class DebugBridgePage(ToolPage):
             for _row, a, _clear, v in values:
                 self._record(a, v, "config")
             on_done(values)
-        self.bus.run(job, ok, lambda e: self.error(tr("Could not read"), e))
+        self.bus.run(self._as("Config", job), ok, lambda e: self.error(tr("Could not read"), e))
 
     def capture_config(self):
         def done(values):
@@ -1948,16 +2274,417 @@ class DebugBridgePage(ToolPage):
         self.status(tr("Saved: {0}").format(path) + (tr(" ({0} raw address rows were not written to the file)").format(skipped) if skipped else ""))
         self._update_config_controls()
 
+    # ================================================================ read all
+    def read_all(self):
+        """Read every readable register of the selected block (one job; the ones in a window another
+        interface holds are skipped)."""
+        ip = self._block_ip()
+        if ip is None or not self.link.connected or self._exclusive is not None:
+            return
+        regs = [r for r in ip.registers if r.readable]
+        addrs = [ip.address(r) for r in regs]
+        free = [a for a in addrs if not self.arbiter.blocker(self, [a])]
+        if not free:
+            self._locked_out(addrs)
+            return
+        skipped = len(addrs) - len(free)
+
+        def ok(values):
+            self.record_many(list(zip(free, values)), (), tr("read all"))
+            self.status(tr("{0}: {1} registers read").format(ip.name, len(free)) +
+                        (tr(" · {0} locked, skipped").format(skipped) if skipped else ""))
+        self.bus.run(self._as(tr("Read all"), lambda: [self.link.read(a) for a in free]), ok,
+                     lambda e: self.error(tr("Read error"), e))
+
+    def _as(self, source, fn):
+        """A bus job whose transactions the traffic shows as made by `source`."""
+        def job():
+            self.link.source = source
+            try:
+                return fn()
+            finally:
+                self.link.source = tr("Debug Bridge")
+        return job
+
+    # ================================================================ search
+    def _build_search_index(self):
+        """(kind, text to match, key, address, where, detail) of every block, register, field
+        and value meaning."""
+        out = []
+        for group, ips in (("project", self.ctx.address_ips()), ("extra", self._extra())):
+            for ip in ips:
+                path = next((" › ".join(p) for lo, _hi, g, other, p in self._addr_index
+                             if g == group and other.name == ip.name and lo == ip.base), ip.name)
+                parent = path.rsplit(" › ", 1)[0] if " › " in path else ""
+                out.append(("block", ip.name, ip.desc, (group, ip.name, None), ip.base, parent, "", ""))
+                for reg in ip.registers:
+                    a = ip.address(reg)
+                    out.append(("reg", reg.name, reg.desc, (group, ip.name, reg.name), a, ip.name, "", ""))
+                    for f in reg.fields:
+                        out.append(("field", f.name, f.desc, (group, ip.name, reg.name), a,
+                                    f"{ip.name}.{reg.name}", f.bits, f.name))
+                        for val, meaning in (f.meanings() or {}).items():
+                            out.append(("value", str(meaning), "", (group, ip.name, reg.name), a,
+                                        f"{ip.name}.{reg.name}.{f.name}", f"= {val}", f.name))
+        return out
+
+    def search(self, text):
+        """Results for `text`: [(kind, label, key, address, where, detail, field)], best first. A number
+        (0x… or hex digits) finds the block and register at that address."""
+        q = text.strip()
+        if not q:
+            return []
+        if self._search_index is None:
+            self._search_index = self._build_search_index()
+        res = []
+        num = None
+        try:
+            num = int(q, 0) if q.lower().startswith("0x") else (int(q, 16) if len(q) >= 4 and all(
+                c in "0123456789abcdefABCDEF_" for c in q) else None)
+        except ValueError:
+            num = None
+        if num is not None and 0 <= num <= 0xFFFFFFFF:
+            hit = self._where(num)
+            if hit:
+                group, ip, path = hit
+                reg = next((r for r in ip.registers if ip.address(r) == num & 0xFFFFFFFC), None)
+                key = (group, ip.name, reg.name if reg else None)
+                res.append((0, ("addr", f"{ip.name}.{reg.name}" if reg else ip.name, key, num & 0xFFFFFFFC,
+                                " › ".join(path), tr("at this address") if reg else tr("inside this block"), "")))
+            res.append((1, ("raw", tr("Raw access at {0}").format(hex32(num & 0xFFFFFFFC)),
+                            ("raw", hex32(num & 0xFFFFFFFC), "DATA"), num & 0xFFFFFFFC, "", "", "")))
+        ql = q.lower()
+        rank_kind = {"block": 0, "reg": 1, "field": 2, "value": 3}
+        for kind, name, desc, key, addr, where, detail, fname in self._search_index:
+            n = name.lower()
+            if n == ql:
+                score = 10
+            elif n.startswith(ql):
+                score = 20
+            elif ql in n:
+                score = 30
+            elif ql in where.lower():
+                score = 40
+            elif desc and ql in desc.lower():
+                score = 50
+            else:
+                continue
+            res.append((score + rank_kind[kind], (kind, name, key, addr, where, detail, fname)))
+        res.sort(key=lambda r: r[0])
+        return [r for _s, r in res[:SEARCH_MAX]]
+
+    def _search(self, text):
+        found = self.search(text)
+        searching = bool(text.strip())
+        self.tree.setVisible(not searching)
+        self.results.setVisible(searching)
+        self.results.clear()
+        if not searching:
+            return
+        mono = theme.mono_font()
+        muted = theme.manager().color("muted")
+        kinds = {"block": tr("block"), "reg": tr("register"), "field": tr("field"), "value": tr("value"),
+                 "addr": tr("address"), "raw": tr("raw")}
+        for kind, name, key, addr, where, detail, fname in found:
+            it = QTreeWidgetItem([f"{name}  {detail}".strip(), where, hex32(addr) if addr is not None else ""])
+            it.setFont(2, mono)
+            it.setForeground(1, muted)
+            tip = f"{kinds[kind]}: {where + ' · ' if where else ''}{name} {detail}".strip()
+            if addr is not None:
+                tip += f"\n{hex32(addr)}"
+            for c in range(3):
+                it.setToolTip(c, tip)
+            it.setData(0, ROLE, key)
+            it.setData(1, ROLE, (kind, fname))
+            self.results.addTopLevelItem(it)
+        if not found:
+            it = QTreeWidgetItem([tr("No match"), "", ""])
+            it.setFlags(Qt.ItemFlag.ItemIsEnabled)
+            it.setForeground(0, muted)
+            self.results.addTopLevelItem(it)
+        else:
+            self.results.setCurrentItem(self.results.topLevelItem(0))
+
+    def _search_enter(self):
+        it = self.results.currentItem()
+        if it is not None:
+            self._open_result(it)
+
+    def _open_result(self, it, _col=0):
+        key = it.data(0, ROLE) if it else None
+        if not key:
+            return
+        kind, fname = it.data(1, ROLE)
+        self.select_key(tuple(key))
+        if kind in ("field", "value"):          # bring the bit field into view
+            for row in range(self.fields.rowCount()):
+                if self.fields.item(row, F_NAME).text() == fname:
+                    self.fields.scrollToItem(self.fields.item(row, F_NAME))
+                    self.fields.item(row, F_NAME).setSelected(True)
+        self.rtabs.show_page(self.reg_card)
+
+    def focus_search(self):
+        self.search_ed.setFocus()
+        self.search_ed.selectAll()
+
+    def eventFilter(self, obj, ev):
+        if obj is self.search_ed and ev.type() == ev.Type.KeyPress and self.results.isVisible():
+            k = ev.key()
+            if k in (Qt.Key.Key_Down, Qt.Key.Key_Up):
+                row = self.results.indexOfTopLevelItem(self.results.currentItem())
+                row = max(0, min(self.results.topLevelItemCount() - 1, row + (1 if k == Qt.Key.Key_Down else -1)))
+                self.results.setCurrentItem(self.results.topLevelItem(row))
+                return True
+            if k == Qt.Key.Key_Escape:
+                self.search_ed.clear()
+                return True
+        return super().eventFilter(obj, ev)
+
+    # ================================================================ traffic
+    def _where(self, addr):
+        """(group, ip, path) of the block that holds `addr` (the innermost one), or None."""
+        a = addr & 0xFFFFFFFC
+        for lo, hi, group, ip, path in self._addr_index:
+            if lo <= a < hi:
+                return group, ip, path
+        return None
+
+    def _txn_in(self, t):
+        if t["quiet"] and not self.bg_chk.isChecked():
+            return
+        self._txn_buf.append(t)
+        if not self._txn_timer.isActive():
+            self._txn_timer.start()
+
+    def _flush_traffic(self):
+        buf, self._txn_buf = self._txn_buf, []
+        if not buf:
+            return
+        tree = self.traffic
+        at_end = tree.verticalScrollBar().value() >= tree.verticalScrollBar().maximum() - 2
+        t = theme.manager().tokens
+        mono = theme.mono_font()
+        items = [self._traffic_item(x, t, mono) for x in buf]
+        tree.addTopLevelItems(items)
+        over = tree.topLevelItemCount() - TRAFFIC_ROWS
+        for _ in range(max(0, over)):
+            tree.takeTopLevelItem(0)
+        self._txn_count += len(items)
+        if at_end:
+            tree.scrollToBottom()
+        self._update_traffic_info()
+
+    def _traffic_item(self, x, t, mono):
+        op, addr, data, n = x["op"], x["addr"], x["data"], x["n"]
+        ops = {"R": "RD ←", "W": "WR →", "RB": f"RD ← ×{n}", "WB": f"WR → ×{n}", "P": f"SCAN ×{n}",
+               "T": "PING", "INFO": "INFO", "WARN": "WARN", "ERR": "ERR"}
+        target = reg_text = data_text = addr_text = ""
+        key = None
+        if addr is not None:
+            addr_text = hex32(addr)
+            hit = self._where(addr)
+            if hit:
+                group, ip, path = hit
+                target = " › ".join(path)
+                reg = next((r for r in ip.registers if ip.address(r) == addr), None)
+                if reg is not None:
+                    key = (group, ip.name, reg.name)
+                    reg_text = reg.name
+                    if op == "W" and reg.fields:
+                        reg_text = self._write_text(reg, addr, data)
+                    elif op == "R" and reg.fields and data is not None:
+                        reg_text = f"{reg.name}  {self._decode(reg, data)}"
+                    if op in ("RB", "WB") and n > 1:
+                        reg_text += " …"
+                else:
+                    reg_text = f"+0x{addr - ip.base:X}"
+            else:
+                target = tr("(no block)")
+        if op in ("R", "W") and data is not None:
+            data_text = hex32(data)
+        elif op in ("RB", "WB") and data:
+            data_text = " ".join(hex32(v) for v in data[:2]) + (" …" if len(data) > 2 else "")
+        elif op == "P" and data:
+            data_text = ", ".join(hex32(a) for a in data[:2]) + (" …" if len(data) > 2 else "")
+        elif op in ("INFO", "WARN", "ERR"):
+            reg_text = str(data)
+        rtt = f"{x['rtt'] * 1000:.0f} ms" if x.get("rtt") is not None else ""
+        st = "ERR" if x.get("err") or op == "ERR" else ("!" if op == "WARN" else ("" if op == "INFO" else "OK"))
+        it = QTreeWidgetItem([time.strftime("%H:%M:%S", time.localtime(x["time"])) + f".{int(x['time'] * 1000) % 1000:03d}",
+                              x.get("src") or "", ops.get(op, op), target, addr_text, reg_text, data_text, rtt, st])
+        for c in (T_TIME, T_ADDR, T_DATA, T_RTT):
+            it.setFont(c, mono)
+        if x.get("err"):
+            for c in range(9):
+                it.setForeground(c, QColor(t["danger"]))
+            it.setToolTip(T_ST, x["err"])
+        elif op == "WARN":
+            for c in range(9):
+                it.setForeground(c, QColor(t["highlight"]))
+        elif op in ("W", "WB"):
+            it.setForeground(T_OP, QColor(t["accent"]))
+        it.setToolTip(T_REG, reg_text)
+        it.setData(0, ROLE, key)
+        return it
+
+    def _write_text(self, reg, addr, value):
+        """REG: FIELD old→new … for a write (what changed against what was known before)."""
+        prev = self.last_written.get(addr)
+        if prev is None and addr in self.reads:
+            prev = self.reads[addr][0]
+        if value is None:
+            return reg.name
+        parts = []
+        for f in sorted(reg.fields, key=lambda f: -f.lsb):
+            new = f.extract(value)
+            if prev is None:
+                parts.append(f"{f.name}={new}")
+            elif f.extract(prev) != new:
+                parts.append(f"{f.name} {f.extract(prev)}→{new}")
+        if prev is not None and not parts:
+            return f"{reg.name}: {tr('no change')}"
+        more = len(parts) > 4
+        return f"{reg.name}: " + ", ".join(parts[:4]) + (" …" if more else "")
+
+    def _traffic_goto(self, item, _col=0):
+        key = item.data(0, ROLE) if item else None
+        if key:
+            self.select_key(tuple(key))
+            self.rtabs.show_page(self.reg_card)
+
+    def clear_traffic(self):
+        self.traffic.clear()
+        self.log.clear()
+        self._txn_count = 0
+        self._update_traffic_info()
+
+    def _update_traffic_info(self):
+        parts = [tr("{0} transactions").format(f"{self._txn_count:,}".replace(",", " "))]
+        if self.link.connected:
+            parts.append(f"TX {_kb(self.link.tx_bytes)} · RX {_kb(self.link.rx_bytes)}")
+        clients = self._clients()
+        if clients:
+            parts.append(tr("clients: {0}").format(", ".join(clients)))
+        self.traffic_info.setText("  ·  ".join(parts))
+
+    def _clients(self):
+        if self.service is None:
+            return []
+        out = []
+        held = {getattr(lk.owner, "token", None) for lk in self.arbiter.locks.values()}
+        for sess in self.service.sessions.values():
+            if getattr(sess, "socket", None) is None:
+                continue
+            name = sess.ip_name or sess.iface.label(language())
+            out.append(name + (" (lock)" if sess.token in held else ""))
+        return out
+
+    # ================================================================ board state
+    def _set_board(self, state):
+        """What is at the other end now: closed | checking | ok | silent."""
+        self._board = state
+        port = self.port_cb.currentText()
+        if state == "closed":
+            self.conn_pill.set("● " + tr("Not connected"), "off")
+        elif state == "checking":
+            self.conn_pill.set("● " + tr("{0} open · checking the board…").format(port), "accent")
+        elif state == "ok":
+            self.conn_pill.set("● " + tr("Board responding"), "ok")
+        else:
+            self.conn_pill.set("● " + tr("{0} open · no answer from the board").format(port), "err")
+            self.conn_pill.setToolTip(tr("The serial port is open but the hexbus bridge does not answer: "
+                                         "check the board power, the bitstream, the cable and the baud rate."))
+        if state != "silent":
+            self.conn_pill.setToolTip("")
+        self._show_board_info()
+
+    def _show_board_info(self):
+        link = self.link
+        if not link.connected:
+            self.conn_info.setText("")
+            return
+        now = time.monotonic()
+        seen = self._last_seen()
+        parts = [f"{self.port_cb.currentText()} {self.baud_cb.currentText()} 8N1"]
+        hb = getattr(link, "hbauto", None)
+        if hb is not None:
+            parts.append("hexbus+hbauto" if hb else "hexbus")
+        rtt = getattr(link, "last_rtt", None)
+        if rtt is not None and self._board == "ok":
+            parts.append(f"RTT {rtt * 1000:.0f} ms")
+        if seen is not None:
+            parts.append(tr("last answer {0}").format(_ago(now - seen)))
+        elif self._board == "silent":
+            parts.append(tr("no answer yet"))
+        self.conn_info.setText("  ·  ".join(parts))
+
+    def _health_tick(self):
+        link = self.link
+        if not link.connected:
+            if self._board != "closed":
+                self._set_board("closed")
+                self._update_controls()
+            return
+        now = time.monotonic()
+        seen = self._last_seen()
+        fail = getattr(link, "last_fail", None)
+        if fail is not None and (seen is None or fail > seen):
+            if self._board != "silent":
+                self._set_board("silent")
+        elif seen is not None and self._board != "ok":
+            self._set_board("ok")
+        # nothing heard for a while: ask the bridge (only when nobody else is using the link)
+        idle = seen is None or now - seen > PING_IDLE_S
+        if idle and not self._pinging and self.bus.pending == 0 and not getattr(link, "periodic_active", False) \
+                and self._exclusive is None and not self.arbiter.locks:
+            self._ping()
+        self._show_board_info()
+        self._update_traffic_info()
+
+    def _last_seen(self):
+        """time.monotonic() of the last answer from the board (None: none yet)."""
+        link = self.link
+        seen = getattr(link, "last_ok", None)
+        rx = getattr(link, "last_rx", None)
+        if getattr(link, "periodic_active", False) and rx is not None:
+            seen = max(seen or 0, rx)
+        return seen
+
+    def _ping(self):
+        if not hasattr(self.link, "ping"):        # a link without the bridge ping (simulator, tests)
+            self._set_board("ok")
+            return
+        self._pinging = True
+
+        def ok(_rtt):
+            self._pinging = False
+            if self.link.connected:
+                self._set_board("ok")
+
+        def err(_exc):
+            self._pinging = False
+            if self.link.connected:
+                self._set_board("silent")
+        self.bus.run(self._as(tr("Debug Bridge"), self.link.ping), ok, err)
+
     # ================================================================ log / theme / close
     def _append_log(self, direction, text):
         if direction == "IDLE":
             return
         self.log.appendPlainText(f"{time.strftime('%H:%M:%S')}  {direction:<4} {text}")
+        if direction in ("WARN", "ERR"):         # notices in the transaction list too, in their place
+            self._txn_in({"time": time.time(), "src": "Studio", "op": direction, "addr": None, "data": text,
+                          "n": 1, "rtt": None, "err": text if direction == "ERR" else None, "quiet": False})
         if direction == "ERR" and getattr(self.link, "ser", None) is not None and not self.link.connected:
             self._update_controls()             # the port went away: show it as disconnected
 
     def on_theme(self):
         self.refresh_btn.setIcon(icons.icon("refresh", "text", 16))
+        self.more_btn.setIcon(icons.icon("dots", "text", 16))
+        self.search_ed.addAction(icons.icon("search", "muted", 16), QLineEdit.ActionPosition.LeadingPosition) \
+            if not self.search_ed.actions() else self.search_ed.actions()[0].setIcon(icons.icon("search", "muted", 16))
+        if self.tree.topLevelItemCount():
+            self._fill_tree()
         if self.reg:
             self._fill_fields()
 
@@ -1965,5 +2692,6 @@ class DebugBridgePage(ToolPage):
         if self.service is not None:
             self.service.shutdown()
         self.poll_timer.stop()
+        self.health_timer.stop()
         self.link.close()
         self.bus.shutdown()

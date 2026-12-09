@@ -257,7 +257,7 @@ def test_missing_interface_is_reported(qapp, monkeypatch):
     ctx.project = Project.load(os.path.join(EX, "uart_phy_demo.axproj.json"))
     ctx.project.ips[0].panel = "not_installed"
     page = DebugBridgePage(ctx)
-    page.tree.setCurrentItem(page._find_item(("project", "UART0", "SETUP")))
+    page.select_key(("project", "UART0", "SETUP"))
     assert page.panel_btn.isVisibleTo(page)
     assert page.open_panel() is None and "not_installed" in shown[0]
     page.shutdown()

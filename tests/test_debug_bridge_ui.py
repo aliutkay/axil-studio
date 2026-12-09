@@ -1,0 +1,163 @@
+"""Debug Bridge layout: blocks beside their registers, search over blocks / registers / fields /
+addresses, the board's state on the connection bar and the traffic with source, direction and
+target block."""
+
+import os
+import sys
+import time
+
+import pytest
+
+from axil_studio.core import hexbus
+from axil_studio.core.model import Project
+from tests.test_interfaces import _in_thread, _pump_until, _session
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+EX = os.path.join(ROOT, "examples", "uart_phy")
+sys.path.insert(0, os.path.join(ROOT, "interfaces", "sdk"))
+import axil_client  # noqa: E402
+
+U1 = 0x60002000
+
+
+@pytest.fixture
+def sim_page(qapp, no_dialogs):
+    """The Debug Bridge on the simulated board (hexbus simulator) with the uart_phy demo."""
+    from axil_studio.interfaces.host import InterfaceService
+    from axil_studio.project import ProjectContext
+    from axil_studio.tools.debug_bridge import DebugBridgePage
+    ctx = ProjectContext(qapp)
+    ctx.project = Project.load(os.path.join(EX, "uart_phy_demo.axproj.json"))
+    page = DebugBridgePage(ctx)
+    page.link.open(hexbus.SIM_PORT, 115200)
+    page.port_cb.setCurrentText(hexbus.SIM_PORT)
+    page._update_controls()
+    page.service = InterfaceService(page)
+    page.service._listen()
+    yield page
+    page.shutdown()
+
+
+def _regs(page):
+    return [page.regs.topLevelItem(i).text(0) for i in range(page.regs.topLevelItemCount())]
+
+
+def _wait_bus(qapp, page, t=5):
+    return _pump_until(qapp, lambda: page.bus.pending == 0, t)
+
+
+def _rows(page):
+    page._flush_traffic()
+    t = page.traffic
+    return [[t.topLevelItem(i).text(c) for c in range(9)] for i in range(t.topLevelItemCount())]
+
+
+def test_blocks_beside_their_registers(qapp, sim_page):
+    page = sim_page
+    # the tree holds blocks only, with their base and register count
+    uart0 = page._find_item(("project", "UART0", None))
+    assert uart0 is not None and uart0.childCount() == 0
+    assert uart0.text(1) == "0x60001000" and int(uart0.text(2)) == len(page.ctx.address_ips()[0].registers)
+    assert "2 blocks" in page.blocks_info.text()
+    page.tree.setCurrentItem(uart0)
+    assert "SETUP" in _regs(page) and page.block_title.text() == "UART0"
+    assert "0x60001000–0x60001FFF" in page.block_sub.text()
+    assert page.reg is None                                         # a block: no register yet
+    # a register: the panel; filter by a field name
+    page.select_key(("project", "UART0", "SETUP"))
+    assert page.reg.name == "SETUP" and page.ip.name == "UART0"
+    page.reg_filter.setText("zzz_nothing")
+    assert all(page.regs.topLevelItem(i).isHidden() for i in range(page.regs.topLevelItemCount()))
+    page.reg_filter.clear()
+    # read all: the value column fills in
+    page.read_all()
+    assert _wait_bus(qapp, page)
+    _pump_until(qapp, lambda: False, 0.2)
+    it = page._reg_item(("project", "UART0", "SETUP"))
+    assert it.text(4).startswith("0x")
+    # raw address access is in the menu, not in the tree
+    page.open_raw(0x60002010)
+    assert page.group == "raw" and page.raw.base == 0x60002010 and _regs(page) == ["Raw address"]
+    assert page.block_title.text() == "Raw address access"
+
+
+def test_search_blocks_registers_fields_addresses(qapp, sim_page):
+    page = sim_page
+    res = page.search("setup")
+    assert res[0][0] == "reg" and res[0][1] == "SETUP"
+    # a bit field: its register is the target, the field name rides along
+    reg = page.ctx.address_ips()[0].registers[0]
+    f = reg.fields[0]
+    hits = [r for r in page.search(f.name) if r[0] == "field"]
+    assert hits and hits[0][2][2] is not None and hits[0][6] == f.name
+    # an address: the register there, and raw access
+    res = page.search("0x60002000")
+    assert res[0][0] == "addr" and res[0][2][1] == "UART1" and res[-1][0] == "raw"
+    assert page.search("0x7FFF0000")[0][0] == "raw"
+    # typing shows the results instead of the tree; Enter opens the first one
+    page.search_ed.setText("setup")
+    assert page.results.isVisibleTo(page) and not page.tree.isVisibleTo(page)
+    page._search_enter()
+    assert page.reg is not None and page.reg.name == "SETUP"
+    page.search_ed.clear()
+    assert page.tree.isVisibleTo(page) and not page.results.isVisibleTo(page)
+
+
+def test_traffic_shows_source_direction_and_target(qapp, sim_page):
+    page = sim_page
+    page.clear_traffic()
+    page.select_key(("project", "UART1", "SETUP"))
+    page.value_ed.setText("0x400001B2")
+    page.write_reg()
+    assert _wait_bus(qapp, page)
+    rows = _rows(page)
+    w = next(r for r in rows if r[2].startswith("WR"))
+    assert w[1] == "Register panel" and w[3] == "UART1" and w[4] == f"0x{U1:08X}"
+    assert w[5].startswith("SETUP") and w[6] == "0x400001B2" and w[8] == "OK"
+    assert any(r[2].startswith("RD") and r[1] == "Register panel" for r in rows)   # the read-back
+    # an IP interface: its name is the source
+    c = _in_thread(qapp, lambda: axil_client.AxilClient(page.service.port, _session(page, "UART1")))
+    _in_thread(qapp, lambda: c.write(0x10, 0x55))
+    _pump_until(qapp, lambda: any("UART1" in r[1] and r[2].startswith("WR") for r in _rows(page)), 3)
+    row = next(r for r in _rows(page) if "UART1" in r[1] and r[2].startswith("WR"))
+    assert row[3] == "UART1" and row[4] == f"0x{U1 + 0x10:08X}" and row[6] == "0x00000055"
+    # background reads stay out unless asked for
+    n = len(_rows(page))
+    _in_thread(qapp, lambda: c.read(0x10, quiet=True))
+    assert len(_rows(page)) == n
+    page.bg_chk.setChecked(True)
+    _in_thread(qapp, lambda: c.read(0x10, quiet=True))
+    _pump_until(qapp, lambda: len(_rows(page)) > n, 2)
+    assert len(_rows(page)) > n
+    # double-click a row: its register is shown
+    page._traffic_goto(page.traffic.topLevelItem(page.traffic.topLevelItemCount() - 1))
+    assert page.ip.name == "UART1"
+    c.close()
+
+
+def test_board_state_on_the_connection_bar(qapp, sim_page):
+    page = sim_page
+    # the simulator answers the bridge ping
+    assert _pump_until(qapp, lambda: page._board == "ok", 3)
+    assert "Board responding" in page.conn_pill.text() and "last answer" in page.conn_info.text()
+    # a port that is open but silent: the ping times out
+    class Silent:
+        def write(self, data):
+            return len(data)
+
+        def read(self, n=1):
+            time.sleep(0.01)
+            return b""
+
+        def close(self):
+            pass
+    page.link.timeout = 0.2
+    page.link.attach(Silent())
+    page._board = "closed"
+    page._update_controls()
+    assert page._board in ("checking", "silent")
+    assert _pump_until(qapp, lambda: page._board == "silent", 3)
+    assert "no answer from the board" in page.conn_pill.text()
+    page.link.close()
+    page._update_controls()
+    assert page._board == "closed" and page.conn_info.text() == ""

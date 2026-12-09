@@ -454,12 +454,14 @@ class Async(QObject):
     def __init__(self, parent=None):
         super().__init__(parent)
         self._closed = False
+        self.pending = 0            # jobs submitted and not delivered yet
         self._pool = concurrent.futures.ThreadPoolExecutor(max_workers=1)
         self._done.connect(self._deliver)
 
     def run(self, fn, on_ok=None, on_err=None):
         if self._closed:
             return
+        self.pending += 1
         fut = self._pool.submit(fn)
 
         def done(f):
@@ -472,6 +474,7 @@ class Async(QObject):
         fut.add_done_callback(done)
 
     def _deliver(self, fut, on_ok, on_err, _):
+        self.pending = max(0, self.pending - 1)
         if self._closed or fut.cancelled():
             return
         exc = fut.exception()
