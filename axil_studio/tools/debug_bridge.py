@@ -341,12 +341,18 @@ class DebugBridgePage(ToolPage):
         self._was_connected = False
 
         # ---- connection bar: port, baud, and what is at the other end right now
-        conn = ui.Card(margins=10)
-        row = QHBoxLayout()
+        # (in the tool's own bar, right after its name: one bar on top)
+        conn = QWidget()
+        row = QHBoxLayout(conn)
+        row.setContentsMargins(0, 0, 0, 0)
         row.setSpacing(8)
+        sep = QFrame()
+        sep.setObjectName("ActionSep")
+        row.addWidget(sep)
+        row.addSpacing(4)
         row.addWidget(ui.label("Port", "muted"))
         self.port_cb = QComboBox()
-        self.port_cb.setMinimumWidth(200)
+        self.port_cb.setMinimumWidth(160)
         row.addWidget(self.port_cb)
         self.refresh_btn = QToolButton()
         self.refresh_btn.setProperty("variant", "ghost")
@@ -377,13 +383,11 @@ class DebugBridgePage(ToolPage):
         cb.addWidget(self.conn_info)
         self.conn_pill.set("● " + tr("Not connected"), "off")
         row.addWidget(self.conn_box)
-        row.addStretch(1)
+        self.header.lay.insertWidget(self.header.lay.indexOf(self.header.cmds_w), conn)
         self.lock_pill = _ClickPill("", "warn")
         self.lock_pill.clicked.connect(self._lock_menu)
         self.lock_pill.hide()
-        row.addWidget(self.lock_pill)
-        conn.lay.addLayout(row)
-        self.body.addWidget(conn)
+        self.header.add_right(self.lock_pill)
         self._board = "closed"          # closed | checking | ok | silent
         self._pinging = False
         self.health_timer = QTimer(self)
