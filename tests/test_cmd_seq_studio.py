@@ -272,3 +272,35 @@ def test_debug_bridge_tree_opens_the_sequencer(qapp, seq_bridge, monkeypatch):
     monkeypatch.setattr(page, "open_panel", lambda g=None, n=None: opened.append((g, n)))
     page._tree_double_click(it)
     assert opened == [("project", "SEQ0")]
+
+
+def test_edited_program_loads_again(qapp, seq_bridge, no_dialogs):
+    """Change the program text and load again: the new words reach I-mem, and the Debug Bridge
+    shows every IMEM_DATA write with its value (a data port: never "no change")."""
+    import look
+    import seq_ui
+    page = seq_bridge
+    c = _in_thread(qapp, lambda: axil_client.AxilClient(page.service.port, _session(page)))
+    look.use_language("en")
+    w = seq_ui.SeqWindow(c)
+    _wait(qapp, w)
+    w.editor.setPlainText("        LDI R1, 1\n        END\n")
+    w.load()
+    _wait(qapp, w)
+    first = page.link.m.imem[0]
+    cur = w.editor.textCursor()
+    cur.setPosition(w.editor.document().findBlockByNumber(0).position() + len("        LDI R1, 1"))
+    w.editor.setTextCursor(cur)
+    cur.insertText("7")                                   # LDI R1, 17
+    assert w.prog is None                                 # edited: assembled again on load
+    w.load()
+    _wait(qapp, w)
+    assert page.link.m.imem[0] != first and page.link.m.imem[0] == w.prog[0][1]
+    assert w.card_pill.text() == "I-mem = this program"
+    ip, reg = page._resolve(("project", "SEQ0", "IMEM_DATA"))
+    a = ip.address(reg)
+    page.last_written[a] = 0x11111111
+    assert page._write_text(reg, a, 0x22222222) == "IMEM_DATA ← 0x22222222"
+    assert page._write_text(reg, a, 0x11111111) == "IMEM_DATA ← 0x11111111"
+    w.editor.document().setModified(False)
+    _dispose(qapp, w, c)

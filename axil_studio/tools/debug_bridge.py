@@ -3055,15 +3055,24 @@ class DebugBridgePage(ToolPage):
             prev = self.reads[addr][0]
         if value is None:
             return reg.name
+        # a register without fields (a data port such as a FIFO or IMEM_DATA) or one that acts
+        # on every write (write-only, pulse / write-1-to-clear bits): each write is an action of
+        # its own, so its value is shown, never "no change"
+        action = reg.access == "WO" or any(f.kind in ("PULSE", "W1C") for f in reg.fields)
+        if not reg.fields:
+            if prev is not None and prev != value and not action:
+                return f"{reg.name}: {hex32(prev)}→{hex32(value)}"
+            return f"{reg.name} ← {hex32(value)}"
         parts = []
         for f in sorted(reg.fields, key=lambda f: -f.lsb):
             new = f.extract(value)
-            if prev is None:
-                parts.append(f"{f.name}={new}")
+            if prev is None or (action and f.kind in ("PULSE", "W1C", "")):
+                if prev is None or new:
+                    parts.append(f"{f.name}={new}")
             elif f.extract(prev) != new:
                 parts.append(f"{f.name} {f.extract(prev)}→{new}")
-        if prev is not None and not parts:
-            return f"{reg.name}: {tr('no change')}"
+        if not parts:
+            return f"{reg.name} ← {hex32(value)}" if action else f"{reg.name}: {tr('no change')}"
         more = len(parts) > 4
         return f"{reg.name}: " + ", ".join(parts[:4]) + (" …" if more else "")
 
