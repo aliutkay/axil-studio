@@ -226,12 +226,16 @@ def test_interface_texts_are_translated():
     import json
     import re
     src = ""
-    for name in ("seq_ui.py", "blocks_ui.py"):
+    for name in ("seq_ui.py", "blocks_ui.py", "asm_editor.py"):
         with open(os.path.join(IFACE, name), encoding="utf-8") as fh:
             src += fh.read()
     keys = set(re.findall(r'tr\("((?:[^"\\]|\\.)*)"\)', src))
     keys = {k.encode().decode("unicode_escape").encode("latin-1").decode("utf-8") for k in keys}
     keys |= {"Command sequencer", "Idle", "Running", "Paused", "Done", "Error", "Cancel"}
+    # the window's tables of feeds, read error policies, control bits and register columns
+    import seq_ui
+    keys |= {t for _, n, h, _ in seq_ui.FEEDS for t in (n, h)} | {t for _, t in seq_ui.POLICIES}
+    keys |= {d for _, _, d in seq_ui.CONTROL_BITS} | set(seq_ui.REG_COLUMNS)
     # the block editor: block texts, tips, categories, menus and the messages of the generator
     import blocks
     import blocks_ui
@@ -302,5 +306,123 @@ def test_edited_program_loads_again(qapp, seq_bridge, no_dialogs):
     page.last_written[a] = 0x11111111
     assert page._write_text(reg, a, 0x22222222) == "IMEM_DATA ← 0x22222222"
     assert page._write_text(reg, a, 0x11111111) == "IMEM_DATA ← 0x11111111"
+    w.editor.document().setModified(False)
+    _dispose(qapp, w, c)
+
+
+def test_read_errors_do_not_stop_live_updates(qapp, seq_bridge, no_dialogs):
+    """A failed periodic read: no dialog, live updates stay on, the feed is retried more slowly
+    and a banner says so; a good read hides it. "Pause that feed" pauses only that feed."""
+    import look
+    import seq_ui
+    from tests.test_interfaces import _pump_until
+    page = seq_bridge
+    c = _in_thread(qapp, lambda: axil_client.AxilClient(page.service.port, _session(page)))
+    look.use_language("en")
+    w = seq_ui.SeqWindow(c)
+    _wait(qapp, w)
+    orig = page.link.read
+
+    def bad(addr):
+        raise TimeoutError(f"Read timeout at 0x{addr:08X}")
+    page.link.read = bad
+    w.tabs.setCurrentWidget(w.run_page)
+    w.auto.setChecked(True)
+    assert _pump_until(qapp, lambda: w.read_errors >= 1, 5)
+    st = w.feeds["status"]
+    assert w.auto.isChecked() and not no_dialogs and st.failures >= 1 and not st.paused
+    assert w.banner.isVisibleTo(w) and "Retrying every" in w.banner.text.text()
+    assert st.due - seq_ui.time.monotonic() > 0.5                # slowed down (at least 1 s)
+    assert "retrying" in w.live_btn.text()
+    page.link.read = orig
+    w.retry_now()
+    _wait(qapp, w)
+    assert st.failures == 0 and not w.banner.isVisibleTo(w) and "read errors" in w.read_lbl.text()
+    # pause that feed
+    w.set_policy("pause")
+    page.link.read = bad
+    st.due = 0
+    assert _pump_until(qapp, lambda: st.paused, 5)
+    assert w.auto.isChecked() and w.banner.resume.isVisibleTo(w)
+    page.link.read = orig
+    w.resume_feeds()
+    assert not st.paused and not w.banner.isVisibleTo(w)
+    # a feed switched off is not read
+    w.set_feed("status", enabled=False)
+    w.set_feed("imem", enabled=False)
+    w.auto.setChecked(False)
+    _wait(qapp, w)
+    assert c.settings["live"]["feeds"]["status"]["on"] is False and c.settings["live"]["policy"] == "pause"
+    # the old way: stop and show a dialog
+    w.set_policy("dialog")
+    w.set_feed("status", enabled=True)
+    page.link.read = bad
+    w.auto.setChecked(True)
+    assert _pump_until(qapp, lambda: no_dialogs, 5)
+    assert not w.auto.isChecked() and no_dialogs[0][0] == "critical"
+    page.link.read = orig
+    _wait(qapp, w)
+    _dispose(qapp, w, c)
+
+
+def test_dmem_clear_columns_and_symbols(qapp, seq_bridge, no_dialogs):
+    import look
+    import seq_ui
+    page = seq_bridge
+    c = _in_thread(qapp, lambda: axil_client.AxilClient(page.service.port, _session(page)))
+    look.use_language("en")
+    w = seq_ui.SeqWindow(c)
+    _wait(qapp, w)
+    m = page.link.m
+    for i in range(256):
+        m.dmem[0][i] = i + 1
+    # clear a range, then everything
+    w.clear_dmem(10, 5, 0)
+    _wait(qapp, w)
+    assert [m.dmem[0][i] for i in range(9, 16)] == [10, 0, 0, 0, 0, 0, 16]
+    w.clear_dmem(0, 256, 0xAA)
+    _wait(qapp, w)
+    assert set(m.dmem[0]) == {0xAA}
+    # the table: non-zero filter and search
+    w.tabs.setCurrentWidget(w.dmem_page)
+    _wait(qapp, w)
+    w.dmem_nz.setChecked(True)
+    assert not w.dmem.isRowHidden(3)
+    w.dmem_find.setText("7")
+    assert not w.dmem.isRowHidden(7) and w.dmem.isRowHidden(8)
+    # cleared when a program is loaded (option of the clear dialog)
+    w.dmem_opts = {"on_load": True, "value": 0}
+    w.editor.setPlainText("NOP\nEND\n")
+    w.load()
+    _wait(qapp, w)
+    assert set(m.dmem[0]) == {0} and w.card_pill.text() == "I-mem = this program"
+    # register columns can be hidden and are remembered
+    act = next(a for a in w.col_menu.actions() if a.data() == "Binary")
+    act.setChecked(False)
+    assert w.regs.isColumnHidden(4) and not w.regs.isColumnHidden(1)
+    assert c.settings["reg_columns"] == ["Hex", "Unsigned", "Signed"]
+    w.refresh()
+    _wait(qapp, w)
+    assert w.regs.item(0, 3).text() == "0"
+    # symbols: the program's labels and the address map; a problem with its line
+    w.editor.setPlainText("start:  LDI R1, 1\n        WR [UART0_PHY_CTRL], R1\n        END\n")
+    assert w.assemble()
+    names = [w.sym_table.item(i, 0).text() for i in range(w.sym_table.rowCount())]
+    assert names[0] == "start" and "UART0_PHY_CTRL" in names
+    w.sym_filter.setText("phy_ctrl")
+    shown = [w.sym_table.item(i, 0).text() for i in range(w.sym_table.rowCount()) if not w.sym_table.isRowHidden(i)]
+    assert shown and all("PHY_CTRL" in n for n in shown)
+    w.editor.setPlainText("LDI R1, 1\nBOGUS\n")
+    assert not w.assemble()
+    assert w.problems.count() == 1 and w.side.currentWidget() is w.problems and w.editor.err_line == 2
+    assert "Problems (1)" in w.side.tabText(w.side.indexOf(w.problems))
+    # find and comment
+    w.find_bar.edit.setText("BOGUS")
+    assert w.editor.textCursor().selectedText() == "BOGUS"
+    w.editor.goto_line(1)
+    w.toggle_comment()
+    assert w.editor.toPlainText().startswith("; LDI")
+    w.toggle_comment()
+    assert w.editor.toPlainText().startswith("LDI")
     w.editor.document().setModified(False)
     _dispose(qapp, w, c)

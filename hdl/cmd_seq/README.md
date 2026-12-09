@@ -20,8 +20,12 @@ cmd_seq is a **subsystem type**: Address Map Editor → *Add subsystem* → type
 (`SELF_ID` = base[23:16]); the slaves added to the subsystem are behind it. The Interconnect
 Configurator writes `<subsystem>_cmd_seq_inst.v` with the parameters, the Debug Bridge shows the
 registers under the subsystem's name and opens the **Command sequencer** interface
-(`interfaces/cmd_seq`: block editor with the project's registers and bit fields as blocks (typed values, assembler → blocks conversion), editor, assembler with the project's address names, load with IMEM_CNT /
-IMEM_SUM check, run / step / stop / run to line, registers, D-mem). The register map is also in
+(`interfaces/cmd_seq`: block editor with the project's registers and bit fields as blocks, picked by IP and
+register with a search (typed values chosen from menus for bool / enum fields, one block that writes every field
+of a register, copy / paste, assembler → blocks conversion), assembler editor with symbols, listing and problems,
+load with IMEM_CNT / IMEM_SUM check, run / step / stop / run to cursor, registers, D-mem with clear. Each
+periodic read (status, D-mem, I-mem check) has its own switch and interval; a failed read is retried more
+slowly with a notice instead of stopping the reads). The register map is also in
 `examples/cmd_seq/cmd_seq.axlib.json`; `hdl/cmd_seq_pk.v` is the HDL Designer wrapper. It has no
 parameters (a VHDL top would turn them into integer generics): it uses the defaults (`SELF_ID` = 0,
 IMEM_AW 9, DMEM_AW 8, timeouts 1024). For another subsystem base or size generate it again, e.g.

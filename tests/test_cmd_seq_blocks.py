@@ -80,26 +80,66 @@ def test_project_map_reaches_the_slaves_under_the_sequencer():
 def test_palette_has_project_blocks_per_ip():
     pal = dict(B.palette(PMAP))
     proj = pal["project"]
-    assert proj[0][0] == "header" and "DEV" in proj[0][1]
     # one section per register, with its blocks and the blocks of each of its bit fields
-    subs = [it[1].split()[0] for it in proj if isinstance(it, tuple) and it[0] == "sub"]
+    subs = [it[3] for it in proj if isinstance(it, tuple) and it[0] == "sub"]
     assert subs == ["CTRL", "STAT", "DATA"]
     blocks = [b for b in proj if isinstance(b, B.Block)]
     fld = ["p_setf", "p_getf", "p_waitf", "p_iff"]
-    assert [b.kind for b in blocks] == (["p_write", "p_read", "p_readd"] + fld * 3
+    assert [b.kind for b in blocks] == (["p_write", "p_writef", "p_read", "p_readd"] + fld * 3
                                         + ["p_read", "p_readd", "p_getf", "p_waitf", "p_iff"]
                                         + ["p_write", "p_read", "p_readd"])
     assert blocks[0].params == {"addr": "DEV.CTRL", "val": "0x00000000"}     # reset value, register type
+    assert blocks[1].params == {"addr": "DEV.CTRL", "f:EN": "false", "f:MODE": "off", "f:DIV": "0x0000"}
     setf = {b.params["field"]: b.params["fval"] for b in blocks if b.kind == "p_setf"}
     assert setf == {"DEV.CTRL.EN": "false", "DEV.CTRL.MODE": "off", "DEV.CTRL.DIV": "0x0000"}
     assert next(b for b in blocks if b.kind == "p_waitf").params == {"field": "DEV.CTRL.EN", "op": "eq", "fval": "true"}
+    # one register, one kind of block
+    only = [b.kind for b in B.project_blocks(PMAP, "DEV", "CTRL", "write") if isinstance(b, B.Block)]
+    assert only == ["p_write", "p_writef", "p_setf", "p_setf", "p_setf"]
+    assert [b.kind for b in B.project_blocks(PMAP, "DEV", "STAT", "write") if isinstance(b, B.Block)] == []
     # the palette of another IP; an IP without registers has no blocks
     pal2 = dict(B.palette(B.ProjectMap(ENTRIES, "nobody"), "OTHER"))
-    assert "OTHER" in pal2["project"][0][1]
+    assert all(b.params.get("addr", "OTHER").startswith("OTHER") for b in pal2["project"] if isinstance(b, B.Block))
     # every category has blocks and every block kind is in the palette
     shown = {b.kind for items in pal.values() for b in items if isinstance(b, B.Block)}
     assert shown == set(B.SPECS)
     assert dict(B.palette(B.ProjectMap()))["project"][0][0] == "header"
+
+
+def test_write_fields_block():
+    """'write fields of': one write; constants merged; keep reads the register first."""
+    b = B.Block("p_writef", {"addr": "DEV.CTRL"})
+    B.fill_fields(b, PMAP)
+    b.params.update({"f:EN": "true", "f:MODE": "fast", "f:DIV": "0x0012"})
+    word = B.fields_word(b, PMAP)
+    r = PMAP.registers["DEV.CTRL"]
+    en, mode, div = (PMAP.fields[f"DEV.CTRL.{n}"][1] for n in ("EN", "MODE", "DIV"))
+    assert word == (1 << en.lsb) | (5 << mode.lsb) | (0x12 << div.lsb) | (r.reset & ~(en.mask | mode.mask | div.mask))
+    p = B.generate(program(b), PMAP)
+    assert not p.errors and f"LDI   R14, 0x{word:08X}" in p.text and "WR    [DEV_CTRL], R14" in p.text
+    assert "RD    R14" not in p.text
+    # keep: read, clear the written fields, or in the constants
+    b.params["f:MODE"] = "keep"
+    p = B.generate(program(b), PMAP)
+    assert "RD    R14, [DEV_CTRL]" in p.text and f"AND   R14, 0x{~(en.mask | div.mask) & 0xFFFFFFFF:08X}" in p.text
+    assert B.fields_word(b, PMAP) is None
+    # a register as a field value
+    b.params["f:DIV"] = "R3"
+    p = B.generate(program(b), PMAP)
+    assert "MOV   R15, R3" in p.text and f"AND   R15, 0x{div.mask:08X}" in p.text and not p.errors
+    # everything kept: an error on the block
+    for k in ("f:EN", "f:DIV"):
+        b.params[k] = "keep"
+    assert B.generate(program(b), PMAP).errors[0][0] == b.id
+    # split into single field writes; a disabled block stays out of the program
+    b.params.update({"f:EN": "true", "f:DIV": "3"})
+    assert [(x.kind, x.params["field"]) for x in B.split_fields(b, PMAP)] == [("p_setf", "DEV.CTRL.EN"), ("p_setf", "DEV.CTRL.DIV")]
+    b.params[B.OFF] = True
+    p = B.generate(program(b), PMAP)
+    assert "WR" not in p.text and "(disabled)" in p.text and not p.errors
+    # bool and value-meaning fields are chosen from a menu
+    assert B.value_menu(B.Block("p_setf", {"field": "DEV.CTRL.EN"}), "fval", PMAP)
+    assert B.value_menu(b, "f:MODE", PMAP) and not B.value_menu(b, "f:DIV", PMAP)
 
 
 # ---------------------------------------------------------------- model
@@ -421,15 +461,38 @@ def test_tab_data_types_ip_list_and_conversion(qapp, tab, monkeypatch):
     B.set_type(f, "fval", "bin", tab.pmap)
     assert f.params["fval"] == "0b0000_0000_0001_0000" and B.type_label(f, "fval", tab.pmap) == "bin"
     assert "enum" in [a.data() for a in tab.type_menu(B.Block("p_setf", {"field": "DEV.CTRL.MODE"}), "fval", tab).actions()]
-    # the Project category lists the IPs; a click shows that IP's blocks
-    rows = [tab.cats.item(i).data(blocks_ui.Qt.ItemDataRole.UserRole) for i in range(tab.cats.count())]
-    assert ("ip", "DEV") in rows and ("ip", "ADC") not in rows                 # ADC has no registers
+    # the IP picker lists the IPs with registers; choosing one shows its blocks
+    ips = [tab.ip_box.itemData(i) for i in range(tab.ip_box.count())]
+    assert ips == ["DEV"]                                                    # ADC has no registers
     tab.set_map(ENTRIES + [dict(ENTRIES[1], name="DEV2", base=0x00040000)], "SEQ")
-    item = next(tab.cats.item(i) for i in range(tab.cats.count())
-                if tab.cats.item(i).data(blocks_ui.Qt.ItemDataRole.UserRole) == ("ip", "DEV2"))
-    tab._category_clicked(item)
+    tab.ip_box.setCurrentIndex(tab.ip_box.findData("DEV2"))
+    tab.ip_box.activated.emit(tab.ip_box.currentIndex())
     assert tab.inst == "DEV2"
     assert {i.block.params.get("addr") for i in tab.palette.items_ if i.block.kind == "p_write"} == {"DEV2.CTRL", "DEV2.DATA"}
+    # one register, one kind of block, a search
+    tab.reg_box.setCurrentIndex(tab.reg_box.findData("CTRL"))
+    tab.reg_box.activated.emit(tab.reg_box.currentIndex())
+    tab.set_mode("read")
+    proj = [i.block for i in tab.palette.items_ if i.block.spec.cat == "project"]
+    assert {b.kind for b in proj} == {"p_read", "p_readd", "p_getf"} and all("CTRL" in b.params.get("addr", b.params.get("field", "")) for b in proj)
+    tab.set_mode("all")
+    tab.show_register(None)
+    tab.search.setText("mode")
+    tab.refill()
+    kinds = {i.block.kind for i in tab.palette.items_}
+    assert kinds and all(k.startswith("p_") for k in kinds)
+    assert all("MODE" in blocks_ui.block_words(i.block).upper() for i in tab.palette.items_)
+    tab.search.setText("forever")
+    tab.refill()
+    assert [i.block.kind for i in tab.palette.items_] == ["forever"]
+    tab.search.setText("")
+    tab.refill()
+    # a group folds in and out
+    n = len(tab.palette.items_)
+    tab.palette.fold(tab.palette.groups[0][1])
+    assert len(tab.palette.items_) < n
+    tab.palette.fold(tab.palette.groups[0][1])
+    assert len(tab.palette.items_) == n
     # an assembler program into blocks
     monkeypatch.setattr(tab, "confirm_discard", lambda: True)
     warned = []
@@ -480,3 +543,74 @@ def test_typed_values():
     assert p.errors and "does not fit" in p.messages()[0][1]
     assert V.format_value(0xA5, 8, "bin") == "0b1010_0101" and V.parse_value("-1", 8, "sdec") == 0xFF
     assert V.format_value(0x0180, 16, "sfix8") == "1.5" and V.parse_value("1.5", 16, "ufix8") == 0x180
+
+
+def test_tab_copy_paste_and_disable(qapp, tab):
+    """Ctrl+C / Ctrl+V of the selection, duplicate, cut, disable and copy as assembly."""
+    from PySide6.QtCore import QEvent, Qt
+    from PySide6.QtGui import QKeyEvent
+    from PySide6.QtWidgets import QApplication
+    c = tab.canvas
+    main = c.ws.scripts[0].blocks
+    first = main[1]                                         # set R1 to 0
+
+    def key(k, mod=Qt.KeyboardModifier.ControlModifier):
+        c.keyPressEvent(QKeyEvent(QEvent.Type.KeyPress, k, mod))
+    c.select(first.id)
+    key(Qt.Key.Key_C)
+    assert c.clipboard_blocks()[0].kind == "set"
+    assert "set R1 to 0" in QApplication.clipboard().text()
+    key(Qt.Key.Key_V)                                       # pasted under the selected block
+    assert [b.kind for b in main[:3]] == ["start", "set", "set"] and c.sel == {main[2].id}
+    key(Qt.Key.Key_D)                                       # duplicate
+    assert [b.kind for b in main[:4]] == ["start", "set", "set", "set"]
+    n = len(tab.history)
+    key(Qt.Key.Key_X)                                       # cut
+    assert [b.kind for b in main[:4]] == ["start", "set", "set", "repeat"] and len(tab.history) == n + 1
+    # several blocks: Ctrl+click, then copy and paste as a new stack
+    c.select(main[1].id)
+    c.select(main[3].id, add=True)
+    assert len(c.top_selection()) == 2
+    c.copy()
+    c.select(None)
+    c.paste(at=c.mapToScene(0, 0))
+    assert len(c.ws.scripts) == 2 and [b.kind for b in c.ws.scripts[1].blocks] == ["set", "repeat"]
+    # disable: left out of the program; enable again
+    c.select(main[1].id)
+    key(Qt.Key.Key_Slash)
+    assert B.is_off(main[1]) and "(disabled)" in tab.code.toPlainText()
+    key(Qt.Key.Key_Slash)
+    assert not B.is_off(main[1])
+    # the selected blocks as assembler lines
+    c.select(main[1].id)
+    c.copy_assembly()
+    assert "LDI   R1, 0" in QApplication.clipboard().text()
+    # select all and delete
+    key(Qt.Key.Key_A)
+    assert c.sel == {b.id for b in c.ws.blocks()}
+    key(Qt.Key.Key_Delete, Qt.KeyboardModifier.NoModifier)
+    assert not c.ws.scripts
+    tab.undo()
+    assert c.ws.scripts
+
+
+def test_tab_write_fields_block_inputs(qapp, tab):
+    """'write fields of' on the canvas: one row per field, menus for bool / meaning, keep."""
+    from PySide6.QtCore import QPointF
+    c = tab.canvas
+    b = next(i.block for i in tab.palette.items_ if i.block.kind == "p_writef").copy()
+    c.drop_stack([b], QPointF(0, 0), 40)
+    c.render()
+    it = c.items_[b.id]
+    assert len(it.geo.rows) == 4 and it.slot_rect("f:MODE") is not None
+    menu = tab.slot_menu(b, "f:EN", tab)
+    data = [a.data() for a in menu.actions() if isinstance(a.data(), str)]
+    assert data[:2] == ["true", "false"] and "keep" in data and "__text__" in data
+    assert [a.data() for a in tab.slot_menu(b, "f:MODE", tab).actions()][:2] == ["off", "fast"]
+    c.set_param(b, "f:EN", "true")
+    assert b.params["f:EN"] == "true"
+    # another register: the field inputs follow it
+    c.set_param(b, "addr", "DEV.CTRL")
+    assert b.params["f:EN"] == "false"
+    menu = tab.slot_menu(b, "addr", tab)
+    assert [a.data() for a in menu.actions() if a.data()] == ["DEV.CTRL"]       # DATA has no fields

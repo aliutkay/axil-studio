@@ -5,17 +5,13 @@ assembler program generated from them (blocks.py).
 Drag blocks from the palette onto the canvas; a block snaps under another one or into the mouth of a
 C block when it is dropped near it. Dragging a block takes the blocks under it along; dropping it on
 the palette deletes it. Click an input to change it (white: type, coloured: choose from a menu).
+Ctrl+click or a rectangle drawn on the empty canvas selects several blocks; Ctrl+C / X / V / D,
+Delete and Ctrl+/ (disable) work on the selection. The middle button (or Space + drag) pans.
 """
 
+import json
 import os
 import re
-
-from PySide6.QtCore import QMimeData, QPointF, QRectF, Qt, Signal
-from PySide6.QtGui import (QBrush, QColor, QDrag, QFont, QFontMetricsF, QIcon, QKeySequence, QPainter,
-                           QPainterPath, QPen, QPixmap, QShortcut)
-from PySide6.QtWidgets import (QCompleter, QFileDialog, QGraphicsItem, QGraphicsScene, QGraphicsSimpleTextItem,
-                               QGraphicsView, QLineEdit, QListWidget, QListWidgetItem, QMenu, QMessageBox,
-                               QPlainTextEdit, QSplitter, QVBoxLayout, QWidget)
 
 import asm2blocks as C
 import blocks as B
@@ -24,8 +20,48 @@ import seq_core as S
 import seqasm as A
 import valfmt as V
 from look import tr
+from PySide6.QtCore import QMimeData, QPointF, QRectF, QSize, Qt, QTimer, Signal
+from PySide6.QtGui import (
+    QBrush,
+    QColor,
+    QDrag,
+    QFont,
+    QFontMetricsF,
+    QIcon,
+    QKeySequence,
+    QPainter,
+    QPainterPath,
+    QPen,
+    QPixmap,
+    QShortcut,
+)
+from PySide6.QtWidgets import (
+    QApplication,
+    QButtonGroup,
+    QComboBox,
+    QCompleter,
+    QFileDialog,
+    QGraphicsItem,
+    QGraphicsScene,
+    QGraphicsSimpleTextItem,
+    QGraphicsView,
+    QHBoxLayout,
+    QLabel,
+    QLineEdit,
+    QListWidget,
+    QListWidgetItem,
+    QMenu,
+    QMessageBox,
+    QPlainTextEdit,
+    QPushButton,
+    QSplitter,
+    QToolButton,
+    QVBoxLayout,
+    QWidget,
+)
 
 MIME = "application/x-cmdseq-blocks"
+CLIP_MIME = "application/x-cmdseq-blocks-clip"
 PAD, ROW, SLOT, GAP = 9, 38, 24, 6
 NX, NW, NH = 14, 16, 5                 # notch: x, width, depth
 ARM, FOOT, MOUTH, HAT = 16, 20, 26, 18
@@ -38,6 +74,12 @@ OPEN_FILTER = "Block program or assembler program (*.seqblocks.json *.s *.asm);;
 DRAG = {}
 # the project map of the open sequencer (inputs show the data types of its register map)
 CTX = {"pmap": None, "names": set()}
+
+
+def is_menu(b, key):
+    """The input is chosen from a menu (dark pill): register / operator menus, and field values
+    of type bool or with value meanings."""
+    return B.kind_of(b, key) in MENU_SLOTS or B.value_menu(b, key, CTX["pmap"])
 
 
 def block_font():
@@ -68,18 +110,20 @@ class Layout:
 
     def slot_text(self, b, key):
         v = B.display(b, key)
-        t = b.spec.slots.get(key)
+        if key.startswith("f:") and v == B.KEEP:
+            return tr("keep")
+        t = B.kind_of(b, key)
         if t == "creg" and v == B.AUTO:
             return tr("auto")
         return v or " "
 
     @staticmethod
     def tag_text(b, key):
-        """The data type tag of a value input ("" for a register or a name)."""
-        if not B.is_typed(b, key):
+        """The data type tag of a value input ("" for a register, a name or a menu)."""
+        if not B.is_typed(b, key) or is_menu(b, key):
             return ""
         v = str(b.params.get(key, "")).strip()
-        if B.is_reg(v) or v in CTX["names"]:
+        if B.is_reg(v) or v in CTX["names"] or (key.startswith("f:") and v == B.KEEP):
             return ""
         n, _e = B.literal_value(b, key, CTX["pmap"], CTX["names"])
         if n is None and v and not _e and not V.is_literal(v):
@@ -90,12 +134,12 @@ class Layout:
 
     def row(self, b, text):
         segs, x = [], PAD
-        for part in re.split(r"(\{\w+\})", text):
-            m = re.fullmatch(r"\{(\w+)\}", part)
+        for part in re.split(r"(\{[\w:]+\})", text):
+            m = re.fullmatch(r"\{([\w:]+)\}", part)
             if m:
                 key = m.group(1)
                 t = self.slot_text(b, key)
-                menu = b.spec.slots.get(key) in MENU_SLOTS
+                menu = is_menu(b, key)
                 tag = self.tag_text(b, key)
                 tw = (self.text_w(tag) * 0.85 + 18 if tag.strip() else 16) if tag else 0
                 w = self.text_w(t) + (26 if menu else 16) + tw
@@ -129,6 +173,8 @@ class Layout:
         w = 120 if sp.is_hat else NX + NW + 2 * PAD
         rows = sp.rows
         inner = b.mouths()
+        if b.kind == "p_writef":
+            return self._measure_fields(b, g, w)
         for i, text in enumerate(rows):
             if sp.mouths and i == len(rows) - 1:
                 g.rows.append((y, FOOT, []))
@@ -143,6 +189,32 @@ class Layout:
                 g.mouths.append((y, mh, inner[i]))
                 y += mh
         g.w, g.h = max(w, ARM + NX + NW + 40 if sp.mouths else w), y
+        self.cache[b.id] = g
+        return g
+
+
+    def _measure_fields(self, b, g, w):
+        """'write fields of REG': the header row, then one row per bit field (name, value)."""
+        head, hw = self.row(b, tr(b.spec.rows[0]))
+        r = CTX["pmap"].registers.get(b.params.get("addr", "")) if CTX["pmap"] else None
+        word = B.fields_word(b, CTX["pmap"], CTX["names"])
+        if word is not None:
+            t = f"= 0x{word >> 16:04X}_{word & 0xFFFF:04X}"
+            tw = self.text_w(t)
+            head.append(("note", hw - PAD + GAP, tw, t, None, None))
+            hw += tw + GAP
+        g.rows.append((0, ROW, head))
+        y, w = ROW, max(w, hw)
+        fields = B.writef_fields(r)
+        nw = max([self.text_w(f.name) for f in fields] or [0])
+        for f in fields:
+            segs, rw = self.row(b, "{f:" + f.name + "}")
+            segs = [("label", PAD + 10, nw, f.name, None, None)] + [
+                (k, x + 10 + nw + GAP, sw, t, key, tag) for k, x, sw, t, key, tag in segs]
+            g.rows.append((y, ROW - 8, segs))
+            w = max(w, rw + 10 + nw + GAP)
+            y += ROW - 8
+        g.w, g.h = w, y + (6 if fields else 0)
         self.cache[b.id] = g
         return g
 
@@ -199,11 +271,13 @@ class BlockItem(QGraphicsItem):
         super().__init__()
         self.block, self.geo, self.font = block, geo, font
         self.path = block_path(block, geo)
-        self.color = QColor(B.CAT_COLOR.get(block.spec.cat, "#888888"))
+        self.color = QColor("#A3ACB9" if B.is_off(block) else B.CAT_COLOR.get(block.spec.cat, "#888888"))
         self.active = False
         self.error = ""
         self.selected = False
         tip = tr(block.spec.tip) if block.spec.tip else ""
+        if B.is_off(block):
+            tip = tr("Disabled: not in the program (Ctrl+/ enables it)") + ("\n\n" + tip if tip else "")
         self.setToolTip(tip)
 
     def boundingRect(self):
@@ -238,13 +312,23 @@ class BlockItem(QGraphicsItem):
         for y, h, segs in self.geo.rows:
             cy = y + h / 2
             for kind, x, w, text, key, tag in segs:
-                if kind == "text":
-                    painter.setPen(QColor("white"))
+                if kind in ("text", "label", "note"):
+                    painter.setPen(QColor(255, 255, 255, 200) if kind == "note" else QColor("white"))
+                    painter.setFont(small if kind != "text" else self.font)
                     painter.drawText(QRectF(x, y, w + 2, h), Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft, text)
+                    painter.setFont(self.font)
                     continue
                 r = QRectF(x, cy - SLOT / 2, w, SLOT)
-                menu = self.block.spec.slots.get(key) in MENU_SLOTS
-                if menu:
+                menu = is_menu(self.block, key)
+                keep = key.startswith("f:") and str(self.block.params.get(key, "")).strip() == B.KEEP
+                if keep:
+                    painter.setBrush(self.color.lighter(115))
+                    painter.setPen(QPen(QColor("white"), 1, Qt.PenStyle.DashLine))
+                    painter.drawRoundedRect(r, 5, 5)
+                    painter.setPen(QColor("white"))
+                    painter.drawText(r.adjusted(8, 0, -16 if menu else -8, 0), Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft, text)
+                    painter.drawText(r.adjusted(0, 0, -6, 0), Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignRight, "▾")
+                elif menu:
                     painter.setBrush(dark)
                     painter.setPen(QPen(dark.darker(115), 1))
                     painter.drawRoundedRect(r, 5, 5)
@@ -338,18 +422,25 @@ class Canvas(QGraphicsView):
         self.setDragMode(QGraphicsView.DragMode.NoDrag)
         self.font_ = block_font()
         self.items_, self.targets = {}, []
-        self.selected = None
+        self.selected = None               # the block clicked last
+        self.sel = set()                   # every selected block
         self.active = None
         self.errors = {}
         self._press = None
         self._pan = None
         self._marker = None
         self._editor = None
+        self._band = None                  # (start scene point, rectangle item) while selecting
+        self._space = False
+        self._mouse = None                 # last mouse position in the scene (paste goes there)
+        self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+        self.setMouseTracking(True)
 
     # ---- drawing
     def set_workspace(self, ws):
         self.ws = ws
         self.selected = None
+        self.sel = set()
         self._rect = None
         self.render()
         self.show_blocks()
@@ -382,8 +473,9 @@ class Canvas(QGraphicsView):
             draw_stack(self.scene_, layout, s.blocks, s.x, s.y, self.font_, self.items_, self.targets,
                        opacity=0.55 if loose else 1.0)
         self.layout_ = layout
+        self.sel &= set(self.items_)
         for bid, it in self.items_.items():
-            it.selected = bid == self.selected
+            it.selected = bid in self.sel
             it.active = bid == self.active
             if bid in self.errors:
                 it.set_error(self.errors[bid])
@@ -421,14 +513,28 @@ class Canvas(QGraphicsView):
         for bid, it in self.items_.items():
             it.set_error(self.errors.get(bid, ""))
 
-    def select(self, bid, center=False):
-        self.selected = bid
-        for k, it in self.items_.items():
-            if it.selected != (k == bid):
-                it.selected = k == bid
-                it.update()
+    def select(self, bid, center=False, add=False):
+        """Select one block (add: toggle it in the selection)."""
+        if add and bid is not None:
+            self.sel ^= {bid}
+            self.selected = bid if bid in self.sel else next(iter(self.sel), None)
+        else:
+            self.selected = bid
+            self.sel = {bid} if bid is not None else set()
+        self._paint_selection()
         if center and bid in self.items_:
             self.centerOn(self.items_[bid])
+
+    def select_many(self, ids):
+        self.sel = set(ids)
+        self.selected = next(iter(self.sel), None) if self.selected not in self.sel else self.selected
+        self._paint_selection()
+
+    def _paint_selection(self):
+        for k, it in self.items_.items():
+            if it.selected != (k in self.sel):
+                it.selected = k in self.sel
+                it.update()
 
     # ---- mouse
     def _block_at(self, pos):
@@ -439,19 +545,35 @@ class Canvas(QGraphicsView):
 
     def mousePressEvent(self, e):
         self._close_editor()
-        if e.button() == Qt.MouseButton.LeftButton:
-            it = self._block_at(e.position())
-            if it:
-                self._press = (it, e.position(), self.mapToScene(e.position().toPoint()))
-                self.select(it.block.id)
-                return
-            self.select(None)
+        self.setFocus()
+        pan = e.button() == Qt.MouseButton.MiddleButton or (e.button() == Qt.MouseButton.LeftButton and self._space)
+        if pan:
             self._pan = e.position()
             self.viewport().setCursor(Qt.CursorShape.ClosedHandCursor)
+            return
+        if e.button() == Qt.MouseButton.LeftButton:
+            it = self._block_at(e.position())
+            ctrl = bool(e.modifiers() & (Qt.KeyboardModifier.ControlModifier | Qt.KeyboardModifier.ShiftModifier))
+            if it:
+                if ctrl:
+                    self.select(it.block.id, add=True)
+                    return
+                self._press = (it, e.position(), self.mapToScene(e.position().toPoint()))
+                if it.block.id not in self.sel:
+                    self.select(it.block.id)
+                return
+            if not ctrl:
+                self.select(None)
+            sp = self.mapToScene(e.position().toPoint())
+            rect = self.scene_.addRect(QRectF(sp, sp), QPen(look.color("accent"), 1, Qt.PenStyle.DashLine),
+                                       QBrush(QColor(0, 48, 135, 25)))
+            rect.setZValue(2000)
+            self._band = (sp, rect, set(self.sel))
             return
         super().mousePressEvent(e)
 
     def mouseMoveEvent(self, e):
+        self._mouse = self.mapToScene(e.position().toPoint())
         if self._press:
             it, p0, sp = self._press
             if (e.position() - p0).manhattanLength() >= 6:
@@ -464,6 +586,13 @@ class Canvas(QGraphicsView):
             self.horizontalScrollBar().setValue(self.horizontalScrollBar().value() - int(d.x()))
             self.verticalScrollBar().setValue(self.verticalScrollBar().value() - int(d.y()))
             return
+        if self._band:
+            sp, rect, base = self._band
+            r = QRectF(sp, self._mouse).normalized()
+            rect.setRect(r)
+            self.select_many(base | {bid for bid, it in self.items_.items()
+                                     if r.intersects(it.sceneBoundingRect())})
+            return
         super().mouseMoveEvent(e)
 
     def mouseReleaseEvent(self, e):
@@ -475,10 +604,16 @@ class Canvas(QGraphicsView):
                 self.edit_type(it.block, key)
             elif key:
                 self.edit_slot(it.block, key)
+            else:
+                self.select(it.block.id)
             return
         if self._pan is not None:
             self._pan = None
             self.viewport().unsetCursor()
+            return
+        if self._band:
+            self.scene_.removeItem(self._band[1])
+            self._band = None
             return
         super().mouseReleaseEvent(e)
 
@@ -494,13 +629,166 @@ class Canvas(QGraphicsView):
             self.scale(f, f)
 
     def keyPressEvent(self, e):
-        if e.key() in (Qt.Key.Key_Delete, Qt.Key.Key_Backspace) and self.selected and not self._editor:
-            self.ws.delete(self.selected)
-            self.selected = None
-            self.render()
-            self.changed.emit()
+        if self._editor:
+            super().keyPressEvent(e)
             return
-        super().keyPressEvent(e)
+        K, M = Qt.Key, Qt.KeyboardModifier
+        ctrl = bool(e.modifiers() & M.ControlModifier)
+        SK = QKeySequence.StandardKey
+        if e.key() == K.Key_Space and not e.isAutoRepeat():
+            self._space = True
+            self.viewport().setCursor(Qt.CursorShape.OpenHandCursor)
+        elif e.matches(SK.Copy):
+            self.copy()
+        elif e.matches(SK.Cut):
+            self.cut()
+        elif e.matches(SK.Paste):
+            self.paste()
+        elif e.matches(SK.SelectAll):
+            self.select_many(b.id for b in self.ws.blocks())
+        elif ctrl and e.key() == K.Key_D:
+            self.duplicate()
+        elif ctrl and e.key() in (K.Key_Slash, K.Key_Comma):
+            self.toggle_disabled()
+        elif e.key() in (K.Key_Delete, K.Key_Backspace) and self.sel:
+            self.delete_selection()
+        elif e.key() == K.Key_Escape:
+            self.select(None)
+        else:
+            super().keyPressEvent(e)
+
+    def keyReleaseEvent(self, e):
+        if e.key() == Qt.Key.Key_Space and not e.isAutoRepeat():
+            self._space = False
+            self.viewport().unsetCursor()
+            return
+        super().keyReleaseEvent(e)
+
+    # ---- selection: copy, paste, delete, disable
+    def top_selection(self):
+        """The selected blocks in program order, without those inside another selected block."""
+        out = []
+
+        def walk(lst, inside):
+            for b in lst:
+                pick = b.id in self.sel and not inside
+                if pick:
+                    out.append(b)
+                for m in b.mouths():
+                    walk(m, inside or pick)
+        for s in self.ws.scripts:
+            walk(s.blocks, False)
+        return out
+
+    def copy(self):
+        blocks = self.top_selection()
+        if not blocks:
+            return 0
+        mime = QMimeData()
+        mime.setData(CLIP_MIME, json.dumps([b.to_dict() for b in blocks]).encode())
+        mime.setText("\n".join(B.block_text(b, tr) for b in blocks))
+        QApplication.clipboard().setMimeData(mime)
+        self.owner.notify(tr("{0} block(s) copied").format(len(blocks)))
+        return len(blocks)
+
+    def cut(self):
+        if self.copy():
+            self.delete_selection()
+
+    @staticmethod
+    def clipboard_blocks():
+        mime = QApplication.clipboard().mimeData()
+        if mime is None or not mime.hasFormat(CLIP_MIME):
+            return []
+        try:
+            return [B.Block.from_dict(d) for d in json.loads(bytes(mime.data(CLIP_MIME)).decode())]
+        except (ValueError, KeyError, TypeError):
+            return []
+
+    def paste(self, blocks=None, at=None):
+        """Paste under the selected block when it fits there, else as a new stack at the mouse."""
+        stack = blocks if blocks is not None else self.clipboard_blocks()
+        if not stack:
+            return False
+        stack = [b if not (b.spec.is_hat and b.kind == "start") else B.Block("sub") for b in stack]
+        where = self.ws.find(self.selected) if self.selected is not None and at is None else None
+        if where and not stack[0].spec.is_hat:
+            lst, i = where
+            if self.ws.insert(stack, lst, i + 1):
+                return self._pasted(stack)
+        if at is None:
+            at = self._mouse if self._mouse is not None and self.viewport().rect().contains(
+                self.mapFromScene(self._mouse)) else self.mapToScene(self.viewport().rect().center())
+            if where:
+                it = self.items_.get(self.selected)
+                at = it.sceneBoundingRect().topRight() + QPointF(30, 0) if it else at
+        if len(stack) > 1 and any(b.spec.is_hat for b in stack[1:]) or any(b.spec.is_cap for b in stack[:-1]):
+            y = at.y()
+            for b in stack:
+                self.ws.add_script([b], at.x(), y)
+                y += 60
+        else:
+            self.ws.add_script(stack, at.x(), at.y())
+        return self._pasted(stack)
+
+    def _pasted(self, stack):
+        self.render()
+        self.select_many(b.id for b in stack)
+        self.selected = stack[0].id
+        self.changed.emit()
+        self.owner.notify(tr("{0} block(s) pasted").format(len(stack)))
+        return True
+
+    def duplicate(self, b=None):
+        blocks = [b] if b is not None else self.top_selection()
+        if not blocks:
+            return
+        if b is not None:
+            self.select(b.id)
+        self.selected = blocks[-1].id
+        self.paste([x.copy() for x in blocks])
+
+    def delete_selection(self):
+        for b in self.top_selection():
+            self.ws.delete(b.id)
+        self.sel, self.selected = set(), None
+        self.render()
+        self.changed.emit()
+
+    def toggle_disabled(self, blocks=None):
+        blocks = blocks or self.top_selection()
+        if not blocks:
+            return
+        off = not all(B.is_off(b) for b in blocks)
+        for b in blocks:
+            if off:
+                b.params[B.OFF] = True
+            else:
+                b.params.pop(B.OFF, None)
+        self.render()
+        self.changed.emit()
+
+    def copy_assembly(self):
+        """The generated lines of the selected blocks, as text."""
+        ids = {x.id for b in self.top_selection() for x in b.walk()}
+        prog = self.owner.prog
+        lines = [t for t, bid in (prog.lines if prog else []) if bid in ids]
+        if not lines:
+            self.owner.notify(tr("These blocks are not in the program (not under a start or subroutine block)"))
+            return
+        QApplication.clipboard().setText("\n".join(lines) + "\n")
+        self.owner.notify(tr("{0} assembler line(s) copied").format(len(lines)))
+
+    def split_fields(self, b):
+        where = self.ws.find(b.id)
+        new = B.split_fields(b, CTX["pmap"])
+        if not where or not new:
+            return
+        lst, i = where
+        lst[i:i + 1] = new
+        self.render()
+        self.select_many(x.id for x in new)
+        self.changed.emit()
 
     # ---- drag and drop
     def start_drag(self, it, scene_pos):
@@ -618,13 +906,13 @@ class Canvas(QGraphicsView):
 
     # ---- inputs
     def edit_slot(self, b, key):
-        kind = b.spec.slots.get(key)
+        kind = B.kind_of(b, key)
         it = self.items_.get(b.id)
         if it is None:
             return
         rect = it.slot_rect(key)
         vr = self.mapFromScene(it.mapToScene(rect)).boundingRect()
-        if kind in MENU_SLOTS or (kind == "fval" and self.owner.has_value_menu(b)):
+        if kind in MENU_SLOTS or (kind == "fval" and self.owner.has_value_menu(b, key)):
             menu = self.owner.slot_menu(b, key, self)
             if menu is None:
                 return
@@ -632,6 +920,11 @@ class Canvas(QGraphicsView):
             if act is not None and act.data() is not None:
                 if act.data() == "__text__":
                     self.text_editor(b, key, vr)
+                    return
+                if isinstance(act.data(), tuple):
+                    B.set_type(b, key, act.data()[1] or None, CTX["pmap"], CTX["names"])
+                    self.render()
+                    self.changed.emit()
                     return
                 self.set_param(b, key, act.data())
             return
@@ -703,45 +996,62 @@ class Canvas(QGraphicsView):
 
     def set_param(self, b, key, value):
         b.params[key] = value
+        if b.kind == "p_writef" and key == "addr":
+            B.fill_fields(b, CTX["pmap"])
         self.render()
         self.changed.emit()
 
     # ---- context menu
     def contextMenuEvent(self, e):
         it = self._block_at(QPointF(e.pos()))
+        self._mouse = self.mapToScene(e.pos())
         menu = QMenu(self)
+        SK = QKeySequence.StandardKey
+
+        def act(text, slot, keys=None, enabled=True):
+            a = menu.addAction(text, slot)
+            if keys is not None:
+                a.setShortcut(QKeySequence(keys))
+                a.setShortcutVisibleInContextMenu(True)
+            a.setEnabled(enabled)
+            return a
+        paste_ok = bool(self.clipboard_blocks())
         if it:
             b = it.block
-            self.select(b.id)
-            menu.addAction(tr("Duplicate"), lambda: self.duplicate(b))
-            menu.addAction(tr("Delete block"), lambda: self._delete(b))
-            if "cnt" in b.spec.slots:
+            if b.id not in self.sel:
+                self.select(b.id)
+            many = len(self.top_selection()) > 1
+            act(tr("Copy"), self.copy, SK.Copy)
+            act(tr("Cut"), self.cut, SK.Cut)
+            act(tr("Paste below"), self.paste, SK.Paste, paste_ok)
+            act(tr("Duplicate"), self.duplicate, "Ctrl+D")
+            menu.addSeparator()
+            act(tr("Copy as assembly"), self.copy_assembly)
+            if b.kind == "p_writef" and not many:
+                act(tr("Split into single field writes"), lambda: self.split_fields(b))
+            if "cnt" in b.spec.slots and not many:
                 sub = menu.addMenu(tr("Counter register"))
                 cur = str(b.params.get("cnt", B.AUTO))
                 for r in [B.AUTO] + B.USER_REGS:
                     a = sub.addAction(tr("auto") if r == B.AUTO else r, lambda r=r: self.set_param(b, "cnt", r))
                     a.setCheckable(True)
                     a.setChecked(r == cur)
+            act(tr("Enable") if all(B.is_off(x) for x in self.top_selection()) else tr("Disable"),
+                self.toggle_disabled, "Ctrl+/")
+            menu.addSeparator()
+            act(tr("Delete"), self.delete_selection, SK.Delete)
         else:
-            menu.addAction(tr("Clean up blocks"), self.clean_up)
-        menu.addSeparator()
-        menu.addAction(tr("Zoom in"), lambda: self.zoom(1.2))
-        menu.addAction(tr("Zoom out"), lambda: self.zoom(1 / 1.2))
-        menu.addAction(tr("Actual size"), self.resetTransform)
+            act(tr("Paste"), lambda: self.paste(at=self._mouse), SK.Paste, paste_ok)
+            act(tr("Select all"), lambda: self.select_many(x.id for x in self.ws.blocks()), SK.SelectAll)
+            act(tr("Clean up blocks"), self.clean_up)
+            menu.addSeparator()
+            act(tr("Zoom in"), lambda: self.zoom(1.2))
+            act(tr("Zoom out"), lambda: self.zoom(1 / 1.2))
+            act(tr("Actual size"), self.resetTransform)
         menu.exec(e.globalPos())
 
     def _delete(self, b):
         self.ws.delete(b.id)
-        self.render()
-        self.changed.emit()
-
-    def duplicate(self, b):
-        lst, i = self.ws.find(b.id)
-        it = self.items_[b.id]
-        stack = [x.copy() for x in lst[i:]]
-        if stack[0].spec.is_hat and stack[0].kind == "start":
-            stack[0] = B.Block("sub")
-        self.ws.add_script(stack, it.scenePos().x() + 30, it.scenePos().y() + 30)
         self.render()
         self.changed.emit()
 
@@ -769,10 +1079,16 @@ class Palette(QGraphicsView):
         self.sections = {}
         self._press = None
         self.items_ = []
+        self.groups = []
+        self.folded = set()
+        self.pal = []
 
-    def fill(self, pal):
+    def fill(self, pal, empty=""):
+        """pal: [(category, items)] (blocks.palette); a register row ("sub", text, tip, name)
+        folds its blocks in and out when clicked."""
+        self.pal = pal
         self.scene_.clear()
-        self.sections, self.items_ = {}, []
+        self.sections, self.items_, self.groups = {}, [], []
         layout = Layout(QFontMetricsF(self.font_))
         titles = {c: t for c, t, _ in B.CATEGORIES}
         y = 10
@@ -787,20 +1103,31 @@ class Palette(QGraphicsView):
             t.setPos(12, y)
             self.scene_.addItem(t)
             y += 30
+            folded = False
             for item in items:
                 if isinstance(item, tuple):
                     sub = item[0] == "sub"
-                    h = QGraphicsSimpleTextItem(item[1] if sub else tr(item[1]))
-                    h.setBrush(look.color("text") if sub else muted)
                     if sub:
+                        name = item[3] if len(item) > 3 else item[1]
+                        folded = (cat, name) in self.folded
+                        h = QGraphicsSimpleTextItem(("▸  " if folded else "▾  ") + item[1])
                         f = QFont(self.font_)
                         f.setBold(True)
                         h.setFont(f)
+                        h.setBrush(look.color("text"))
                         if len(item) > 2 and item[2]:
                             h.setToolTip(item[2])
+                        h.setCursor(Qt.CursorShape.PointingHandCursor)
+                        self.groups.append((h, (cat, name)))
+                    else:
+                        folded = False
+                        h = QGraphicsSimpleTextItem(tr(item[1]))
+                        h.setBrush(muted)
                     h.setPos(14, y + 4)
                     self.scene_.addItem(h)
                     y += 26
+                    continue
+                if folded:
                     continue
                 g = layout.measure(item)
                 it = BlockItem(item, g, self.font_)
@@ -809,8 +1136,24 @@ class Palette(QGraphicsView):
                 self.items_.append(it)
                 y += g.h + 14
             y += 18
+        if empty and not self.items_:
+            t = QGraphicsSimpleTextItem(empty)
+            t.setBrush(muted)
+            t.setPos(14, y)
+            self.scene_.addItem(t)
+            y += 30
         r = self.scene_.itemsBoundingRect()
         self.scene_.setSceneRect(QRectF(0, 0, r.right() + 20, y + 300))
+
+    def fold(self, key, folded=None):
+        folded = key not in self.folded if folded is None else folded
+        if folded:
+            self.folded.add(key)
+        else:
+            self.folded.discard(key)
+        v = self.verticalScrollBar().value()
+        self.fill(self.pal)
+        self.verticalScrollBar().setValue(v)
 
     def drawBackground(self, painter, rect):
         painter.fillRect(rect, look.color("surface2"))
@@ -820,7 +1163,12 @@ class Palette(QGraphicsView):
             self.verticalScrollBar().setValue(int(self.sections[cat] * self.transform().m11()))
 
     def mousePressEvent(self, e):
-        it = next((i for i in self.items(e.position().toPoint()) if isinstance(i, BlockItem)), None)
+        under = self.items(e.position().toPoint())
+        for h, key in self.groups:
+            if h in under:
+                self.fold(key)
+                return
+        it = next((i for i in under if isinstance(i, BlockItem)), None)
         self._press = (it, e.position(), self.mapToScene(e.position().toPoint())) if it else None
 
     def mouseMoveEvent(self, e):
@@ -851,6 +1199,57 @@ class Palette(QGraphicsView):
             e.accept()
         else:
             e.ignore()
+
+
+def menu_button(text, menu):
+    """A toolbar button that opens a menu (File ▾, Edit ▾)."""
+    b = QToolButton()
+    b.setText(text + "  ▾")
+    b.setMenu(menu)
+    b.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+    b.setProperty("variant", "ghost")
+    b.setCursor(Qt.CursorShape.PointingHandCursor)
+    return b
+
+
+def icon_button(text, slot, tip):
+    b = QToolButton()
+    b.setText(text)
+    b.setToolTip(tip)
+    b.setProperty("variant", "icon")
+    b.setAutoRaise(True)
+    b.clicked.connect(slot)
+    b.setCursor(Qt.CursorShape.PointingHandCursor)
+    return b
+
+
+def block_words(b):
+    """The text a palette search looks in: the block's text and its register / field names."""
+    words = [B.block_text(b, tr), b.spec.rows[0]]
+    words += [str(b.params.get(k, "")) for k in ("addr", "field")]
+    words += [k[2:] for k in b.params if k.startswith("f:")]
+    return " ".join(words).lower()
+
+
+def filter_items(items, q):
+    """Palette items whose text has q; a register row that matches keeps all its blocks."""
+    out, group, keep_all = [], None, False
+    for it in items:
+        if isinstance(it, tuple):
+            if it[0] == "sub":
+                group = [it]
+                keep_all = q in (it[1] + " " + (it[2] if len(it) > 2 else "")).lower()
+            else:
+                out.append(it)
+                group = None
+            continue
+        if keep_all or q in block_words(it):
+            if group:
+                out += group
+                group = None
+            out.append(it)
+    return [x for x in out if not (isinstance(x, tuple) and x[0] == "header")] if any(
+        isinstance(x, B.Block) for x in out) else []
 
 
 def dot_icon(color):
@@ -885,39 +1284,107 @@ class BlocksTab(QWidget):
         self.asm_ok = False
         self.inst = None                   # IP whose blocks the palette shows
 
+        self.reg = None                    # register whose blocks the palette shows (None: all)
+        self.mode = "all"
+
         lay = QVBoxLayout(self)
         lay.setContentsMargins(12, 12, 12, 12)
         self.io_buttons = []
-        self.btn_send = look.button(tr("To program editor"), None, lambda: self.to_program.emit(False),
+        self.btn_send = look.button(tr("Send to editor"), None, lambda: self.to_program.emit(False),
                                     tr("Put the generated program into the Program tab and assemble it"))
         self.btn_run = look.button(tr("Load and run"), "primary", lambda: self.to_program.emit(True),
                                    tr("Generate, assemble, load into I-mem and run"))
         self.io_buttons.append(self.btn_run)
         self.file_lbl = look.label("", "muted")
+        self.canvas = Canvas(self)
+        file_menu = QMenu(self)
+        file_menu.addAction(tr("New"), self.new)
+        file_menu.addAction(tr("Open…"), self.open)
+        file_menu.addSeparator()
+        file_menu.addAction(tr("Save"), self.save)
+        file_menu.addAction(tr("Save as…"), self.save_as)
+        edit_menu = QMenu(self)
+        SK = QKeySequence.StandardKey
+        for entry in ((tr("Undo"), self.undo, SK.Undo), (tr("Redo"), self.redo, SK.Redo), None,
+                                 (tr("Cut"), self.canvas.cut, SK.Cut), (tr("Copy"), self.canvas.copy, SK.Copy),
+                                 (tr("Paste"), self.canvas.paste, SK.Paste),
+                                 (tr("Duplicate"), self.canvas.duplicate, "Ctrl+D"),
+                                 (tr("Disable / enable"), self.canvas.toggle_disabled, "Ctrl+/"),
+                                 (tr("Delete"), self.canvas.delete_selection, SK.Delete), None,
+                                 (tr("Select all"), lambda: self.canvas.select_many(b.id for b in self.canvas.ws.blocks()),
+                                  SK.SelectAll),
+                                 (tr("Copy as assembly"), self.canvas.copy_assembly, None),
+                                 (tr("Clean up blocks"), self.canvas.clean_up, None)):
+            if entry is None:
+                edit_menu.addSeparator()
+                continue
+            text, slot, keys = entry
+            a = edit_menu.addAction(text, slot)
+            if keys is not None:
+                a.setShortcut(QKeySequence(keys))
+                a.setShortcutContext(Qt.ShortcutContext.WidgetShortcut)
         lay.addLayout(look.hline(
-            look.button(tr("New"), "ghost", self.new), look.button(tr("Open…"), None, self.open),
-            look.button(tr("Save"), None, self.save), look.button(tr("Save as…"), "ghost", self.save_as), 12,
-            look.button("↶", "ghost", self.undo, tr("Undo (Ctrl+Z)")),
-            look.button("↷", "ghost", self.redo, tr("Redo (Ctrl+Shift+Z)")), 12,
-            look.button(tr("Program → blocks"), None, self.want_program.emit,
-                        tr("Turn the program of the Program tab into blocks")), 12,
-            self.btn_send, self.btn_run, "stretch", self.file_lbl, stretch=False))
+            menu_button(tr("File"), file_menu), menu_button(tr("Edit"), edit_menu), 4,
+            icon_button("↶", self.undo, tr("Undo (Ctrl+Z)")), icon_button("↷", self.redo, tr("Redo (Ctrl+Shift+Z)")),
+            12, look.button(tr("Program → blocks"), "ghost", self.want_program.emit,
+                            tr("Turn the program of the Program tab into blocks")),
+            "stretch", self.file_lbl, 8, self.btn_send, self.btn_run, stretch=False))
 
         split = QSplitter(Qt.Orientation.Horizontal)
         self.cats = QListWidget()
-        self.cats.setFixedWidth(150)
-        self.canvas = Canvas(self)
+        self.cats.setObjectName("Rail")
+        self.cats.setFixedWidth(128)
+        self.cats.setSpacing(1)
         self.palette = Palette(self.canvas)
-        self.palette.setMinimumWidth(240)
+        self.palette.setMinimumWidth(250)
         self._fill_categories()
         self.cats.itemClicked.connect(self._category_clicked)
         split.addWidget(self.cats)
-        split.addWidget(self.palette)
+
+        side = QWidget()
+        sl = QVBoxLayout(side)
+        sl.setContentsMargins(0, 0, 0, 0)
+        sl.setSpacing(6)
+        self.ip_box = QComboBox()
+        self.ip_box.setToolTip(tr("IP whose register blocks are shown"))
+        self.ip_box.activated.connect(lambda _i: self.show_ip(self.ip_box.currentData()))
+        self.reg_box = QComboBox()
+        self.reg_box.setToolTip(tr("Register"))
+        self.reg_box.activated.connect(lambda _i: self.show_register(self.reg_box.currentData()))
+        self.search = QLineEdit()
+        self.search.setPlaceholderText(tr("Search blocks, registers, fields"))
+        self.search.setClearButtonEnabled(True)
+        self._search_timer = QTimer(self)
+        self._search_timer.setSingleShot(True)
+        self._search_timer.setInterval(150)
+        self._search_timer.timeout.connect(self.refill)
+        self.search.textChanged.connect(lambda _t: self._search_timer.start())
+        seg = QHBoxLayout()
+        seg.setSpacing(0)
+        self.mode_group = QButtonGroup(self)
+        for i, (mode, text) in enumerate((("all", tr("All")), ("write", tr("Write")), ("read", tr("Read")),
+                                           ("fields", tr("Fields")))):
+            b = QPushButton(text)
+            b.setCheckable(True)
+            b.setChecked(mode == "all")
+            b.setProperty("seg", "first" if i == 0 else "last" if i == 3 else "mid")
+            b.setCursor(Qt.CursorShape.PointingHandCursor)
+            b.clicked.connect(lambda _c=False, m=mode: self.set_mode(m))
+            self.mode_group.addButton(b)
+            seg.addWidget(b)
+        grid = QHBoxLayout()
+        grid.addWidget(self.ip_box, 1)
+        grid.addWidget(self.reg_box, 1)
+        sl.addLayout(grid)
+        sl.addWidget(self.search)
+        sl.addLayout(seg)
+        sl.addWidget(self.palette, 1)
+        split.addWidget(side)
         split.addWidget(self.canvas)
         right = QWidget()
         rl = QVBoxLayout(right)
         rl.setContentsMargins(0, 0, 0, 0)
-        rl.addWidget(look.label(tr("Generated program"), "cardTitle"))
+        rl.addWidget(look.label(tr("Assembly"), "cardTitle"))
         self.code = QPlainTextEdit()
         self.code.setReadOnly(True)
         self.code.setFont(look.mono_font(-1))
@@ -931,15 +1398,36 @@ class BlocksTab(QWidget):
         rl.addWidget(self.err_list)
         split.addWidget(right)
         split.setStretchFactor(2, 1)
-        split.setSizes([150, 320, 620, 330])
+        split.setSizes([128, 330, 620, 300])
         lay.addWidget(split, 1)
+        self.toast = QLabel(self.canvas.viewport())
+        self.toast.setObjectName("Toast")
+        self.toast.hide()
+        self._toast_timer = QTimer(self)
+        self._toast_timer.setSingleShot(True)
+        self._toast_timer.setInterval(2500)
+        self._toast_timer.timeout.connect(self.toast.hide)
         self.canvas.changed.connect(self._changed)
-        QShortcut(QKeySequence.StandardKey.Undo, self, self.undo)
-        QShortcut(QKeySequence.StandardKey.Redo, self, self.redo)
-        QShortcut(QKeySequence("Ctrl+Shift+Z"), self, self.redo)
+        for keys, slot in ((QKeySequence.StandardKey.Undo, self.undo), (QKeySequence.StandardKey.Redo, self.redo),
+                           (QKeySequence("Ctrl+Shift+Z"), self.redo),
+                           (QKeySequence.StandardKey.Find, lambda: (self.search.setFocus(), self.search.selectAll()))):
+            sc = QShortcut(QKeySequence(keys), self, slot)
+            sc.setContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
         self.history, self.hpos = [], -1
-        self.palette.fill(B.palette(self.pmap))
+        self._fill_pickers()
+        self.refill()
         self.set_workspace(B.starter_workspace(), modified=False)
+
+    def notify(self, text):
+        """A short message at the bottom of the canvas (copied, pasted …)."""
+        self.toast.setText(text)
+        self.toast.adjustSize()
+        vp = self.canvas.viewport()
+        self.toast.move(12, vp.height() - self.toast.height() - 12)
+        self.toast.show()
+        self.toast.raise_()
+        self._toast_timer.start()
+        self.message.emit(text)
 
     # ---- project
     def set_map(self, entries, own):
@@ -947,9 +1435,9 @@ class BlocksTab(QWidget):
         self.syms = S.symbols(entries)
         self._update_ctx()
         if self.inst not in [i.name for i in self.pmap.instances]:
-            self.inst = None
-        self._fill_categories()
-        self.palette.fill(B.palette(self.pmap, self.inst))
+            self.inst, self.reg = None, None
+        self._fill_pickers()
+        self.refill()
         self.canvas.render()
         self.regenerate()
 
@@ -957,26 +1445,14 @@ class BlocksTab(QWidget):
         consts = {str(b.params.get("name", "")).strip() for b in self.canvas.ws.blocks() if b.kind == "const"}
         CTX["pmap"], CTX["names"] = self.pmap, set(self.syms) | consts
 
-    # ---- categories and the IPs of the project
+    # ---- categories, IP and register pickers, search
     def _fill_categories(self):
-        """Categories, and under Project one row per IP under the sequencer: a click shows that
-        IP's register and bit field blocks in the palette."""
         self.cats.clear()
         for cat, title, color in B.CATEGORIES:
             it = QListWidgetItem(dot_icon(color), tr(title))
             it.setData(Qt.ItemDataRole.UserRole, ("cat", cat))
+            it.setSizeHint(QSize(110, 30))
             self.cats.addItem(it)
-            if cat == "project":
-                insts = [i for i in self.pmap.instances if i.registers]
-                cur = self.inst or (insts[0].name if insts else None)
-                for inst in insts:
-                    sub = QListWidgetItem(("    ▸ " if inst.name == cur else "       ") + inst.name)
-                    sub.setData(Qt.ItemDataRole.UserRole, ("ip", inst.name))
-                    sub.setToolTip(f"{inst.name} · 0x{inst.base:08X}" + (f" · {inst.ip}" if inst.ip else ""))
-                    f = sub.font()
-                    f.setBold(inst.name == cur)
-                    sub.setFont(f)
-                    self.cats.addItem(sub)
 
     def _category_clicked(self, it):
         kind, name = it.data(Qt.ItemDataRole.UserRole)
@@ -985,12 +1461,70 @@ class BlocksTab(QWidget):
         else:
             self.palette.scroll_to(name)
 
+    def _insts(self):
+        return [i for i in self.pmap.instances if i.registers]
+
+    def _fill_pickers(self):
+        insts = self._insts()
+        if self.inst is None and insts:
+            self.inst = insts[0].name
+        self.ip_box.blockSignals(True)
+        self.ip_box.clear()
+        for inst in insts:
+            self.ip_box.addItem(inst.name, inst.name)
+            self.ip_box.setItemData(self.ip_box.count() - 1, f"{inst.name} · 0x{inst.base:08X}" +
+                                    (f" · {inst.ip}" if inst.ip else ""), Qt.ItemDataRole.ToolTipRole)
+        if not insts:
+            self.ip_box.addItem(tr("No IP with registers"), None)
+        self.ip_box.setCurrentIndex(max(0, self.ip_box.findData(self.inst)))
+        self.ip_box.setEnabled(bool(insts))
+        self.ip_box.blockSignals(False)
+        inst = next((i for i in insts if i.name == self.inst), None)
+        self.reg_box.blockSignals(True)
+        self.reg_box.clear()
+        self.reg_box.addItem(tr("All registers"), None)
+        for r in inst.registers if inst else []:
+            self.reg_box.addItem(r.name, r.name)
+            self.reg_box.setItemData(self.reg_box.count() - 1, f"+0x{r.offset:02X}  {r.access}  {r.desc}".strip(),
+                                     Qt.ItemDataRole.ToolTipRole)
+        if self.reg is not None and self.reg_box.findData(self.reg) < 0:
+            self.reg = None
+        self.reg_box.setCurrentIndex(max(0, self.reg_box.findData(self.reg)))
+        self.reg_box.setEnabled(bool(inst))
+        self.reg_box.blockSignals(False)
+
     def show_ip(self, name):
         """The palette shows the blocks of one IP."""
-        self.inst = name
-        self.palette.fill(B.palette(self.pmap, name))
-        self._fill_categories()
+        if name is None:
+            return
+        self.inst, self.reg = name, None
+        self._fill_pickers()
+        self.refill()
         self.palette.scroll_to("project")
+
+    def show_register(self, name):
+        self.reg = name
+        self.refill()
+        self.palette.scroll_to("project")
+
+    def set_mode(self, mode):
+        self.mode = mode
+        for b in self.mode_group.buttons():
+            b.setChecked(b.text() == {"all": tr("All"), "write": tr("Write"), "read": tr("Read"),
+                                      "fields": tr("Fields")}[mode])
+        self.refill()
+        self.palette.scroll_to("project")
+
+    def refill(self):
+        """The palette for the chosen IP, register, kind and search text."""
+        pal = B.palette(self.pmap, self.inst, self.reg, self.mode)
+        q = self.search.text().strip().lower()
+        if q:
+            pal = [(cat, filter_items(items, q)) for cat, items in pal]
+            pal = [(cat, items) for cat, items in pal if items]
+        self.palette.fill(pal, tr("No blocks match '{0}'").format(self.search.text().strip()) if q else "")
+        if q:
+            self.palette.verticalScrollBar().setValue(0)
 
     def set_sizes(self, imem_aw, dmem_aw):
         self.imem_aw, self.dmem_aw = imem_aw, dmem_aw
@@ -998,7 +1532,7 @@ class BlocksTab(QWidget):
 
     def completions(self, b, key):
         """Words offered while typing an input: registers, constants, project names."""
-        t = b.spec.slots.get(key)
+        t = B.kind_of(b, key)
         consts = [str(x.params.get("name", "")) for x in self.canvas.ws.blocks() if x.kind == "const"]
         if t in ("val",):
             return B.USER_REGS + consts + sorted(self.syms)
@@ -1014,7 +1548,7 @@ class BlocksTab(QWidget):
         return []
 
     def slot_menu(self, b, key, parent):
-        t = b.spec.slots.get(key)
+        t = B.kind_of(b, key)
         menu = QMenu(parent)
         cur = str(b.params.get(key, ""))
 
@@ -1048,23 +1582,40 @@ class BlocksTab(QWidget):
             for label, code in B.FLAGS:
                 add(menu, f"{code:<4} {tr(label)}", code)
         elif t == "fval":
-            rf = self.pmap.fields.get(b.params.get("field", ""))
+            rf = B.field_of(b, key, self.pmap)
             if rf:
                 _r, f = rf
-                fmt, width, meanings, _d = B.slot_type(b, "fval", self.pmap)
-                for name, v in f.values:
+                fmt, width, meanings, _d = B.slot_type(b, key, self.pmap)
+                cur_n = B.literal_value(b, key, self.pmap, CTX["names"])[0]
+                values = list(f.values)
+                if not values and V.split(fmt or "", width)[0] == "bool":
+                    values = [("true", 1), ("false", 0)]
+                for name, v in values:
                     text = V.format_value(v, width, fmt, meanings)
-                    act = add(menu, f"{name}  = {v}", text)
-                    act.setChecked(B.literal_value(b, "fval", self.pmap, CTX["names"])[0] == v)
-                menu.addSeparator()
+                    act = add(menu, name if name == text else f"{name}  = {v}", text)
+                    act.setChecked(cur_n == v and cur != B.KEEP)
+                if values:
+                    menu.addSeparator()
+            if key.startswith("f:"):
+                add(menu, tr("keep (the field keeps its value)"), B.KEEP)
             a = menu.addAction(tr("Type a value…"))
             a.setData("__text__")
+            if rf and B.value_menu(b, key, self.pmap):
+                types = self.type_menu(b, key, menu)
+                types.setTitle(tr("Data type"))
+                menu.addMenu(types)
+                for act in types.actions():
+                    if act.menu():
+                        for sub in act.menu().actions():
+                            sub.setData(("__fmt__", sub.data()))
+                    elif act.data() is not None:
+                        act.setData(("__fmt__", act.data()))
         return menu
 
     def _register_menu(self, menu, b, t, add):
         """Registers (or bit fields, grouped by register) of the block's IP; the other IPs
         under "Other IP"."""
-        write = b.kind in ("p_write", "p_setf")
+        write = b.kind in ("p_write", "p_setf", "p_writef")
         cur = str(b.params.get("addr" if t == "addr" else "field", ""))
         insts = [i for i in self.pmap.instances if i.registers]
         own = next((i for i in insts if cur.split(".")[0] == i.name), insts[0] if insts else None)
@@ -1072,6 +1623,8 @@ class BlocksTab(QWidget):
         def fill(m, inst):
             for r in inst.registers:
                 if not (r.writable if write else r.readable):
+                    continue
+                if b.kind == "p_writef" and len(B.writef_fields(r)) < 2:
                     continue
                 if t == "addr":
                     act = add(m, f"{r.name}    +0x{r.offset:02X}  {r.access}", r.key)
@@ -1098,9 +1651,9 @@ class BlocksTab(QWidget):
             for inst in others:
                 fill(sub.addMenu(inst.name), inst)
 
-    def has_value_menu(self, b):
-        rf = self.pmap.fields.get(b.params.get("field", ""))
-        return bool(rf and rf[1].values)
+    def has_value_menu(self, b, key="fval"):
+        rf = B.field_of(b, key, self.pmap)
+        return bool(rf and rf[1].values) or B.value_menu(b, key, self.pmap)
 
     def type_menu(self, b, key, parent):
         """Data types of a value input; the register map's type is the default."""

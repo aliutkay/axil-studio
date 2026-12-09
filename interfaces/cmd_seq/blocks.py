@@ -119,6 +119,9 @@ _spec("p_write", "project", "stack", "write {addr} ← {val}", {"addr": "addr", 
       "Write a register of an IP of the address map")
 _spec("p_setf", "project", "stack", "set {field} to {fval}", {"field": "field", "fval": "fval"}, {"fval": "0"},
       "Read-modify-write: the other bits of the register keep their value (uses R14, R15)")
+_spec("p_writef", "project", "stack", "write fields of {addr}", {"addr": "addr"}, {},
+      "Writes every bit field of the register in one access; a field set to 'keep' keeps its value "
+      "(the register is read first, uses R14, R15)")
 _spec("p_read", "project", "stack", "read {addr} → {reg}", {"addr": "addr", "reg": "reg"}, {"reg": "R1"})
 _spec("p_readd", "project", "stack", "read {addr} → D[{d}]", {"addr": "addr", "d": "d"}, {"d": "0"},
       "The value goes to D-mem, where the PC reads it")
@@ -334,10 +337,31 @@ class Workspace:
         self.scripts = [s for s in self.scripts if s.blocks]
 
 
+KEEP = "keep"
+OFF = "_off"                         # a disabled block: kept on the canvas, left out of the program
+
+
+def kind_of(b, key):
+    """The slot type of an input; the field inputs of "write fields of" ("f:NAME") are field values."""
+    t = b.spec.slots.get(key)
+    if t is None and key.startswith("f:"):
+        return "fval"
+    return t
+
+
+def slot_keys(b):
+    """The inputs of a block, the field inputs of "write fields of" included."""
+    return list(b.spec.slots) + [k for k in b.params if k.startswith("f:") and not k.endswith(":fmt")]
+
+
+def is_off(b):
+    return bool(b.params.get(OFF))
+
+
 def display(b, key):
     """The text an input of a block shows."""
     v = str(b.params.get(key, ""))
-    t = b.spec.slots.get(key)
+    t = kind_of(b, key)
     if t in ("cmp", "eq"):
         return CMP_LABEL.get(v, v)
     if t == "alu":
@@ -505,7 +529,7 @@ NAME_EXPR = re.compile(r"[A-Za-z_]\w*(\s*[+\-]\s*\w+)*")
 
 def is_typed(b, key):
     """Value inputs with a data type: values, field values and the value of a constant."""
-    t = b.spec.slots.get(key)
+    t = kind_of(b, key)
     return t in ("val", "fval") or (b.kind == "const" and key == "num")
 
 
@@ -513,13 +537,76 @@ def fmt_key(key):
     return f"{key}:fmt"
 
 
+def field_of(b, key, pmap):
+    """(register, field) a field value input belongs to, or None."""
+    if pmap is None:
+        return None
+    if key.startswith("f:"):
+        return pmap.fields.get(f"{b.params.get('addr', '')}.{key[2:]}")
+    return pmap.fields.get(b.params.get("field", ""))
+
+
+def writef_fields(r):
+    """The bit fields "write fields of" shows for a register (not a field that is the whole register)."""
+    return [f for f in r.fields if f is not r.whole] if r else []
+
+
+def fill_fields(b, pmap, keep=False):
+    """Inputs of "write fields of" for its register: the reset values (or keep); old ones removed."""
+    for k in [k for k in b.params if k.startswith("f:")]:
+        del b.params[k]
+    r = pmap.registers.get(b.params.get("addr", "")) if pmap else None
+    for f in writef_fields(r):
+        b.params[f"f:{f.name}"] = KEEP if keep else r.field_reset_text(f)
+
+
+def fields_word(b, pmap, names=()):
+    """The word "write fields of" writes when every field is a number (None with keep, a register
+    or a name)."""
+    r = pmap.registers.get(b.params.get("addr", "")) if pmap else None
+    fields = writef_fields(r)
+    if not fields:
+        return None
+    word, every = 0, 0
+    for f in fields:
+        n, _e = literal_value(b, f"f:{f.name}", pmap, names)
+        if n is None:
+            return None
+        word |= (n << f.lsb) & f.mask
+        every |= f.mask
+    return word | (r.reset & ~every & M32)
+
+
+def split_fields(b, pmap):
+    """"write fields of" as one "set FIELD to" block per field that is not kept."""
+    out = []
+    for k in slot_keys(b):
+        if k.startswith("f:") and str(b.params.get(k, "")).strip() not in ("", KEEP):
+            p = {"field": f"{b.params.get('addr', '')}.{k[2:]}", "fval": b.params[k]}
+            if b.params.get(fmt_key(k)):
+                p[fmt_key("fval")] = b.params[fmt_key(k)]
+            out.append(Block("p_setf", p))
+    return out
+
+
+def value_menu(b, key, pmap):
+    """A field value chosen from a menu (bool, value meanings) instead of typed."""
+    if kind_of(b, key) != "fval":
+        return False
+    rf = field_of(b, key, pmap)
+    if not rf:
+        return False
+    fmt = V.split(slot_type(b, key, pmap)[0] or "", rf[1].width)[0]
+    return bool(rf[1].values) or fmt in ("bool", "enum")
+
+
 def slot_type(b, key, pmap=None):
     """(data type, width, meanings, default type) of a value input. The type is the one chosen
     in the block, else the register map's (field values; a register written whole), else None:
     any number notation."""
     explicit = b.params.get(fmt_key(key)) or None
-    if b.spec.slots.get(key) == "fval" and pmap is not None:
-        rf = pmap.fields.get(b.params.get("field", ""))
+    if kind_of(b, key) == "fval" and pmap is not None:
+        rf = field_of(b, key, pmap)
         if rf:
             f = rf[1]
             return explicit or f.default_fmt, f.width, f.meanings, f.default_fmt
@@ -547,7 +634,7 @@ def literal_value(b, key, pmap=None, names=()):
     """(value, error) of a value input: (int, None) for a number in the input's data type,
     (None, None) for a register or a name, (None, FmtError) for a number that does not fit."""
     v = str(b.params.get(key, "")).strip()
-    if not v or is_reg(v) or v in names:
+    if not v or is_reg(v) or v in names or (v == KEEP and key.startswith("f:")):
         return None, None
     fmt, width, meanings, _ = slot_type(b, key, pmap)
     if meanings:
@@ -639,7 +726,8 @@ class _Gen:
     def _used_registers(self):
         used = set()
         for b in self.ws.blocks():
-            for k, t in b.spec.slots.items():
+            for k in slot_keys(b):
+                t = kind_of(b, k)
                 v = str(b.params.get(k, ""))
                 if t == "creg" and v == AUTO:
                     continue
@@ -772,10 +860,10 @@ class _Gen:
             self.err(b, "unknown comparison '{0}'", op)
         return op
 
-    def field_value(self, b, f):
+    def field_value(self, b, f, key="fval"):
         """The int of the field value input (in its data type), or None for a register / name."""
-        self.p(b, "fval")
-        n, e = literal_value(b, "fval", self.pmap, self.names)
+        self.p(b, key)
+        n, e = literal_value(b, key, self.pmap, self.names)
         if e is not None:
             self.err(b, e.args[0], *e.args[1:])
         return n
@@ -802,6 +890,9 @@ class _Gen:
     # ---- blocks
     def stack(self, blocks, depth):
         for b in blocks:
+            if is_off(b):
+                self.emit(f"; (disabled) {self.summary(b)}", b)
+                continue
             try:
                 self.block(b, depth)
             except GenError as exc:
@@ -901,6 +992,8 @@ class _Gen:
                 else:
                     self.emit(f"MOV   {TMP_A}, {TMP_B}", b)
             self.emit(f"WR    {r.operand()}, {TMP_A}", b)
+        elif k == "p_writef":
+            self.write_fields(b)
         elif k == "p_read":
             r = self.register(b)
             self.emit(f"RD    {self.reg(b, 'reg')}, {r.operand()}", b)
@@ -997,6 +1090,45 @@ class _Gen:
         else:
             self.err(b, "unknown block '{0}'", k)
 
+    def write_fields(self, b):
+        """One write of every field: constants are merged; a field set to keep (or one the block
+        does not list) keeps its value, so then the register is read first."""
+        r = self.register(b)
+        fields = writef_fields(r)
+        if not fields:
+            self.err(b, "{0} has no bit fields", r.key)
+        const, mask, dyn = 0, 0, []
+        for f in fields:
+            key = f"f:{f.name}"
+            text = str(b.params.get(key, KEEP)).strip()
+            if text == KEEP or not text:
+                continue
+            v = self.field_value(b, f, key)
+            mask |= f.mask
+            if v is None:
+                dyn.append((f, self.value(b, key)))
+            else:
+                const |= (v << f.lsb) & f.mask
+        if not mask:
+            self.err(b, "every field is set to keep: nothing to write")
+        every = 0
+        for f in fields:
+            every |= f.mask
+        if mask == every:                       # nothing kept: no read; other bits at their reset value
+            self.emit(f"LDI   {TMP_A}, 0x{const | (r.reset & ~every & M32):08X}", b)
+        else:
+            self.emit(f"RD    {TMP_A}, {r.operand()}", b)
+            self.emit(f"AND   {TMP_A}, 0x{~mask & M32:08X}", b)
+            if const:
+                self.emit(f"OR    {TMP_A}, 0x{const:08X}", b)
+        for f, src in dyn:
+            self.emit(f"{'MOV' if is_reg(src) else 'LDI'}   {TMP_B}, {src}", b)
+            if f.lsb:
+                self.emit(f"SHL   {TMP_B}, {f.lsb}", b)
+            self.emit(f"AND   {TMP_B}, 0x{f.mask:08X}", b)
+            self.emit(f"OR    {TMP_A}, {TMP_B}", b)
+        self.emit(f"WR    {r.operand()}, {TMP_A}", b)
+
     @staticmethod
     def max_depth(blocks, d=0):
         m = d
@@ -1058,44 +1190,60 @@ def generate(ws, pmap=None, syms=None):
 
 
 # ---------------------------------------------------------------- palette
-def project_blocks(pmap, inst_name=None):
+MODES = {"all": None, "write": ("p_write", "p_writef", "p_setf"), "read": ("p_read", "p_readd", "p_getf"),
+         "fields": ("p_setf", "p_getf", "p_waitf", "p_iff")}
+
+
+def project_blocks(pmap, inst_name=None, reg=None, mode="all"):
     """The palette of one IP under the sequencer (default: the first with registers): for each
     register its write / read blocks, for each bit field its set / read / wait / if blocks; the
-    values preset to the reset values in the register map's data types.
-    Items: Block, ("header", text) or ("sub", text, tooltip)."""
+    values preset to the reset values in the register map's data types. `reg`: only that
+    register; `mode`: all, write, read or fields (MODES).
+    Items: Block, ("header", text) or ("sub", text, tooltip, register name)."""
     insts = [i for i in (pmap.instances if pmap else []) if i.registers]
     inst = next((i for i in insts if i.name == inst_name), insts[0] if insts else None)
     if inst is None:
         return [("header", "No IP with registers under this sequencer in the address map")]
-    items = [("header", f"{inst.name}  ·  0x{inst.base:08X}" + (f"  ·  {inst.ip}" if inst.ip else ""))]
+    kinds = MODES.get(mode)
+    items = []
     for r in inst.registers:
-        items.append(("sub", f"{r.name}   +0x{r.offset:02X}   {r.access}", r.desc))
+        if reg and r.name != reg:
+            continue
+        group = []
         if r.writable:
-            items.append(Block("p_write", {"addr": r.key, "val": r.reset_text()}))
+            group.append(Block("p_write", {"addr": r.key, "val": r.reset_text()}))
+            if len(writef_fields(r)) > 1:
+                wf = Block("p_writef", {"addr": r.key})
+                fill_fields(wf, pmap)
+                group.append(wf)
         if r.readable:
-            items.append(Block("p_read", {"addr": r.key}))
-            items.append(Block("p_readd", {"addr": r.key}))
+            group.append(Block("p_read", {"addr": r.key}))
+            group.append(Block("p_readd", {"addr": r.key}))
         for f in r.fields:
             if f is r.whole:
                 continue
             key = f"{r.key}.{f.name}"
             if r.writable:
-                items.append(Block("p_setf", {"field": key, "fval": r.field_reset_text(f)}))
+                group.append(Block("p_setf", {"field": key, "fval": r.field_reset_text(f)}))
             if r.readable:
                 one = V.format_value(1, f.width, f.default_fmt, f.meanings)
-                items.append(Block("p_getf", {"field": key}))
-                items.append(Block("p_waitf", {"field": key, "fval": one}))
-                items.append(Block("p_iff", {"field": key, "fval": one}))
+                group.append(Block("p_getf", {"field": key}))
+                group.append(Block("p_waitf", {"field": key, "fval": one}))
+                group.append(Block("p_iff", {"field": key, "fval": one}))
+        group = [b for b in group if kinds is None or b.kind in kinds]
+        if group:
+            items.append(("sub", f"{r.name}   +0x{r.offset:02X}   {r.access}", r.desc, r.name))
+            items += group
     return items
 
 
-def palette(pmap, inst_name=None):
+def palette(pmap, inst_name=None, reg=None, mode="all"):
     """[(category, [Block | header])]: the blocks of the palette; the project category holds
     the blocks of one IP (project_blocks)."""
     out = []
     for cat, _title, _col in CATEGORIES:
         if cat == "project":
-            items = project_blocks(pmap, inst_name)
+            items = project_blocks(pmap, inst_name, reg, mode)
         else:
             items = [Block(k) for k in PALETTE_ORDER if SPECS[k].cat == cat and not k.startswith("p_")]
         out.append((cat, items))
