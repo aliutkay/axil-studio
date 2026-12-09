@@ -21,12 +21,13 @@ import datetime
 import os
 import time
 
-from PySide6.QtCore import Qt, QTimer, Signal
-from PySide6.QtGui import QAction, QColor, QFont, QKeySequence
-from PySide6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QComboBox, QFileDialog, QHBoxLayout,
-                               QHeaderView, QInputDialog, QLineEdit, QMenu, QMessageBox, QPlainTextEdit,
-                               QSpinBox, QSplitter, QTabWidget, QTableWidget, QTableWidgetItem, QToolButton,
-                               QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget)
+from PySide6.QtCore import QRectF, QSize, Qt, QTimer, Signal
+from PySide6.QtGui import (QAction, QBrush, QColor, QFont, QFontMetrics, QKeySequence, QPainter, QPalette, QPen)
+from PySide6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QComboBox, QFileDialog, QFrame,
+                               QGridLayout, QHBoxLayout, QHeaderView, QInputDialog, QLabel, QLineEdit, QMenu,
+                               QMessageBox, QPlainTextEdit, QSizePolicy, QSpinBox, QSplitter, QStyle,
+                               QStyledItemDelegate, QStyleOptionViewItem, QTabWidget, QTableWidget,
+                               QTableWidgetItem, QToolButton, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget)
 
 from axil_studio.core import addrmap
 from axil_studio.core import arbiter as A
@@ -72,6 +73,218 @@ def raw_ip(addr):
                                                          [Field("DATA", 0, 32, "", "", [], "hex")])])
 
 
+CHIP = Qt.ItemDataRole.UserRole + 7     # (label, fill, ink, border[, small]): a coloured tag in a list cell
+ACCESS = ("RW", "RO", "WO", "PULSE", "W1C")
+
+
+def acc_color(acc, t=None):
+    t = t or theme.manager().tokens
+    return t.get(f"acc_{acc}", t["muted"])
+
+
+def block_tag(kind, t=None):
+    """(label, fill, ink, border) of a block kind in the block tree."""
+    t = t or theme.manager().tokens
+    pal = {"SEQ": "blk_bridge", "IP": "blk_ip", "SUB": "blk_xbar", "EXT": "blk_ext"}[kind]
+    return (kind, t[pal], t[pal + "_t"], t[pal + "_b"], True)
+
+
+def source_chip(src, t=None):
+    """Colours of a traffic source: each screen its own, the IP interfaces a block colour by name."""
+    t = t or theme.manager().tokens
+    if src == tr("Live watch"):
+        pal = "blk_ext"
+    elif src in (tr("Register panel"), tr("Debug Bridge"), tr("Read all"), "Studio"):
+        return (src, t["accent_soft"], t["accent"], t["accent_soft"])
+    else:
+        name = src.split("·")[-1].strip()
+        pal = ("blk_master", "blk_bridge", "blk_xbar", "blk_ip")[sum(map(ord, name)) % 4]
+    return (src, t[pal], t[pal + "_t"], t[pal])
+
+
+def _scaled(font, k):
+    """A copy of `font`, k times its size (the style sheet sets sizes in pixels, fonts in points)."""
+    f = QFont(font)
+    if f.pointSizeF() > 0:
+        f.setPointSizeF(max(6.0, f.pointSizeF() * k))
+    elif f.pixelSize() > 0:
+        f.setPixelSize(max(8, round(f.pixelSize() * k)))
+    return f
+
+
+class _ChipDelegate(QStyledItemDelegate):
+    """Draws the CHIP role of a cell as a rounded tag: before the cell's text, or (when the tag
+    is the text) in its place."""
+
+    def paint(self, p, option, index):
+        chip = index.data(CHIP)
+        if not chip:
+            return super().paint(p, option, index)
+        label, fill, ink, edge = chip[:4]
+        small = len(chip) > 4 and chip[4]
+        opt = QStyleOptionViewItem(option)
+        self.initStyleOption(opt, index)
+        text = opt.text
+        opt.text = ""
+        w = opt.widget
+        style = w.style() if w else QApplication.style()
+        style.drawControl(QStyle.ControlElement.CE_ItemViewItem, opt, p, w)
+        r = style.subElementRect(QStyle.SubElement.SE_ItemViewItemText, opt, w)
+        f = _scaled(opt.font, 0.74 if small else 1.0)
+        if small:
+            f.setBold(True)
+        else:
+            f.setWeight(QFont.Weight.DemiBold)
+        fm = QFontMetrics(f)
+        cw = max(28 if small else 0, fm.horizontalAdvance(label) + (10 if small else 14))
+        cw = min(cw, max(10, r.width() - 4))
+        h = fm.height() + (1 if small else 2)
+        box = QRectF(r.left() + 2, r.center().y() - h / 2 + 1, cw, h)
+        p.save()
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        p.setPen(QPen(QColor(edge), 1))
+        p.setBrush(QColor(fill))
+        p.drawRoundedRect(box, 3, 3)
+        p.setFont(f)
+        p.setPen(QColor(ink))
+        p.drawText(box, Qt.AlignmentFlag.AlignCenter,
+                   fm.elidedText(label, Qt.TextElideMode.ElideRight, int(box.width()) - 2))
+        if text and text != label:
+            p.setFont(opt.font)
+            fg = index.data(Qt.ItemDataRole.ForegroundRole)
+            p.setPen(fg.color() if isinstance(fg, QBrush) else opt.palette.color(QPalette.ColorRole.Text))
+            rest = r.adjusted(int(cw) + 8, 0, 0, 0)
+            p.drawText(rest, int(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter),
+                       QFontMetrics(opt.font).elidedText(text, Qt.TextElideMode.ElideRight, rest.width()))
+        p.restore()
+
+
+class _BitGrid(QWidget):
+    """The 32 bits of a register: bit numbers, the value (what will be written; bits that differ
+    from the value read in the highlight colour) and the bit fields under it."""
+
+    ROW = 18
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.reg = self.read = self.staged = None
+        self.setMinimumHeight(self.ROW * 3 + 2)
+        self.setMaximumHeight(self.ROW * 3 + 2)
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+
+    def set(self, reg, read, staged):
+        self.reg, self.read, self.staged = reg, read, staged
+        self.setVisible(reg is not None)
+        self.update()
+
+    def paintEvent(self, _ev):
+        reg = self.reg
+        if reg is None:
+            return
+        t = theme.manager().tokens
+        p = QPainter(self)
+        mono = _scaled(theme.mono_font(), 0.8)
+        p.setFont(mono)
+        W = self.width() - 1
+        cw = W / 32.0
+        R = self.ROW
+        owner = {}
+        fields = sorted(reg.fields, key=lambda f: -f.lsb)
+        for i, f in enumerate(fields):
+            for b in range(f.lsb, f.lsb + f.width):
+                owner[b] = i
+        val = self.staged if self.staged is not None else self.read
+        diff = (self.staged ^ self.read) if (self.staged is not None and self.read is not None) else 0
+        for col in range(32):
+            b = 31 - col
+            x0, x1 = round(col * cw), round((col + 1) * cw)
+            cell = QRectF(x0, 0, x1 - x0, R)
+            p.fillRect(cell, QColor(t["surface2"]))
+            p.setPen(QColor(t["muted"]))
+            p.drawText(cell, Qt.AlignmentFlag.AlignCenter, str(b))
+            cell = QRectF(x0, R, x1 - x0, R)
+            if b not in owner:
+                p.fillRect(cell, QColor(t["row"]))
+                p.setPen(QColor(t["bit_off"]))
+                p.drawText(cell, Qt.AlignmentFlag.AlignCenter, "·")
+            elif (diff >> b) & 1:
+                p.fillRect(cell, QColor(t["highlight"]))
+                p.setPen(QColor("#FFFFFF"))
+                p.drawText(cell, Qt.AlignmentFlag.AlignCenter, str((val >> b) & 1))
+            else:
+                on = val is not None and (val >> b) & 1
+                p.fillRect(cell, QColor(t["bit_on"] if on else t["surface"]))
+                p.setPen(QColor(t["accent"] if on else t["muted"]))
+                p.drawText(cell, Qt.AlignmentFlag.AlignCenter, "—" if val is None else str(int(bool(on))))
+        # separators: every bit faintly, every nibble stronger
+        for col in range(1, 32):
+            x = round(col * cw)
+            p.setPen(QColor(t["border"] if col % 4 == 0 else t["hover"]))
+            p.drawLine(x, 0, x, 2 * R)
+        p.setPen(QColor(t["border"]))
+        p.drawLine(0, R, W, R)
+        p.drawLine(0, 2 * R, W, 2 * R)
+        # field bar
+        pal = ("blk_ip", "blk_xbar", "blk_master", "blk_bridge")
+        col = 0
+        while col < 32:
+            b = 31 - col
+            i = owner.get(b)
+            end = col
+            while end + 1 < 32 and owner.get(31 - (end + 1)) == i:
+                end += 1
+            x0, x1 = round(col * cw), round((end + 1) * cw)
+            cell = QRectF(x0, 2 * R + 1, x1 - x0, R)
+            if i is None:
+                p.fillRect(cell, QBrush(QColor(t["border"]), Qt.BrushStyle.BDiagPattern))
+            else:
+                k = pal[i % 4]
+                p.fillRect(cell, QColor(t[k]))
+                p.setPen(QColor(t[k + "_t"]))
+                p.drawText(cell.adjusted(2, 0, -2, 0), Qt.AlignmentFlag.AlignCenter,
+                           QFontMetrics(mono).elidedText(fields[i].name, Qt.TextElideMode.ElideRight,
+                                                         int(cell.width()) - 4))
+                p.setPen(QColor(t["surface"]))
+                p.drawLine(x1, 2 * R + 1, x1, 3 * R + 1)
+            col = end + 1
+        p.setPen(QColor(t["border"]))
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        p.drawRect(0, 0, W, 3 * R + 1)
+        p.end()
+
+
+class _ConnState(QLabel):
+    """The board state text of the connection box; its state colours the whole box."""
+
+    STATES = {"off": "", "accent": "busy", "ok": "ok", "err": "err"}
+
+    def __init__(self, box):
+        super().__init__()
+        self.setObjectName("ConnState")
+        self.box = box
+
+    def set(self, text, state=""):
+        self.setText(text)
+        self.box.setProperty("state", self.STATES.get(state, ""))
+        theme.repolish(self.box)
+        for w in self.box.findChildren(QLabel):
+            theme.repolish(w)
+
+
+def _sum_box(title, accent=False):
+    box = QFrame()
+    box.setObjectName("SumBox")
+    if accent:
+        box.setProperty("accent", "true")
+    lay = QVBoxLayout(box)
+    lay.setContentsMargins(8, 3, 8, 4)
+    lay.setSpacing(0)
+    head = QLabel(title.upper())
+    head.setProperty("role", "sumHead")
+    lay.addWidget(head)
+    return box, lay
+
+
 class _ClickPill(ui.Pill):
     """Status badge that can be clicked."""
     clicked = Signal()
@@ -110,6 +323,7 @@ class DebugBridgePage(ToolPage):
         self.raw = raw_ip(0x00000000)
         self.group = None             # "project" | "extra" | "raw"
         self.reads = {}               # address -> (value, "HH:MM:SS", source): last value read, any screen
+        self.prev_reads = {}          # address -> the value read before that one
         self.watch = []               # live watch rows: dict(key, value, changed, read, count, flash)
         self.config = []              # config rows: dict(group, ip, reg, value)
         self.cfg_path = None
@@ -151,11 +365,18 @@ class DebugBridgePage(ToolPage):
         self.conn_btn = ui.button(tr("Connect"), "plug", "primary", self.toggle_connection)
         row.addWidget(self.conn_btn)
         row.addSpacing(14)
-        self.conn_pill = ui.Pill("● " + tr("Not connected"), "off")
-        row.addWidget(self.conn_pill)
-        self.conn_info = ui.label("", "muted")
-        self.conn_info.setProperty("mono", "true")
-        row.addWidget(self.conn_info)
+        self.conn_box = QFrame()
+        self.conn_box.setObjectName("ConnBox")
+        cb = QHBoxLayout(self.conn_box)
+        cb.setContentsMargins(10, 4, 12, 4)
+        cb.setSpacing(10)
+        self.conn_pill = _ConnState(self.conn_box)
+        cb.addWidget(self.conn_pill)
+        self.conn_info = QLabel("")
+        self.conn_info.setFont(theme.mono_font())
+        cb.addWidget(self.conn_info)
+        self.conn_pill.set("● " + tr("Not connected"), "off")
+        row.addWidget(self.conn_box)
         row.addStretch(1)
         self.lock_pill = _ClickPill("", "warn")
         self.lock_pill.clicked.connect(self._lock_menu)
@@ -203,6 +424,7 @@ class DebugBridgePage(ToolPage):
         self.tree.setHeaderLabels([tr("Name"), tr("Base"), tr("Regs")])
         self.tree.setUniformRowHeights(True)
         self.tree.setIndentation(12)
+        self.tree.setItemDelegateForColumn(0, _ChipDelegate(self.tree))
         hdr = self.tree.header()
         hdr.setStretchLastSection(False)
         hdr.setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
@@ -227,7 +449,7 @@ class DebugBridgePage(ToolPage):
         self.results.itemClicked.connect(self._open_result)
         self.results.hide()
         left.lay.addWidget(self.results, 1)
-        left.setMinimumWidth(300)
+        left.setMinimumWidth(290)
         split.addWidget(left)
 
         # ---- middle: the registers of the selected block
@@ -255,7 +477,7 @@ class DebugBridgePage(ToolPage):
         self.reg_filter.textChanged.connect(self._filter_regs)
         mid.lay.addWidget(self.reg_filter)
         self.regs = QTreeWidget()
-        self.regs.setHeaderLabels([tr("Register"), tr("Ofs"), tr("Acc"), tr("Reset"), tr("Value")])
+        self.regs.setHeaderLabels([tr("Register"), tr("Ofs"), tr("Acc"), tr("Reset"), tr("Value"), ""])
         self.regs.setRootIsDecorated(False)
         self.regs.setUniformRowHeights(True)
         self.regs.setAlternatingRowColors(True)
@@ -265,11 +487,14 @@ class DebugBridgePage(ToolPage):
         gh.setMinimumSectionSize(36)
         for c in range(1, 5):
             gh.setSectionResizeMode(c, QHeaderView.ResizeMode.ResizeToContents)
+        gh.setSectionResizeMode(5, QHeaderView.ResizeMode.Fixed)
+        self.regs.setColumnWidth(5, 18)
+        self.regs.headerItem().setToolTip(5, tr("In live watch"))
         self.regs.currentItemChanged.connect(self._select)
         self.regs.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.regs.customContextMenuRequested.connect(self._regs_menu)
         mid.lay.addWidget(self.regs, 1)
-        mid.setMinimumWidth(360)
+        mid.setMinimumWidth(450)
         split.addWidget(mid)
         self._block = None                # (group, name) whose registers are listed
         self._regs_timer = QTimer(self)
@@ -286,17 +511,21 @@ class DebugBridgePage(ToolPage):
         self.reg_card.lay.setContentsMargins(16, 14, 16, 14)
         self.reg_card.lay.setSpacing(10)
         top = QHBoxLayout()
-        col = QVBoxLayout()
-        col.setSpacing(2)
+        top.setSpacing(8)
         self.reg_title = ui.label(tr("Select a register"), "cardTitle")
-        self.reg_desc = ui.label(tr("Select a register in the list."), "muted", wrap=True)
-        col.addWidget(self.reg_title)
-        col.addWidget(self.reg_desc)
-        top.addLayout(col, 1)
-        self.access_pill = ui.Pill("")
+        top.addWidget(self.reg_title)
+        self.reg_addr = ui.label("", "muted")
+        self.reg_addr.setFont(theme.mono_font())
+        top.addWidget(self.reg_addr)
+        self.access_pill = QLabel("")
         self.access_pill.hide()
-        top.addWidget(self.access_pill, 0, Qt.AlignmentFlag.AlignTop)
+        top.addWidget(self.access_pill)
+        top.addStretch(1)
+        self.stamp = ui.label("", "muted")
+        top.addWidget(self.stamp)
         self.reg_card.lay.addLayout(top)
+        self.reg_desc = ui.label(tr("Select a register in the list."), "muted", wrap=True)
+        self.reg_card.lay.addWidget(self.reg_desc)
 
         # raw address row (only for raw address access)
         self.raw_row = QWidget()
@@ -312,35 +541,54 @@ class DebugBridgePage(ToolPage):
         self.reg_card.lay.addWidget(self.raw_row)
         self.raw_row.hide()
 
-        vrow = QHBoxLayout()
-        vrow.setSpacing(8)
-        vrow.addWidget(ui.label(tr("Read"), "muted"))
-        self.read_lbl = ui.label("—", "mono")
-        self.read_lbl.setMinimumWidth(100)
+        # read · to write · reset · diff
+        self.sum_row = QWidget()
+        sums = QGridLayout(self.sum_row)
+        sums.setContentsMargins(0, 0, 0, 0)
+        sums.setHorizontalSpacing(6)
+        mono_b = theme.mono_font()
+        mono_b.setBold(True)
+        box, lay = _sum_box(tr("Read"))
+        self.read_lbl = QLabel("—")
+        self.read_lbl.setFont(mono_b)
         self.read_lbl.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
-        vrow.addWidget(self.read_lbl)
-        self.read_btn = ui.button(tr("Read value"), "read", None, self.read_reg, "F5")
-        vrow.addWidget(self.read_btn)
-        vrow.addSpacing(16)
-        vrow.addWidget(ui.label(tr("To write"), "muted"))
+        lay.addWidget(self.read_lbl)
+        sums.addWidget(box, 0, 0)
+        box, lay = _sum_box(tr("To write"), accent=True)
         self.value_ed = QLineEdit()
-        self.value_ed.setProperty("mono", "true")
+        self.value_ed.setFont(mono_b)
         self.value_ed.setPlaceholderText("0x00000000")
-        self.value_ed.setMinimumWidth(120)
-        self.value_ed.setMaximumWidth(150)
         self.value_ed.returnPressed.connect(self.write_reg)
         self.value_ed.textEdited.connect(self._value_edited)
-        vrow.addWidget(self.value_ed)
+        lay.addWidget(self.value_ed)
+        sums.addWidget(box, 0, 1)
+        box, lay = _sum_box(tr("Reset"))
+        self.reset_lbl = QLabel("—")
+        self.reset_lbl.setFont(theme.mono_font())
+        lay.addWidget(self.reset_lbl)
+        sums.addWidget(box, 0, 2)
+        box, lay = _sum_box(tr("Diff"))
+        self.diff_lbl = QLabel("—")
+        self.diff_lbl.setFont(theme.mono_font())
+        self.diff_lbl.setProperty("role", "sumDiff")
+        self.diff_lbl.setToolTip(tr("Bits that the write changes (to write XOR read)"))
+        lay.addWidget(self.diff_lbl)
+        sums.addWidget(box, 0, 3)
+        for c in range(4):
+            sums.setColumnStretch(c, 1)
+        self.reg_card.lay.addWidget(self.sum_row)
+        self.bits = _BitGrid()
+        self.bits.hide()
+        self.reg_card.lay.addWidget(self.bits)
+
+        vrow = QHBoxLayout()
+        vrow.setSpacing(8)
+        self.read_btn = ui.button(tr("Read value"), "read", None, self.read_reg, "F5")
+        vrow.addWidget(self.read_btn)
         self.write_btn = ui.button(tr("Write"), "write", "primary", self.write_reg, tr("Write the whole register (Ctrl+Enter)"))
         vrow.addWidget(self.write_btn)
         self.reset_btn = ui.button(tr("Revert"), None, "ghost", self._reset_staged, tr("Reset the value to write to the value read"))
         vrow.addWidget(self.reset_btn)
-        vrow.addStretch(1)
-        self.reg_card.lay.addLayout(vrow)
-        vrow = QHBoxLayout()
-        vrow.setSpacing(8)
-        self.stamp = ui.label("", "muted")
-        vrow.addWidget(self.stamp)
         vrow.addStretch(1)
         self.watch_btn = ui.button(tr("Watch"), None, "ghost", lambda: self.add_watch([self._cur_key()]),
                                    tr("Add this register to live watch"))
@@ -379,7 +627,9 @@ class DebugBridgePage(ToolPage):
         self.rtabs.addTab(self.cfg_tab, "Config")
         split.addWidget(right)
         split.setStretchFactor(2, 1)
-        split.setSizes([360, 460, 620])
+        split.setStretchFactor(0, 0)
+        split.setStretchFactor(1, 0)
+        split.setSizes([310, 470, 820])
 
         # ---- bottom: traffic: every transaction with its source, direction and target block
         log_card = ui.Card(tr("Traffic"), margins=10, spacing=6)
@@ -404,6 +654,7 @@ class DebugBridgePage(ToolPage):
         for c, w in ((T_TIME, 104), (T_SRC, 150), (T_OP, 74), (T_TARGET, 170), (T_ADDR, 92), (T_DATA, 150),
                      (T_RTT, 58), (T_ST, 40)):
             self.traffic.setColumnWidth(c, w)
+        self.traffic.setItemDelegateForColumn(T_SRC, _ChipDelegate(self.traffic))
         self.traffic.itemDoubleClicked.connect(self._traffic_goto)
         self.ttabs.addTab(self.traffic, tr("Transactions"))
         self.log = QPlainTextEdit()
@@ -429,6 +680,20 @@ class DebugBridgePage(ToolPage):
         vsplit.setStretchFactor(0, 1)
         vsplit.setSizes([620, 220])
         self.body.addWidget(vsplit, 1)
+        self.status_strip = QFrame()
+        self.status_strip.setObjectName("StatusStrip")
+        sl = QHBoxLayout(self.status_strip)
+        sl.setContentsMargins(0, 0, 0, 0)
+        sl.setSpacing(0)
+        self.st = {}
+        for k in ("port", "proto", "board", "bytes", "load", "watch", "clients"):
+            lb = QLabel("")
+            self.st[k] = lb
+            sl.addWidget(lb)
+        sl.addStretch(1)
+        self.body.addWidget(self.status_strip)
+        self._load_mark = None          # (monotonic, tx+rx bytes) of the last link load sample
+        self._load = 0.0
 
         self._log.connect(self._append_log)
         self.refresh_interfaces()
@@ -436,6 +701,7 @@ class DebugBridgePage(ToolPage):
         self._fill_tree()
         self._update_controls()
         self.on_theme()
+        self._update_status()
 
     # ================================================================ menus
     def build_menus(self, menubar):
@@ -567,7 +833,7 @@ class DebugBridgePage(ToolPage):
         self.tree.clear()
         mono = theme.mono_font()
         muted = theme.manager().color("muted")
-        accent = theme.manager().color("accent")
+        tok = theme.manager().tokens
         self._addr_index = []
         n_blocks = n_regs = 0
         target = None
@@ -587,14 +853,20 @@ class DebugBridgePage(ToolPage):
             n_blocks += 1
             n_regs += len(ip.registers)
             it = QTreeWidgetItem([ip.name, hex32(ip.base), str(len(ip.registers))])
+            it.setData(0, CHIP, block_tag("IP" if group == "project" else "EXT", tok))
+            bold = it.font(0)
+            bold.setWeight(QFont.Weight.DemiBold)
+            it.setFont(0, bold)
             it.setFont(1, mono)
+            it.setFont(2, mono)
+            it.setForeground(1, muted)
             it.setTextAlignment(2, Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
             it.setToolTip(0, single_line(ip.desc))
             it.setData(0, ROLE, (group, ip.name, None))
             it.setData(1, ROLE, path)
             if ip.panel:
                 info = self.ifaces.get(ip.panel)
-                it.setIcon(0, icons.icon("external", "accent" if info else "muted", 14))
+                it.setIcon(2, icons.icon("external", "accent" if info else "muted", 12))
                 it.setToolTip(0, single_line(ip.desc) + "\n" + (
                     tr("{0}: double-click to open").format(info.label(language())) if info
                     else tr("IP interface: {0} (not found)").format(ip.panel)))
@@ -623,7 +895,7 @@ class DebugBridgePage(ToolPage):
                 if inst.bridge and inst.sequencer and inst.name in by_name:
                     # a command sequencer: a block with its own registers, its slaves under it
                     node = ip_item(by_name[inst.name], "project", here)
-                    node.setForeground(0, accent)
+                    node.setData(0, CHIP, block_tag("SEQ", tok))
                     parent_item.addChild(node)
                     self._addr_index.append((inst.base, inst.base + max(4, inst.self_window or 4),
                                              "project", by_name[inst.name], here))
@@ -631,7 +903,11 @@ class DebugBridgePage(ToolPage):
                 elif inst.bridge:
                     node = QTreeWidgetItem([inst.name, hex32(inst.base), ""])
                     node.setFont(1, mono)
-                    node.setForeground(0, accent)
+                    node.setForeground(1, muted)
+                    node.setData(0, CHIP, block_tag("SUB", tok))
+                    bold = node.font(0)
+                    bold.setWeight(QFont.Weight.DemiBold)
+                    node.setFont(0, bold)
                     node.setData(0, ROLE, ("bridge", inst.name, None))
                     node.setData(1, ROLE, here)
                     node.setToolTip(0, tr("Subsystem: the IPs grouped in it (addresses are global)"))
@@ -732,11 +1008,19 @@ class DebugBridgePage(ToolPage):
                 kind = ip.ref or ip.source or ""
                 self.block_sub.setText("  ·  ".join(x for x in (kind, f"{hex32(ip.base)}–{hex32(end - 1)}",
                                                                  tr("{0} regs").format(len(ip.registers))) if x))
+                tok = theme.manager().tokens
+                acc_font = _scaled(self.regs.font(), 0.85)
+                acc_font.setBold(True)
                 for reg in ip.registers:
-                    r = QTreeWidgetItem([reg.name, f"0x{reg.offset:03X}", reg.access, hex32(reg.reset), ""])
+                    r = QTreeWidgetItem([reg.name, f"0x{reg.offset:03X}", reg.access, hex32(reg.reset), "", ""])
                     r.setData(0, ROLE, (block[0], ip.name, reg.name))
                     for c in (1, 3, 4):
                         r.setFont(c, mono)
+                    r.setForeground(1, QColor(tok["muted"]))
+                    r.setForeground(3, QColor(tok["muted"]))
+                    r.setFont(2, acc_font)
+                    r.setForeground(2, QColor(acc_color(reg.access, tok)))
+                    r.setTextAlignment(5, Qt.AlignmentFlag.AlignCenter)
                     r.setToolTip(0, single_line(reg.desc))
                     self.regs.addTopLevelItem(r)
         if ip is None and not (block and block[0] == "bridge"):
@@ -756,19 +1040,36 @@ class DebugBridgePage(ToolPage):
         return ip.base + max(4, ip.span)
 
     def _update_reg_values(self):
-        """Value column of the register list: the last value read (any screen)."""
+        """Value column of the register list: the last value read (any screen); a value that
+        changed since the read before it in the highlight colour; a dot for the watched ones."""
+        tok = theme.manager().tokens
+        mono = theme.mono_font()
+        bold = theme.mono_font()
+        bold.setBold(True)
+        watched = {tuple(w["key"]) for w in self.watch}
         for i in range(self.regs.topLevelItemCount()):
             it = self.regs.topLevelItem(i)
             key = it.data(0, ROLE)
             ip, reg = self._resolve(key) if key else (None, None)
             if reg is None:
                 continue
-            got = self.reads.get(ip.address(reg)) if reg.readable else None
+            addr = ip.address(reg)
+            got = self.reads.get(addr) if reg.readable else None
             text = hex32(got[0]) if got else ("" if reg.readable else "—")
+            changed = bool(got) and addr in self.prev_reads and self.prev_reads[addr] != got[0]
             if it.text(4) != text:
                 it.setText(4, text)
                 if got:
-                    it.setToolTip(4, tr("Read {0} · {1}").format(got[1], got[2]))
+                    tip = tr("Read {0} · {1}").format(got[1], got[2])
+                    if changed:
+                        tip += "\n" + tr("before: {0}").format(hex32(self.prev_reads[addr]))
+                    it.setToolTip(4, tip)
+            it.setFont(4, bold if changed else mono)
+            it.setForeground(4, QColor(tok["changed"] if changed else tok["text"]))
+            dot = "●" if tuple(key) in watched else ""
+            if it.text(5) != dot:
+                it.setText(5, dot)
+                it.setForeground(5, QColor(tok["watch_dot"]))
 
     def _filter_regs(self, *_):
         q = self.reg_filter.text().strip().lower()
@@ -966,18 +1267,27 @@ class DebugBridgePage(ToolPage):
         self.raw_row.setVisible(is_raw)
         if not reg:
             self.reg_title.setText(tr("Select a register"))
+            self.reg_addr.setText("")
             self.reg_desc.setText(tr("Select a register in the map on the left."))
             self.access_pill.hide()
+            self.reset_lbl.setText("—")
+            self.diff_lbl.setText("—")
+            self.bits.set(None, None, None)
             self.fields.setRowCount(0)
             self.value_ed.clear()
             self.read_lbl.setText("—")
             self.stamp.clear()
         else:
             addr = self.ip.address(reg)
-            self.reg_title.setText(tr("Raw address access") if is_raw else f"{self.ip.name}.{reg.name}   ·   {hex32(addr)}")
+            self.reg_title.setText(tr("Raw address access") if is_raw else f"{self.ip.name}.{reg.name}")
+            self.reg_addr.setText(hex32(addr))
             self.reg_desc.setText(reg.desc or tr("No description"))
-            self.access_pill.set(reg.access, "accent")
+            c = acc_color(reg.access)
+            self.access_pill.setText(reg.access)
+            self.access_pill.setStyleSheet(f"color: {c}; border: 1px solid {c}; border-radius: 3px; "
+                                           "padding: 0 5px; font-size: 10px; font-weight: 700; background: transparent;")
             self.access_pill.show()
+            self.reset_lbl.setText(hex32(reg.reset))
             cached = self.reads.get(addr) if reg.readable else None
             if self.read_value is None and cached:
                 self.read_value = cached[0]
@@ -1031,6 +1341,11 @@ class DebugBridgePage(ToolPage):
                     it.setFont(mono)
                 if col == F_TYPE or (col == F_MEAN and not meaning):
                     it.setForeground(muted)
+                if col == F_KIND:
+                    it.setForeground(QColor(acc_color(text, t)))
+                    kf = it.font()
+                    kf.setBold(True)
+                    it.setFont(kf)
                 if col == F_READ and rv is not None:
                     fbase, ffrac = N.split(f.fmt, f.width)
                     it.setToolTip("\n".join(f"{a}: {b}" for a, b in
@@ -1038,13 +1353,37 @@ class DebugBridgePage(ToolPage):
                 else:
                     it.setToolTip(f.desc)
                 self.fields.setItem(row, col, it)
-            self.fields.setCellWidget(row, F_WRITE, self._editor(f, fmt, sv))
+            holder = self._editor(f, fmt, sv)
+            holder.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+            self.fields.setCellWidget(row, F_WRITE, holder)
         self.fields.resizeColumnsToContents()
         hdr = self.fields.horizontalHeader()
         hdr.setSectionResizeMode(F_MEAN, QHeaderView.ResizeMode.Stretch)
         self.fields.setColumnWidth(F_WRITE, max(self.fields.columnWidth(F_WRITE), 210))
         self._loading = False
+        self._update_summary()
         self._update_controls()
+
+    def _update_summary(self):
+        """Diff box, bit grid and the highlight of the bit fields that the write changes."""
+        reg = self.reg
+        if reg is None:
+            return
+        read, staged = self.read_value, self.staged
+        diff = (read ^ staged) & 0xFFFFFFFF if (read is not None and staged is not None and reg.writable) else 0
+        self.diff_lbl.setText(hex32(diff) if diff else "—")
+        self.bits.set(reg, read, staged if reg.writable else read)
+        for row in range(self.fields.rowCount()):
+            item, holder = self.fields.item(row, F_NAME), self.fields.cellWidget(row, F_WRITE)
+            f = reg.get_field(item.text()) if item else None
+            if f is None or holder is None:
+                continue
+            on = "true" if diff and f.extract(diff) else ""
+            if (holder.property("changed") or "") != on:
+                holder.setProperty("changed", on)
+                theme.repolish(holder)
+                for w in holder.findChildren(QWidget):
+                    theme.repolish(w)
 
     # ---------------------------------------------------------------- typed editors
     def _editor(self, f, fmt, value):
@@ -1162,6 +1501,7 @@ class DebugBridgePage(ToolPage):
             return
         self.staged = f.insert(self.staged, v) & 0xFFFFFFFF
         self.value_ed.setText(hex32(self.staged))
+        self._update_summary()
 
     def _value_edited(self, text):
         try:
@@ -1202,6 +1542,8 @@ class DebugBridgePage(ToolPage):
         and show it on every screen that displays this address."""
         now = time.time()
         ts = time.strftime("%H:%M:%S", time.localtime(now))
+        if addr in self.reads:
+            self.prev_reads[addr] = self.reads[addr][0]
         self.reads[addr] = (value, ts, source)
         # register panel
         if self.reg is not None and self.reg.readable and self.ip.address(self.reg) == addr:
@@ -1218,6 +1560,7 @@ class DebugBridgePage(ToolPage):
                     self._fill_fields()
             elif changed:
                 self._update_read_cells()
+            self._update_summary()
         # live watch rows of the same address
         for w in self.watch:
             ip, reg = self._resolve(w["key"])
@@ -1995,6 +2338,7 @@ class DebugBridgePage(ToolPage):
     def _fill_watch(self, rebuild=False):
         if not hasattr(self, "watch_tree"):
             return
+        self._regs_timer.start()          # the watch dots of the register list
         t = theme.manager().tokens
         mono = theme.mono_font()
         tree = self.watch_tree
@@ -2485,7 +2829,7 @@ class DebugBridgePage(ToolPage):
             hit = self._where(addr)
             if hit:
                 group, ip, path = hit
-                target = " › ".join(path)
+                target = " / ".join(path)
                 reg = next((r for r in ip.registers if ip.address(r) == addr), None)
                 if reg is not None:
                     key = (group, ip.name, reg.name)
@@ -2509,20 +2853,31 @@ class DebugBridgePage(ToolPage):
         elif op in ("INFO", "WARN", "ERR"):
             reg_text = str(data)
         rtt = f"{x['rtt'] * 1000:.0f} ms" if x.get("rtt") is not None else ""
-        st = "ERR" if x.get("err") or op == "ERR" else ("!" if op == "WARN" else ("" if op == "INFO" else "OK"))
+        st = "ERR" if x.get("err") or op == "ERR" else ("!" if op == "WARN" else ("" if op == "INFO" else "✓"))
         it = QTreeWidgetItem([time.strftime("%H:%M:%S", time.localtime(x["time"])) + f".{int(x['time'] * 1000) % 1000:03d}",
                               x.get("src") or "", ops.get(op, op), target, addr_text, reg_text, data_text, rtt, st])
-        for c in (T_TIME, T_ADDR, T_DATA, T_RTT):
+        for c in (T_TIME, T_TARGET, T_ADDR, T_REG, T_DATA, T_RTT):
             it.setFont(c, mono)
+        for c in (T_TIME, T_ADDR, T_RTT):
+            it.setForeground(c, QColor(t["muted"]))
+        if x.get("src"):
+            it.setData(T_SRC, CHIP, source_chip(x["src"], t))
+        opf = QFont(mono)
+        opf.setBold(True)
+        it.setFont(T_OP, opf)
+        it.setFont(T_ST, opf)
+        if op in ("W", "WB"):
+            it.setForeground(T_OP, QColor(t["accent"]))
+        elif op in ("R", "RB", "P"):
+            it.setForeground(T_OP, QColor(t["op_read"]))
+        it.setForeground(T_ST, QColor(t["success"]))
         if x.get("err"):
-            for c in range(9):
+            for c in (T_OP, T_REG, T_DATA, T_ST):
                 it.setForeground(c, QColor(t["danger"]))
             it.setToolTip(T_ST, x["err"])
         elif op == "WARN":
             for c in range(9):
                 it.setForeground(c, QColor(t["highlight"]))
-        elif op in ("W", "WB"):
-            it.setForeground(T_OP, QColor(t["accent"]))
         it.setToolTip(T_REG, reg_text)
         it.setData(0, ROLE, key)
         return it
@@ -2559,12 +2914,8 @@ class DebugBridgePage(ToolPage):
         self._update_traffic_info()
 
     def _update_traffic_info(self):
-        parts = [tr("{0} transactions").format(f"{self._txn_count:,}".replace(",", " "))]
-        if self.link.connected:
-            parts.append(f"TX {_kb(self.link.tx_bytes)} · RX {_kb(self.link.rx_bytes)}")
-        clients = self._clients()
-        if clients:
-            parts.append(tr("clients: {0}").format(", ".join(clients)))
+        parts = [tr("{0} transactions").format(f"{self._txn_count:,}".replace(",", " ")),
+                 tr("{0} queued").format(getattr(self.bus, "pending", 0))]
         self.traffic_info.setText("  ·  ".join(parts))
 
     def _clients(self):
@@ -2600,15 +2951,15 @@ class DebugBridgePage(ToolPage):
 
     def _show_board_info(self):
         link = self.link
+        self._update_status()
         if not link.connected:
             self.conn_info.setText("")
+            self.conn_info.hide()
             return
+        self.conn_info.show()
         now = time.monotonic()
         seen = self._last_seen()
-        parts = [f"{self.port_cb.currentText()} {self.baud_cb.currentText()} 8N1"]
-        hb = getattr(link, "hbauto", None)
-        if hb is not None:
-            parts.append("hexbus+hbauto" if hb else "hexbus")
+        parts = []
         rtt = getattr(link, "last_rtt", None)
         if rtt is not None and self._board == "ok":
             parts.append(f"RTT {rtt * 1000:.0f} ms")
@@ -2617,6 +2968,43 @@ class DebugBridgePage(ToolPage):
         elif self._board == "silent":
             parts.append(tr("no answer yet"))
         self.conn_info.setText("  ·  ".join(parts))
+
+    def _update_status(self):
+        """The status strip under the traffic: port, protocol, board, bytes, link load, watch,
+        clients of the IP interfaces."""
+        link, st = self.link, self.st
+        on = link.connected
+        tok = theme.manager().tokens
+        st["port"].setText(f"{self.port_cb.currentText() or '—'} {self.baud_cb.currentText()} 8N1")
+        hb = getattr(link, "hbauto", None)
+        st["proto"].setText("hexbus+hbauto" if hb else "hexbus")
+        board = {"closed": (tr("closed"), ""), "checking": (tr("checking…"), ""),
+                 "ok": (tr("board ✓"), "ok"), "silent": (tr("board: no answer"), "err")}[self._board]
+        st["board"].setText(board[0])
+        if (st["board"].property("state") or "") != board[1]:
+            st["board"].setProperty("state", board[1])
+            theme.repolish(st["board"])
+        tx, rx = getattr(link, "tx_bytes", 0) or 0, getattr(link, "rx_bytes", 0) or 0
+        st["bytes"].setText(f"TX {_kb(tx)} · RX {_kb(rx)}")
+        now = time.monotonic()
+        if not on:
+            self._load_mark, self._load = None, 0.0
+        elif self._load_mark is None:
+            self._load_mark = (now, tx + rx)
+        elif now - self._load_mark[0] >= 0.9:
+            t0, n0 = self._load_mark
+            try:
+                bps = max(1, int(self.baud_cb.currentText())) / 10.0
+            except ValueError:
+                bps = 11520.0
+            self._load = min(100.0, 100.0 * (tx + rx - n0) / (now - t0) / bps)
+            self._load_mark = (now, tx + rx)
+        st["load"].setText(tr("Link load {0} %").format(f"{self._load:.0f}") if on else tr("Link load —"))
+        st["watch"].setText(tr("Watch {0} regs @ {1} ms").format(len(self.watch), self.period_sp.value())
+                            if self._polling else tr("Watch: off"))
+        clients = self._clients()
+        st["clients"].setText(tr("Clients: {0}").format(", ".join(clients)) if clients else tr("Clients: none"))
+        st["clients"].setVisible(True)
 
     def _health_tick(self):
         link = self.link

@@ -113,7 +113,7 @@ def test_traffic_shows_source_direction_and_target(qapp, sim_page):
     rows = _rows(page)
     w = next(r for r in rows if r[2].startswith("WR"))
     assert w[1] == "Register panel" and w[3] == "UART1" and w[4] == f"0x{U1:08X}"
-    assert w[5].startswith("SETUP") and w[6] == "0x400001B2" and w[8] == "OK"
+    assert w[5].startswith("SETUP") and w[6] == "0x400001B2" and w[8] == "✓"
     assert any(r[2].startswith("RD") and r[1] == "Register panel" for r in rows)   # the read-back
     # an IP interface: its name is the source
     c = _in_thread(qapp, lambda: axil_client.AxilClient(page.service.port, _session(page, "UART1")))

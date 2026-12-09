@@ -34,6 +34,13 @@ LIGHT = {
     "blk_master": "#DDF2E3", "blk_master_b": "#7FBF92", "blk_master_t": "#245C35",
     "blk_bridge": "#FDEBD6", "blk_bridge_b": "#E0A766", "blk_bridge_t": "#8A5414",
     "diagram_bg": "#FFFFFF",
+    # register access colours (Debug Bridge lists, pills) and status tints
+    "acc_RW": "#1D5FCC", "acc_RO": "#1A7A43", "acc_WO": "#5A6475", "acc_PULSE": "#8A5F00", "acc_W1C": "#B4232A",
+    "changed": "#B25E00", "op_read": "#6B4FBF", "watch_dot": "#2E7D32",
+    "ok_bg": "#E8F3EA", "ok_b": "#9CCBA5", "ok_t": "#1E5B25",
+    "err_bg": "#FBEAEA", "err_b": "#E3A3A3", "err_t": "#8E1C1C",
+    "busy_bg": "#E5EAF3", "busy_b": "#99ACCF", "busy_t": "#003087",
+    "stage_bg": "#FEF1E1", "bit_on": "#E5EAF3", "bit_off": "#C0C6D0",
 }
 DARK = {   # black / graphite, not navy; the corporate blue stays on buttons and accents
     "bg": "#0B0B0D", "surface": "#151518", "surface2": "#1C1C20", "sidebar": "#111114",
@@ -49,6 +56,12 @@ DARK = {   # black / graphite, not navy; the corporate blue stays on buttons and
     "blk_master": "#1D3125", "blk_master_b": "#5A9E6E", "blk_master_t": "#B3E0C0",
     "blk_bridge": "#3A2B19", "blk_bridge_b": "#C08A47", "blk_bridge_t": "#F2CB98",
     "diagram_bg": "#151518",
+    "acc_RW": "#7FAEF5", "acc_RO": "#6CCB8F", "acc_WO": "#A3ABB8", "acc_PULSE": "#E3B341", "acc_W1C": "#F08080",
+    "changed": "#F2A33C", "op_read": "#B4A0F0", "watch_dot": "#5CBF73",
+    "ok_bg": "#16271B", "ok_b": "#3F7A4E", "ok_t": "#A6DDB3",
+    "err_bg": "#2E1616", "err_b": "#8A3A3A", "err_t": "#F2B0B0",
+    "busy_bg": "#202634", "busy_b": "#4F6A9C", "busy_t": "#C3D2EE",
+    "stage_bg": "#3A2B19", "bit_on": "#22304A", "bit_off": "#55555E",
 }
 # Field-kind colours are their own signal colours (not the corporate palette, which is for
 # menus and buttons): blue control, green status, amber pulse, red event flag, grey constant.
@@ -106,6 +119,32 @@ QLabel[role="pill"][state="err"] {{ background: transparent; color: {danger}; bo
 QLabel[role="pill"][state="accent"] {{ background: {accent_soft}; color: {accent}; border-color: {accent_soft}; }}
 QLabel[role="pill"][state="off"] {{ background: transparent; color: {muted}; border-color: transparent; font-size: 12px; }}
 QLabel[role="pill"][state="warn"] {{ background: transparent; color: {highlight}; border-color: {highlight}; }}
+
+/* connection state box (Debug Bridge) and status strip */
+#ConnBox {{ border: 1px solid {border}; border-radius: 6px; background: {surface2}; }}
+#ConnBox[state="ok"] {{ background: {ok_bg}; border-color: {ok_b}; }}
+#ConnBox[state="err"] {{ background: {err_bg}; border-color: {err_b}; }}
+#ConnBox[state="busy"] {{ background: {busy_bg}; border-color: {busy_b}; }}
+#ConnBox QLabel {{ background: transparent; color: {muted}; }}
+#ConnBox[state="ok"] QLabel {{ color: {ok_t}; }}
+#ConnBox[state="err"] QLabel {{ color: {err_t}; }}
+#ConnBox[state="busy"] QLabel {{ color: {busy_t}; }}
+#ConnBox QLabel#ConnState {{ font-weight: 700; }}
+#StatusStrip {{ background: {surface2}; border: 1px solid {border}; border-radius: 6px; }}
+#StatusStrip QLabel {{ color: {muted}; font-family: "{mono}"; font-size: 11px; padding: 3px 10px;
+    border-right: 1px solid {border}; background: transparent; }}
+#StatusStrip QLabel[state="ok"] {{ color: {ok_t}; }}
+#StatusStrip QLabel[state="err"] {{ color: {err_t}; }}
+#SumBox {{ border: 1px solid {border}; border-radius: 4px; background: {surface}; }}
+#SumBox[accent="true"] {{ border-color: {accent}; }}
+#SumBox QLabel {{ background: transparent; }}
+#SumBox QLabel[role="sumHead"] {{ color: {muted}; font-size: 10px; font-weight: 600; }}
+#SumBox[accent="true"] QLabel {{ color: {accent}; }}
+#SumBox QLabel[role="sumDiff"] {{ color: {changed}; }}
+#SumBox QLineEdit {{ border: none; background: transparent; padding: 0; color: {accent}; font-weight: 600; }}
+QWidget[changed="true"] {{ background: {stage_bg}; border: 1px solid {highlight}; border-radius: 4px; }}
+QWidget[changed="true"] QLineEdit, QWidget[changed="true"] QComboBox {{ border-color: {highlight}; background: {stage_bg}; }}
+QWidget[changed="true"] QCheckBox {{ background: transparent; border: none; }}
 
 /* ---------------------------------------------------------------- action bar */
 #ActionBar {{ background: {surface}; border: 1px solid {border}; border-radius: 10px; }}
