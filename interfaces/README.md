@@ -90,15 +90,17 @@ yanıtlar ve olayları her an gönderebilir:
 
 | İstek | Alanlar | Sonuç |
 |---|---|---|
-| `hello` | `token`, `protocol` | Yukarıdaki bilgiler (ilk istek olmalı) |
+| `hello` | `token`, `protocol` | Yukarıdaki bilgiler (ilk istek olmalı); ayrıca `features` (`scoped_lock`, `guard`, `wait`, `lock_events`) ve o anki `locks` |
 | `read` | `offset` (IP tabanından) ya da `addr` (mutlak); `quiet` | Okunan 32 bit |
 | `write` | `offset` / `addr`, `value`; `quiet` | — |
 | `batch` | `ops`: `[{"op": "read"\|"write", "offset"\|"addr", "value"}]`; `quiet` | Okunanlar listesi (yazmalar için `null`) |
 | `read_until` | `offset` / `addr`, `mask`, `value`, `max` (≤ 4096) | `(kelime & mask) == value` olan ilk kelimeye kadar okunanlar (FIFO boşaltma) |
 | `read_burst` | `offset` / `addr`, `count` (≤ 0xFFFFFF), `inc` (varsayılan `true`), `quiet` (varsayılan `true`) | Tek hexbus burst'üyle (`A<adres>R<adet>`) okunan `count` kelime: ardışık adresler (`inc`) ya da aynı adres (FIFO) |
-| `periodic_start` | `addrs` (1–16 mutlak adres ya da `{"offset"}`), `period` (FPGA saat çevrimi, ≥ 2) | FPGA (hbauto) adresleri kendiliğinden her `period` çevrimde okur; değerler `periodic` olayıyla gelir. Önce `lock` gerekir. Başka herhangi bir erişim taramayı durdurur (`periodic_stopped` olayı) |
+| `periodic_start` | `addrs` (1–16 mutlak adres ya da `{"offset"}`), `period` (FPGA saat çevrimi, ≥ 2) | FPGA (hbauto) adresleri kendiliğinden her `period` çevrimde okur; değerler `periodic` olayıyla gelir. Önce kapsamsız `lock` (tüm hat) gerekir. Başka herhangi bir erişim taramayı durdurur (`periodic_stopped` olayı) |
 | `periodic_stop` | — | Periyodik taramayı durdurur (`unlock` ve bağlantının kopması da durdurur) |
-| `lock` / `unlock` | — | Bağlantıyı tutar: Debug Bridge'in canlı izlemesi durur, Bağlan ve register paneli kilitlenir; başka arayüzlerin istekleri `busy` alır. Arayüzün bağlantısı koparsa kilit kendiliğinden kalkar |
+| `lock` | `scope` (yoksa tüm hat), `mode` (`exclusive` varsayılan / `guard`), `label`, `wait` | Kilit alır; sonuç `{"lock": id, "mode", "label", "names", "ranges"}`. Aşağıdaki "Hattı paylaşmak" bölümüne bakın |
+| `unlock` | `lock` (id; yoksa bu oturumun tüm kilitleri) | Kilidi bırakır |
+| `locks` | — | Şu anki tüm kilitler (`mine`: bu oturumun mu) |
 | `ip` | — | Güncel IP bilgisi |
 | `settings_get` / `settings_set` | `values` (JSON nesnesi; `null` anahtarı siler), isteğe bağlı `ip` | Bu IP örneği (ya da `ip` ile aynı arayüzü kullanan bir eşi) için projede saklanan değerler (ör. ACLK, 4 telli çift) |
 | `peers` | — | Projede aynı arayüzü kullanan diğer IP örnekleri: ad, `base`, register haritası, kayıtlı ayarları. Register'larına mutlak adresle (`addr`) erişilir |
@@ -107,17 +109,40 @@ yanıtlar ve olayları her an gönderebilir:
 | `add_config` | `rows`: `[{"register", "value"}]` | Debug Bridge config listesine satır ekler |
 | `status` / `log` | `text` | Durum çubuğuna / trafik günlüğüne yazar |
 
+Erişim istekleri (`read`, `write`, `batch`, `read_until`, `read_burst`, `lock`) `wait` alanı alır: başkasının
+kilidine takılan istek hemen `busy` almaz, kilit kalkana kadar en çok `wait` ms (varsayılan 3000, en çok 600000)
+sırada bekler; `wait: 0` hemen `busy` döner. Aynı oturumun istekleri sıralarını korur.
+
 `quiet`: erişim Debug Bridge'in trafik günlüğüne yazılmaz ve okunan değer ekranlarına işlenmez (periyodik okuma
 için). `read_until` varsayılan olarak sessizdir.
 
-Hata kodları: `not_connected` (Debug Bridge karta bağlı değil), `busy` (bağlantıyı başka arayüz tutuyor), `bus`
+Hata kodları: `not_connected` (Debug Bridge karta bağlı değil), `busy` (hattı ya da bu register penceresini başka
+arayüz tutuyor ve `wait` süresinde bırakmadı), `bus`
 (erişim başarısız: zaman aşımı, AXI hatası), `ip_removed` (IP adres haritasından çıkarıldı), `bad_request`,
 `unknown_op`, `bad_token`, `no_session`.
 
 Olaylar: `connection` (`connected`, `port`), `ip` (IP'nin adresi ya da haritası değişti), `ip_removed`, `theme`
 (AXIL Studio'nun renkleri; arayüz kendini buna göre boyayabilir), `raise` (pencereyi öne getir), `closing`,
 `periodic` (`samples`: `[[adres, değer], ...]`, periyodik taramanın değerleri), `periodic_stopped` (tarama başka bir
-erişimle durdu), `periodic_error` (taramada AXI hatası; tarama durdu).
+erişimle durdu), `periodic_error` (taramada AXI hatası; tarama durdu), `locks` (kilitler değişti; `locks`: tüm liste),
+`guard_warning` (bu oturum başkasının `guard` penceresine yazdı; yazma yine de yapıldı), `guard_write` (başkası bu
+oturumun `guard` penceresine yazdı: `lock`, `by`, `addrs`), `locks_lost` (kart bağlantısı koptu, kilitler düştü).
+Guard'a dokunan yazmanın yanıtında ayrıca `"warning": {"code": "guarded", "message", "locks"}` bulunur.
+
+### Hattı paylaşmak (kilitler)
+
+Tek UART hattını Debug Bridge ve tüm arayüzler paylaşır. Üç kilit türü vardır:
+
+| Tür | Nasıl | Başkaları | Ne için |
+|---|---|---|---|
+| `link` | `lock` (kapsamsız) | Hiçbir erişim geçmez; Debug Bridge'in Bağlan / Oku / Yaz / config düğmeleri kilitlenir, canlı izleme **duraklar** ve kilit kalkınca kendiliğinden sürer | Hat yakalama, `periodic_start`, en yüksek veri akışı gereken işler |
+| `exclusive` | `lock` + `scope` | Yalnızca kapsamdaki adreslere erişemez (bekler / `busy`); kartın geri kalanı serbest | Program yükleme (cmd_seq), FREEZE'li okuma gibi kesintisiz olması gereken diziler |
+| `guard` | `lock` + `scope` + `mode: "guard"` | Kimse engellenmez; kapsama yazan olursa her iki taraf uyarılır, trafik günlüğüne WARN düşer, Debug Bridge yazmadan önce sorar | Otonom test: başkası yanlışlıkla bozmasın ama okumalar sürsün |
+
+`scope`: IP / alt sistem adı (dize), `{"name": ..., "tree": true}` (alt sistem içindekilerle), `{"offset"|"addr",
+"size"}` ya da bunların listesi. Bir sequencer'ın adı yalnızca kendi register penceresini (`self_window`) kapsar.
+`link` kilidi başka herhangi bir kilitle, `exclusive` kilit örtüşen `exclusive` kilitle çakışır; `guard` hiçbir şeyle
+çakışmaz. Kilitler oturumun soketi kapanınca, arayüz süreci bitince ve kart bağlantısı kopunca kalkar.
 
 ## Python istemcisi
 
@@ -130,11 +155,12 @@ client.on_event = lambda ev: print(ev)          # okuyucu iş parçacığında �
 value = client.read(0x08)
 client.write(0x0C, 0x41)
 client.batch([("write", 0x14, 0x00FA0032), ("write", 0x10, 0xC2), ("read", 0x18)])
-client.lock()
-try:
-    ...                                          # uzun bir test
-finally:
-    client.unlock()
+with client.locked(scope=client.ip["name"]):    # yalnızca bu IP'nin registerları kilitli
+    ...                                          # kesintisiz olması gereken dizi
+g = client.lock(scope=client.ip["name"], mode="guard", label="otonom test")
+...                                              # uzun test; okumalar ve başkaları serbest
+client.unlock(g)
+client.wait_ms = 0                               # kilide takılınca beklemeden "busy"
 words = client.read_burst(addr=0x41000400, count=256)        # tek burst: 256 ardışık kelime
 client.lock()
 client.periodic_start([0x41000110, 0x4100003C], period=500_000,

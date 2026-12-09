@@ -28,6 +28,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QComb
                                QSpinBox, QSplitter, QTableWidget, QTableWidgetItem, QToolButton,
                                QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget)
 
+from axil_studio.core import arbiter as A
 from axil_studio.core import axilgen as G
 from axil_studio.core import hexbus
 from axil_studio.core import numfmt as N
@@ -89,7 +90,10 @@ class DebugBridgePage(ToolPage):
         self._loading = False
         self.service = None           # local service of the IP interfaces (started on first use)
         self.ifaces = {}              # interface id -> interfaces.Interface (found on disk)
-        self._exclusive = None        # IP interface holding the link (hardware validation)
+        self._exclusive = None        # IP interface holding the whole link (e.g. line capture)
+        self.arbiter = A.Arbiter()    # locks of the IP interfaces (the service shares it)
+        self.arbiter.listeners.append(self._locks_changed)
+        self._watch_paused = False
         self._was_connected = False
 
         # ---- connection bar
@@ -119,6 +123,9 @@ class DebugBridgePage(ToolPage):
         row.addStretch(1)
         self.conn_pill = ui.Pill("● " + tr("Not connected"), "off")
         row.addWidget(self.conn_pill)
+        self.lock_pill = ui.Pill("", "warn")
+        self.lock_pill.hide()
+        row.addWidget(self.lock_pill)
         conn.lay.addLayout(row)
         self.body.addWidget(conn)
 
@@ -848,6 +855,8 @@ class DebugBridgePage(ToolPage):
         if not (self.link.connected and self._exclusive is None and reg and reg.readable):
             return
         addr = ip.address(reg)
+        if self._locked_out([addr]):
+            return
 
         def ok(value):
             if self.reg is reg:
@@ -914,6 +923,8 @@ class DebugBridgePage(ToolPage):
         if not (self.link.connected and self._exclusive is None and reg and reg.writable):
             return
         addr = ip.address(reg)
+        if self._locked_out([addr]) or not self._guard_ok([addr]):
+            return
 
         def ok(_):
             self.last_written[addr] = value
@@ -1154,13 +1165,64 @@ class DebugBridgePage(ToolPage):
         return None
 
     def set_exclusive(self, owner):
-        """An IP interface holds the link (None releases it): live watch stops, Connect and the
-        register panel's Read / Write are locked meanwhile."""
+        """An IP interface holds the whole link (None releases it): Connect, Read / Write and the
+        config are locked meanwhile; the live watch pauses and goes on by itself afterwards."""
         self._exclusive = owner
-        if owner is not None and self.poll_timer.isActive():
-            self.poll_timer.stop()
-            self._log.emit("INFO", tr("Live watch stopped: the UART interface is running a validation"))
         self._update_controls()
+        self._update_watch_controls()
+        self._update_config_controls()
+
+    # ================================================================ link sharing
+    def _locks_changed(self):
+        lk = self.arbiter.link_holder(exclude=self)
+        owner = lk.owner if lk is not None else None
+        if (owner is None) != (self._exclusive is None):
+            if owner is not None and self.poll_timer.isActive():
+                self._log.emit("INFO", tr("Live watch paused: {0} holds the link").format(lk.label))
+            elif owner is None and self.poll_timer.isActive():
+                self._log.emit("INFO", tr("Live watch goes on"))
+        self.set_exclusive(owner)
+        locks = list(self.arbiter.locks.values())
+        if not hasattr(self, "lock_pill"):
+            return
+        if not locks:
+            self.lock_pill.hide()
+            return
+        main = lk or next((x for x in locks if x.mode == A.EXCLUSIVE), locks[0])
+        text = ("LINK · " if main.mode == A.LINK else main.mode.upper() + " · ") + main.label
+        if main.mode != A.LINK:
+            text += " · " + main.what()
+        if len(locks) > 1:
+            text += f"  +{len(locks) - 1}"
+        self.lock_pill.set(text, "err" if main.mode == A.LINK else "warn")
+        self.lock_pill.setToolTip("\n".join(x.describe() for x in locks))
+        self.lock_pill.show()
+
+    def _locked_out(self, addrs, quiet=False):
+        """An IP interface holds a window with one of `addrs` (or the link): say so; True: don't access."""
+        lk = self.arbiter.blocker(self, addrs)
+        if lk is not None and not quiet:
+            self.status(tr("{0} is locked by {1} ({2})").format(lk.what(), lk.label, lk.mode))
+        return lk is not None
+
+    def _guard_ok(self, write_addrs):
+        """Writes inside a window an IP interface guards (e.g. an autonomous test): ask first, then tell
+        the interface and the traffic log. True: write."""
+        hits = self.arbiter.guards(self, write_addrs)
+        if not hits:
+            return True
+        names = "\n".join(f"• {lk.label}: {lk.what()}" for lk, _a in hits)
+        if not ui.confirm(self, tr("Guarded registers"),
+                          tr("These writes go into registers another interface is using:\n{0}\n\n"
+                             "It may disturb what it is doing. Write anyway?").format(names),
+                          ok=tr("Write anyway")):
+            return False
+        if self.service is not None:
+            self.service._guard_notice(self, write_addrs, tr("Debug Bridge"))
+        else:
+            for lk, addrs in hits:
+                self._log.emit("WARN", tr("Debug Bridge wrote inside {0}, guarded by {1}").format(lk.what(), lk.label))
+        return True
 
     def add_config_rows(self, rows):
         """rows: (group, ip, register, value); shown in the Config tab."""
@@ -1473,7 +1535,7 @@ class DebugBridgePage(ToolPage):
     def toggle_poll(self):
         if self.poll_timer.isActive():
             self.poll_timer.stop()
-        elif self.link.connected and self.watch and self._exclusive is None:
+        elif self.link.connected and self.watch:
             self.poll_timer.start(self.period_sp.value())
             self._poll()
         self._update_watch_controls()
@@ -1486,19 +1548,32 @@ class DebugBridgePage(ToolPage):
             self.poll_timer.stop()
             running = False
         self.poll_btn.setText(tr("Stop") if running else tr("Start"))
-        self.poll_btn.setEnabled(self.link.connected and bool(self.watch) and self._exclusive is None)
+        self.poll_btn.setEnabled(self.link.connected and bool(self.watch))
         n = len(self.watch)
-        self.watch_info.setText((tr("{0} registers · every {1} ms").format(n, self.period_sp.value()) if running else tr("{0} registers").format(n))
-                                if n else tr("Add with the Watch button on the Register tab or by right-clicking the tree"))
+        lk = self.arbiter.link_holder(exclude=self)
+        if running and lk is not None:
+            text = tr("{0} registers · paused: {1} holds the link").format(n, lk.label)
+        elif running:
+            text = tr("{0} registers · every {1} ms").format(n, self.period_sp.value())
+        else:
+            text = tr("{0} registers").format(n)
+        self.watch_info.setText(text if n else tr("Add with the Watch button on the Register tab or by right-clicking the tree"))
 
     def _poll(self):
         if self._polling or not self.link.connected or not self.watch or self._exclusive is not None:
+            # while an interface holds the link the timer keeps going and the watch goes on afterwards
+            if self._exclusive is not None:
+                self._update_watch_controls()
             return
         rows = list(self.watch)
         targets = []
         for w in rows:
             ip, reg = self._resolve(w["key"])
-            targets.append(ip.address(reg) if ip and reg and reg.readable else None)
+            a = ip.address(reg) if ip and reg and reg.readable else None
+            # a register inside a window another interface holds is skipped, the others go on
+            targets.append(None if a is None or self.arbiter.blocker(self, [a]) else a)
+        if not any(a is not None for a in targets):
+            return
         self._polling = True
 
         unique = list(dict.fromkeys(a for a in targets if a is not None))
@@ -1718,7 +1793,7 @@ class DebugBridgePage(ToolPage):
     def _update_config_controls(self):
         if not hasattr(self, "send_btn"):
             return
-        ok = self.link.connected and self._exclusive is None and bool(self.config)
+        ok = bool(self.link.connected and self._exclusive is None and self.config)
         for b in (self.send_btn, self.capture_btn, self.compare_btn):
             b.setEnabled(ok)
         n = len(self.config)
@@ -1736,6 +1811,8 @@ class DebugBridgePage(ToolPage):
             rows.append((f"{ip.name}.{reg.name}", ip.address(reg), row["value"], reg.readable))
 
         read_addrs = list(dict.fromkeys(addr for _n, addr, _v, readable in rows if readable))
+        if self._locked_out([a for _n, a, _v, _r in rows]) or not self._guard_ok([a for _n, a, _v, _r in rows]):
+            return
 
         def job():
             for name, addr, value, _r in rows:
@@ -1759,6 +1836,8 @@ class DebugBridgePage(ToolPage):
             ip, reg = self._resolve(row["key"])
             if reg and reg.readable:
                 targets.append((row, ip.address(reg), reg.mask_of("PULSE", "W1C")))
+        if self._locked_out([a for _r, a, _c in targets]):
+            return
 
         def job():
             return [(row, a, clear, self.link.read(a)) for row, a, clear in targets]

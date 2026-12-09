@@ -282,5 +282,6 @@
  "{0} cannot be negative (unsigned {1}-bit range: 0..{2})": "{0} negatif olamaz (işaretsiz {1} bit aralığı: 0..{2})",
  "{0} does not fit in the {1}-bit signed range ({2}..{3})": "{0}, {1} bitlik işaretli aralığa sığmıyor ({2}..{3})",
  "{0} lines kept as asm blocks": "{0} satır asm bloğu olarak kaldı",
- "{reg} − 1, go to {name} if not 0": "{reg} − 1, 0 değilse {name} etiketine git"
+ "{reg} − 1, go to {name} if not 0": "{reg} − 1, 0 değilse {name} etiketine git",
+ "Program load": "Program yükleme"
 }

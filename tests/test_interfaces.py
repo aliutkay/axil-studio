@@ -161,6 +161,7 @@ def test_service_requests(qapp, bridge, no_dialogs):
     _in_thread(qapp, c.lock)
     assert page._exclusive is not None and not page.conn_btn.isEnabled()
     c2 = _in_thread(qapp, lambda: axil_client.AxilClient(page.service.port, _session(page)))
+    c2.wait_ms = 0                                  # "busy" at once instead of waiting for the lock
     with pytest.raises(axil_client.AxilError) as e:
         _in_thread(qapp, lambda: c2.read(0))
     assert e.value.code == "busy"

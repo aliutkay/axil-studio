@@ -506,7 +506,9 @@ class SeqWindow(QWidget):
         self.say(tr("Loading {0} instructions…").format(len(prog)))
 
         def job():
-            self.client.lock()
+            # only the sequencer's own registers (IMEM/DMEM ports, CTRL ...) are kept from the others:
+            # the Debug Bridge and the other interfaces still reach the rest of the board meanwhile
+            lock = self.client.lock(scope=self.client.ip["name"], label=tr("Program load"))
             try:
                 res = None
                 for b in batches:
@@ -518,7 +520,7 @@ class SeqWindow(QWidget):
                                       ([("write", S.CTRL, self.ctrl_bits | S.RUN)] if run else []))
                 return cnt, total, errs
             finally:
-                self.client.unlock()
+                self.client.unlock(lock)
 
         def ok(r):
             cnt, total, errs = r

@@ -15,10 +15,11 @@ import threading
 import time
 
 from PySide6.QtCore import (QCoreApplication, QEventLoop, QObject, QProcess, QProcessEnvironment, QSettings,
-                            Signal)
+                            QTimer, Signal)
 from PySide6.QtNetwork import QAbstractSocket, QHostAddress, QTcpServer
 
 from axil_studio import APP_VERSION, interfaces, theme
+from axil_studio.core import arbiter as A
 from axil_studio.core.hexbus import run_batch
 from axil_studio.core.model import hex32
 from axil_studio.i18n import language, tr
@@ -28,6 +29,9 @@ MAX_LINE = 4 * 1024 * 1024
 MAX_UNTIL = 4096
 MAX_BURST = 0xFFFFFF            # hbauto R<count>: 24-bit beat counter
 MAX_SCAN = 16                   # hbauto scan list
+DEFAULT_WAIT_MS = 3000          # how long a blocked request waits for a lock to go before "busy"
+MAX_WAIT_MS = 600_000
+FEATURES = ["scoped_lock", "guard", "wait", "lock_events"]
 
 
 def settings_folders():
@@ -87,8 +91,14 @@ class InterfaceService(QObject):
         self.server = QTcpServer(self)
         self.server.newConnection.connect(self._accept)
         self.sessions = {}              # token -> Session
-        self.lock_owner = None          # Session holding the link
+        self.arb = getattr(host, "arbiter", None) or A.Arbiter()   # who holds which part of the link (shared with the page)
+        self.arb.listeners.append(self._locks_changed)
         self.periodic_owner = None      # Session that started the FPGA periodic scan
+        self._parked = []               # requests waiting for a lock to go (arrival order)
+        self._retrying = self._retry_again = False
+        self._park_timer = QTimer(self)
+        self._park_timer.setInterval(50)
+        self._park_timer.timeout.connect(self._expire_parked)
         self._pbuf = []                 # [[addr, value] | "error"] collected on the reader thread
         self._plock = threading.Lock()
         self._periodic_ready.connect(self._flush_periodic)
@@ -156,11 +166,14 @@ class InterfaceService(QObject):
                                 + ("\n" + "\n".join(tail) if tail else ""))
         self._drop(s)
 
+    @property
+    def lock_owner(self):
+        """The session holding the whole link (None: nobody)."""
+        lk = self.arb.link_holder()
+        return lk.owner if lk is not None and isinstance(lk.owner, Session) else None
+
     def _drop(self, s):
-        if self.periodic_owner is s:
-            self._stop_periodic()
-        if self.lock_owner is s:
-            self._unlock()
+        self._forget(s)
         if s.socket is not None:
             s.socket.disconnectFromHost()
             s.socket = None
@@ -207,11 +220,8 @@ class InterfaceService(QObject):
     def _closed(self, sock, state):
         s = state["session"]
         if s is not None:
-            if self.periodic_owner is s and s.socket is sock:
-                self._stop_periodic()
-            if self.lock_owner is s and s.socket is sock:
-                self._unlock()
             if s.socket is sock:
+                self._forget(s)
                 s.socket = None
         try:
             sock.deleteLater()
@@ -248,9 +258,12 @@ class InterfaceService(QObject):
     def _send(self, s, obj):
         self._write(s.socket, obj)
 
-    def _reply(self, sock, rid, result=None, error=None):
+    def _reply(self, sock, rid, result=None, error=None, warning=None):
         if error is None:
-            self._write(sock, {"id": rid, "ok": True, "result": result})
+            msg = {"id": rid, "ok": True, "result": result}
+            if warning:
+                msg["warning"] = warning
+            self._write(sock, msg)
         else:
             code = getattr(error, "code", "error")
             self._write(sock, {"id": rid, "ok": False, "error": {"code": code, "message": str(error)}})
@@ -307,7 +320,8 @@ class InterfaceService(QObject):
     def _hello(self, s):
         return {"protocol": interfaces.PROTOCOL, "studio": APP_VERSION, "ip": self.ip_info(s),
                 "connected": bool(self.host.link.connected), "port": self.host.port_name(),
-                "lang": language(), "theme": theme_info(), "settings": self._settings(s)}
+                "lang": language(), "theme": theme_info(), "settings": self._settings(s),
+                "features": list(FEATURES), "locks": self._lock_list()}
 
     def _addr(self, s, req):
         if "addr" in req:
@@ -317,13 +331,224 @@ class InterfaceService(QObject):
             raise RequestError("bad_request", "negative offset")
         return (self._ip(s).base + off) & 0xFFFFFFFF
 
-    def _check_link(self, s):
+    def _check_link(self, s=None):
         if not self.host.link.connected:
             raise RequestError("not_connected", tr("The Debug Bridge is not connected"))
-        if self.lock_owner is not None and self.lock_owner is not s:
-            raise RequestError("busy", tr("Another IP interface holds the connection"))
 
-    def _run(self, s, sock, rid, job, writes=(), quiet=False):
+    # ------------------------------------------------------------ locks and waiting
+    @staticmethod
+    def _wait_ms(req):
+        w = req.get("wait")
+        return DEFAULT_WAIT_MS if w is None else max(0, min(MAX_WAIT_MS, int(w)))
+
+    def _busy(self, lk):
+        return RequestError("busy", tr("{0} is locked by {1} ({2})").format(lk.what(), lk.label, lk.mode))
+
+    def _link_waiting(self, item, parked):
+        """Another session already waits for the whole link: a new lock waits behind it, so a stream
+        of short window locks cannot keep a line capture from ever starting."""
+        return item["kind"] == "lock" and any(
+            p["kind"] == "lock" and p["mode"] == A.LINK and p["s"] is not item["s"] for p in parked)
+
+    def _blocker(self, item):
+        """The lock that keeps a parked or new request from running now (None: it can run)."""
+        if item["kind"] == "lock":
+            return self.arb.conflict(item["s"], item["mode"], item["ranges"])
+        return self.arb.blocker(item["s"], item["addrs"], item.get("ranges", ()))
+
+    def _submit(self, item, req):
+        """Run a request now, or park it until the lock in its way goes (at most `wait` ms)."""
+        s = item["s"]
+        behind = any(p["s"] is s for p in self._parked) \
+            or self._link_waiting(item, self._parked)       # keep one session's requests in order
+        lk = None if behind else self._blocker(item)
+        if not behind and lk is None:
+            self._start(item)
+            return
+        wait = self._wait_ms(req)
+        if wait == 0:
+            lk = lk or self._blocker(item) or next((p.get("lock") for p in self._parked
+                                                    if p["kind"] == "lock" and p["mode"] == A.LINK), None)
+            if lk is None:
+                raise RequestError("busy", tr("An earlier request of this interface is still waiting"))
+            raise self._busy(lk)
+        item["deadline"] = time.monotonic() + wait / 1000
+        item["lock"] = lk
+        self._parked.append(item)
+        if not self._park_timer.isActive():
+            self._park_timer.start()
+
+    def _start(self, item):
+        if item["kind"] == "lock":
+            self._grant(item)
+            return
+        if not self.host.link.connected:
+            self._reply(item["sock"], item["rid"], error=RequestError(
+                "not_connected", tr("The Debug Bridge is not connected")))
+            return
+        warning = self._guard_notice(item["s"], [a for a, _v in item.get("writes", ())])
+        self._run(item["s"], item["sock"], item["rid"], item["job"], writes=item.get("writes", ()),
+                  quiet=item.get("quiet", False), warning=warning)
+
+    def _retry_parked(self):
+        if self._retrying:
+            self._retry_again = True
+            return
+        self._retrying = True
+        try:
+            while True:
+                self._retry_again = False
+                waiting = set()
+                for item in list(self._parked):
+                    if item["s"] in waiting or item not in self._parked:
+                        continue
+                    ahead = self._parked[:self._parked.index(item)]
+                    if self._link_waiting(item, ahead):
+                        waiting.add(item["s"])
+                        continue
+                    lk = self._blocker(item)
+                    if lk is None:
+                        self._parked.remove(item)
+                        self._start(item)
+                    else:
+                        item["lock"] = lk
+                        waiting.add(item["s"])
+                if not self._retry_again:
+                    break
+        finally:
+            self._retrying = False
+        if not self._parked:
+            self._park_timer.stop()
+
+    def _expire_parked(self):
+        now = time.monotonic()
+        late = [p for p in self._parked if p["deadline"] <= now]
+        for item in late:
+            self._parked.remove(item)
+            lk = item.get("lock") or self._blocker(item)
+            self._reply(item["sock"], item["rid"], error=self._busy(lk) if lk else RequestError(
+                "busy", tr("The request waited too long")))
+        if late:
+            self._retry_parked()
+        if not self._parked:
+            self._park_timer.stop()
+
+    def _forget(self, s):
+        """A session ends: its scan, its locks and its waiting requests go."""
+        self._parked = [p for p in self._parked if p["s"] is not s]
+        if self.periodic_owner is s:
+            self._stop_periodic()
+        self.arb.release(owner=s)
+
+    def _locks_changed(self):
+        self._retry_parked()
+        locks = self._lock_list()
+        self._broadcast(lambda s: {"event": "locks", "locks": locks})
+
+    def _lock_list(self):
+        out = []
+        for lk in self.arb.locks.values():
+            d = lk.to_dict()
+            d["mine"] = False
+            d["owner"] = lk.owner.token if isinstance(lk.owner, Session) else ""
+            out.append(d)
+        return out
+
+    def _guard_notice(self, s, write_addrs, who=None):
+        """Writes inside another client's guard: tell both sides and the traffic log; returns the
+        warning for the writer's answer (None: no guard was touched)."""
+        hits = self.arb.guards(s, write_addrs)
+        if not hits:
+            return None
+        who = who or (s.iface.label(language()) if isinstance(s, Session) else tr("Debug Bridge"))
+        texts = []
+        for lk, addrs in hits:
+            where = ", ".join(hex32(a) for a in addrs[:4]) + (" …" if len(addrs) > 4 else "")
+            text = tr("{0} wrote {1} inside {2}, guarded by {3}").format(who, where, lk.what(), lk.label)
+            texts.append(text)
+            self.host._log.emit("WARN", text)
+            if isinstance(lk.owner, Session):
+                self._send(lk.owner, {"event": "guard_write", "lock": lk.id, "by": who, "addrs": addrs})
+        warning = {"code": "guarded", "message": "; ".join(texts),
+                   "locks": [lk.to_dict() for lk, _a in hits]}
+        if isinstance(s, Session):
+            self._send(s, {"event": "guard_warning", **warning})
+        return warning
+
+    def _lock_scope(self, s, req):
+        """(mode, ranges, names) of a lock request."""
+        scope, mode = req.get("scope"), req.get("mode")
+        if not scope:
+            if mode not in (None, A.LINK):
+                raise RequestError("bad_request", tr("A {0} lock needs a scope").format(mode))
+            return A.LINK, [], []
+        mode = mode or A.EXCLUSIVE
+        if mode not in (A.EXCLUSIVE, A.GUARD):
+            raise RequestError("bad_request", tr("A lock with a scope is exclusive or guard"))
+        if not isinstance(scope, list):
+            scope = [scope]
+        ranges, names = [], []
+        for ent in scope:
+            if isinstance(ent, str):
+                ranges.append(self._scope_window(s, ent))
+                names.append(ent)
+                continue
+            if not isinstance(ent, dict):
+                raise RequestError("bad_request", "a scope entry is a name or an object")
+            if "name" in ent:
+                ranges.append(self._scope_window(s, str(ent["name"]), bool(ent.get("tree"))))
+                names.append(str(ent["name"]) + ("/*" if ent.get("tree") else ""))
+                continue
+            size = int(ent.get("size", 4))
+            if size <= 0:
+                raise RequestError("bad_request", "size must be > 0")
+            lo = self._addr(s, ent)
+            ranges.append((lo, lo + size))
+            names.append(str(ent.get("label") or f"{hex32(lo)}+{size}"))
+        return mode, ranges, names
+
+    def _scope_window(self, s, name, tree=False):
+        """Address window of an address-map entry: an IP's window, a subsystem's or sequencer's
+        own registers (with `tree`: the whole window, its contents too)."""
+        if s.group == "project":
+            from axil_studio.core import addrmap
+            proj = self.host.ctx.project
+            inst = next((i for i, _p in proj.walk() if i.name == name), None)
+            if inst is not None:
+                size = addrmap.window_of(proj, inst)
+                if inst.bridge and not tree and inst.self_window:
+                    size = inst.self_window
+                return inst.base, inst.base + max(4, size)
+        ip = self.host.find_ip(s.group, name)
+        if ip is None:
+            raise RequestError("bad_request", tr("{0} is not in the address map").format(name))
+        return ip.base, ip.base + max(4, ip.span)
+
+    def _grant(self, item):
+        s = item["s"]
+        if not self.host.link.connected:
+            self._reply(item["sock"], item["rid"], error=RequestError(
+                "not_connected", tr("The Debug Bridge is not connected")))
+            return
+        try:
+            lk = self.arb.acquire(s, item["mode"], item["ranges"], item["names"], item["label"])
+        except A.Blocked as exc:            # taken meanwhile: wait again
+            item["lock"] = exc.lock
+            self._parked.insert(0, item)
+            if not self._park_timer.isActive():
+                self._park_timer.start()
+            return
+        if lk.mode == A.LINK:
+            self.host._log.emit("INFO", tr("{0} holds the link").format(lk.label))
+        self._reply(item["sock"], item["rid"], lk.to_dict())
+
+    # ------------------------------------------------------------ bus access
+    def _access(self, s, sock, rid, req, addrs, job, writes=(), quiet=False, ranges=()):
+        self._check_link(s)
+        self._submit({"kind": "access", "s": s, "sock": sock, "rid": rid, "addrs": list(addrs), "job": job,
+                      "writes": list(writes), "quiet": quiet, "ranges": list(ranges)}, req)
+
+    def _run(self, s, sock, rid, job, writes=(), quiet=False, warning=None):
         """Run `job` on the Debug Bridge's request queue. `quiet` silences the
         hexbus traffic log while still updating the Debug Bridge register cache."""
         link = self.host.link
@@ -345,7 +570,7 @@ class InterfaceService(QObject):
                 elif not quiet:
                     for addr, value in rlist:
                         self.host.record(addr, value, src)
-            self._reply(sock, rid, result if not isinstance(result, tuple) else result[0])
+            self._reply(sock, rid, result if not isinstance(result, tuple) else result[0], warning=warning)
 
         def reads_of(result):
             return result[1] if isinstance(result, tuple) else []
@@ -356,19 +581,16 @@ class InterfaceService(QObject):
         self.host.bus.run(work, ok, fail)
 
     def _op_read(self, s, sock, rid, req):
-        self._check_link(s)
         addr = self._addr(s, req)
-        self._run(s, sock, rid, lambda link: (lambda v: (v, [(addr, v)]))(link.read(addr)),
-                  quiet=bool(req.get("quiet")))
+        self._access(s, sock, rid, req, [addr], lambda link: (lambda v: (v, [(addr, v)]))(link.read(addr)),
+                     quiet=bool(req.get("quiet")))
 
     def _op_write(self, s, sock, rid, req):
-        self._check_link(s)
         addr, value = self._addr(s, req), int(req["value"]) & 0xFFFFFFFF
-        self._run(s, sock, rid, lambda link: link.write(addr, value),
-                  writes=[(addr, value)], quiet=bool(req.get("quiet")))
+        self._access(s, sock, rid, req, [addr], lambda link: link.write(addr, value),
+                     writes=[(addr, value)], quiet=bool(req.get("quiet")))
 
     def _op_batch(self, s, sock, rid, req):
-        self._check_link(s)
         ops = req["ops"]
         if not isinstance(ops, list):
             raise RequestError("bad_request", "ops must be a list")
@@ -382,12 +604,11 @@ class InterfaceService(QObject):
             steps.append((kind, self._addr(s, st), int(st.get("value", 0)) & 0xFFFFFFFF))
 
         writes = [(addr, value) for kind, addr, value in steps if kind == "write"]
-        self._run(s, sock, rid, lambda link: run_batch(link, steps),
-                  writes=writes, quiet=bool(req.get("quiet")))
+        self._access(s, sock, rid, req, [addr for _k, addr, _v in steps], lambda link: run_batch(link, steps),
+                     writes=writes, quiet=bool(req.get("quiet")))
 
     def _op_read_until(self, s, sock, rid, req):
         """Read one address up to `max` times; stop after the first word with (word & mask) == value."""
-        self._check_link(s)
         addr = self._addr(s, req)
         n = max(1, min(MAX_UNTIL, int(req.get("max", 1))))
         mask, want = int(req.get("mask", 0)), int(req.get("value", 0))
@@ -400,13 +621,12 @@ class InterfaceService(QObject):
                 if mask and v & mask == want:
                     break
             return out, [(addr, out[-1])] if out else []
-        self._run(s, sock, rid, job, quiet=bool(req.get("quiet", True)))
+        self._access(s, sock, rid, req, [addr], job, quiet=bool(req.get("quiet", True)))
 
     def _op_read_burst(self, s, sock, rid, req):
         """`count` words from one hexbus burst (A<addr>R<count>): consecutive addresses
         (`inc`, default) or the same address (a FIFO). Quiet by default: the values are not
         recorded in the Debug Bridge views."""
-        self._check_link(s)
         addr = self._addr(s, req) & 0xFFFFFFFC
         n = int(req.get("count", 1))
         if not 1 <= n <= MAX_BURST:
@@ -421,14 +641,15 @@ class InterfaceService(QObject):
                 vals = [link.read((addr + 4 * i) & 0xFFFFFFFF if inc else addr) for i in range(n)]
             reads = [] if quiet else [((addr + 4 * i) & 0xFFFFFFFF if inc else addr, v) for i, v in enumerate(vals)]
             return vals, reads
-        self._run(s, sock, rid, job, quiet=quiet)
+        self._access(s, sock, rid, req, [addr], job, quiet=quiet,
+                     ranges=[(addr, addr + 4 * n)] if inc else ())
 
     def _op_periodic_start(self, s, sock, rid, req):
         """The FPGA reads `addrs` (1..16) every `period` clock cycles by itself (hbauto) and the
         values come back as "periodic" events. Needs the lock; any other access of the link
         stops the scan (a "periodic_stopped" event tells the interface)."""
         self._check_link(s)
-        if self.lock_owner is not s:
+        if not self.arb.holds_link(s):
             raise RequestError("bad_request", tr("Take the lock before starting a periodic scan"))
         link = self.host.link
         if not hasattr(link, "start_periodic"):
@@ -505,21 +726,42 @@ class InterfaceService(QObject):
             self.host.bus.run(link.stop_periodic, None, None)
 
     def _op_lock(self, s, sock, rid, req):
+        """Hold the whole link (no scope), or address windows: `scope` [name | {"name", "tree"} |
+        {"addr"|"offset", "size"}], `mode` "exclusive" (default) or "guard". Waits up to `wait` ms
+        for a conflicting lock to go. Result: the lock (its id for unlock)."""
         self._check_link(s)
-        self.lock_owner = s
-        self.host.set_exclusive(s)
-        self._reply(sock, rid, None)
+        mode, ranges, names = self._lock_scope(s, req)
+        label = str(req.get("label") or s.iface.label(language()))
+        self._submit({"kind": "lock", "s": s, "sock": sock, "rid": rid, "mode": mode, "ranges": ranges,
+                      "names": names, "label": label}, req)
 
     def _op_unlock(self, s, sock, rid, req):
-        if self.lock_owner is s:
-            self._unlock()
+        """Release one lock (`lock`: its id) or all of this session's locks."""
+        lid = req.get("lock")
+        if self.periodic_owner is s:
+            gone = [lk for lk in self.arb.held_by(s) if lid is None or lk.id == int(lid)]
+            if any(lk.mode == A.LINK for lk in gone):
+                self._stop_periodic()
+        self.arb.release(None if lid is None else int(lid), owner=s)
         self._reply(sock, rid, None)
 
+    def _op_locks(self, s, sock, rid, req):
+        out = self._lock_list()
+        for d in out:
+            d["mine"] = d["owner"] == s.token
+        self._reply(sock, rid, out)
+
     def _unlock(self):
+        """Every lock goes (the board was disconnected)."""
         if self.periodic_owner is not None:
             self._stop_periodic()
-        self.lock_owner = None
-        self.host.set_exclusive(None)
+        owners = {}
+        for lk in self.arb.locks.values():
+            if isinstance(lk.owner, Session):
+                owners.setdefault(lk.owner, []).append(lk.id)
+        self.arb.clear()
+        for owner, ids in owners.items():
+            self._send(owner, {"event": "locks_lost", "locks": ids, "reason": "disconnected"})
 
     def _op_ip(self, s, sock, rid, req):
         self._reply(sock, rid, self.ip_info(s))
@@ -648,8 +890,13 @@ class InterfaceService(QObject):
                     pass
 
     def _on_connection(self, on):
-        if not on and self.lock_owner is not None:
-            self._unlock()
+        if not on:
+            if self.arb.locks:
+                self._unlock()
+            for item in list(self._parked):
+                self._parked.remove(item)
+                self._reply(item["sock"], item["rid"], error=RequestError(
+                    "not_connected", tr("The Debug Bridge is not connected")))
         self._broadcast(lambda s: {"event": "connection", "connected": bool(on), "port": self.host.port_name()})
 
     def _on_project(self, _source=None):

@@ -15,10 +15,23 @@ PYTHONPATH of every interface it starts.
     client.periodic_start([0x110, 0x3C], period=50_000, on_sample=lambda addr, value: ...)
     client.periodic_stop(); client.unlock()
 
+Sharing the link with the Debug Bridge and the other interfaces (locks):
+    lock()                              the whole link: nobody else reaches the board meanwhile
+                                        (line capture, periodic scan: the most throughput)
+    lock(scope="CMD_SEQ0")              exclusive: only this IP's (or sequencer's own) registers;
+                                        the rest of the board stays reachable for the others
+    lock(scope=[{"name": "A429_0", "tree": True}], mode="guard")
+                                        guard: nobody is kept out, but a write by someone else
+                                        inside it warns both sides ("guard_write" event)
+    with client.locked(scope="CMD_SEQ0"): ...       released however the block ends
+A request that meets someone else's lock waits for it up to `wait_ms` (default 3000 ms in
+Studio) before it fails with "busy"; set client.wait_ms = 0 to fail at once.
+
 Every call blocks until AXIL Studio answers; it is safe to call from several threads (the answers
 are matched to the requests). Errors from Studio raise AxilError with a code:
     not_connected  the Debug Bridge is not connected to the board
-    busy           another IP interface holds the connection (lock)
+    busy           another IP interface holds the link or this register window (lock) and did
+                   not let go within wait_ms
     bus            the bus access failed (timeout, AXI error ...)
     ip_removed     the IP is no longer in the address map
     bad_request, unknown_op, bad_token, no_session, closed
@@ -31,6 +44,7 @@ import socket
 import threading
 
 PROTOCOL = 1
+ACCESS_OPS = {"read", "write", "batch", "read_until", "read_burst", "lock"}
 ENV_PORT, ENV_TOKEN, ENV_LANG = "AXIL_STUDIO_PORT", "AXIL_STUDIO_TOKEN", "AXIL_STUDIO_LANG"
 
 
@@ -55,6 +69,9 @@ class AxilClient:
         self._on_sample = None      # periodic scan: callable(addr, value) on the reader thread
         self.periodic_q = queue.Queue()   # (addr, value) when no on_sample is given
         self.periodic_active = False
+        self.wait_ms = None         # None: Studio's default; 0: "busy" at once when locked out
+        self.features = []
+        self.locks = []             # every lock in Studio now (the "locks" event keeps it current)
         self._reader = threading.Thread(target=self._read_loop, daemon=True)
         self._reader.start()
         hello = self.request("hello", token=token, protocol=PROTOCOL, client=name)
@@ -66,6 +83,8 @@ class AxilClient:
         self.lang = hello.get("lang", "en")
         self.theme = hello.get("theme", {})
         self.settings = hello.get("settings", {})
+        self.features = list(hello.get("features", []))   # "scoped_lock", "guard", "wait", "lock_events"
+        self.locks = list(hello.get("locks", []))
 
     @staticmethod
     def from_env(name=""):
@@ -124,6 +143,8 @@ class AxilClient:
                 self.ip = msg.get("ip", self.ip)
             elif ev == "theme":
                 self.theme = msg.get("theme", self.theme)
+            elif ev == "locks":
+                self.locks = msg.get("locks", [])
             self._event(msg)
             return
         with self._plock:
@@ -158,6 +179,10 @@ class AxilClient:
             pass
 
     def request(self, op, timeout=None, **args):
+        if op in ACCESS_OPS and "wait" not in args and self.wait_ms is not None:
+            args["wait"] = int(self.wait_ms)
+        if timeout is None and args.get("wait"):
+            timeout = self.timeout + args["wait"] / 1000      # a parked request answers late
         with self._plock:
             if self._closed:
                 raise AxilError("closed", "AXIL Studio closed the connection")
@@ -245,12 +270,57 @@ class AxilClient:
         self.request("periodic_stop")
 
     # ------------------------------------------------------------ Debug Bridge
-    def lock(self):
-        """Hold the connection: the Debug Bridge's live watch stops and its controls are locked."""
-        self.request("lock")
+    def lock(self, scope=None, mode=None, wait=None, label=None):
+        """Take a lock; returns its id (for unlock), None from a Studio without scoped locks.
 
-    def unlock(self):
-        self.request("unlock")
+        scope None: the whole link (mode "link"): nobody else reaches the board, the Debug Bridge's
+            live watch pauses; needed for periodic_start. Use it for line capture and the like.
+        scope: an IP / sequencer name, {"name": ..., "tree": True} (a sequencer with its IPs),
+            {"offset" | "addr": ..., "size": bytes}, or a list of them; mode "exclusive" (default:
+            the others are kept out of these registers only) or "guard" (nobody is kept out; a
+            write by someone else inside it is reported to both sides).
+        wait: ms to wait for a conflicting lock to go (default wait_ms / Studio's default).
+        A Studio without scoped locks: "exclusive" takes the whole link, "guard" is skipped."""
+        args = {}
+        if wait is not None:
+            args["wait"] = int(wait)
+        if label:
+            args["label"] = str(label)
+        if scope is not None and "scoped_lock" in self.features:
+            args["scope"] = scope if isinstance(scope, list) else [scope]
+            args["mode"] = mode or "exclusive"
+        elif scope is not None and (mode or "exclusive") == "guard":
+            return None                     # older Studio: a guard cannot be had; nothing to keep out
+        res = self.request("lock", **args)
+        return res.get("lock") if isinstance(res, dict) else None
+
+    def unlock(self, lock=None):
+        """Release one lock (the id lock() returned) or, with None, every lock of this client."""
+        if lock is None:
+            self.request("unlock")
+        else:
+            self.request("unlock", lock=int(lock))
+
+    def locked(self, scope=None, mode=None, wait=None, label=None):
+        """Context manager: `with client.locked(scope="CMD_SEQ0"): ...`."""
+        client = self
+
+        class _Locked:
+            def __enter__(self):
+                skipped = scope is not None and (mode or "exclusive") == "guard" \
+                    and "scoped_lock" not in client.features
+                self.id = client.lock(scope, mode, wait, label)
+                self.held = not skipped
+                return self.id
+
+            def __exit__(self, *exc):
+                if self.held:
+                    try:
+                        client.unlock(self.id)      # None (older Studio): its one link lock
+                    except AxilError:
+                        pass
+                return False
+        return _Locked()
 
     def show_register(self, register=None):
         """Select a register of this IP in the Debug Bridge and bring it to the front."""
