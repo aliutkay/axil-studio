@@ -21,14 +21,15 @@ class ToolPage(QWidget):
         self.setObjectName("Page")
         self.ctx = ctx
         self.outer = QVBoxLayout(self)
-        self.outer.setContentsMargins(16, 12, 16, 12)
-        self.outer.setSpacing(12)
+        self.outer.setContentsMargins(0, 0, 0, 0)     # the bar runs the full width, like the start page
+        self.outer.setSpacing(0)
         # one bar: icon, name, version, then the tool's commands (pages add them with header.add /
         # header.sep), status and the main action on the right (header.add_right)
         self.header = ui.ToolHeader(self.title, self.icon_name, "", self.subtitle)
         self.outer.addWidget(self.header)
         self.body = QVBoxLayout()
-        self.body.setSpacing(14)
+        self.body.setContentsMargins(12, 12, 12, 12)
+        self.body.setSpacing(12)
         self.outer.addLayout(self.body, 1)
         ctx.replaced.connect(self.on_project_replaced)
         # bound methods (not lambdas) so the connections die with the page

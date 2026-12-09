@@ -11,6 +11,11 @@ Geliştirme aşamaları: **early-alpha → alpha → beta → release**. AXIL St
 - Her sürüm için bu dosyaya bir bölüm eklenir ve `early-alpha-<hub sürümü>` etiketi atılır.
 - early-alpha boyunca eski dosya biçimleriyle geriye dönük uyumluluk yoktur; alpha'dan itibaren sağlanır.
 
+## early-alpha 0.1.54 — Araçlar başlangıç sayfasının görünümünde
+- Araç sayfaları başlangıç sayfasıyla aynı sade, düz görünümde: beyaz zemin, pencere genişliğinde araç çubuğu
+  (altında ince çizgi, kutu yok), daha küçük köşe yuvarlaklıkları, beyaz liste satırları ve ince çerçeveler.
+  Koyu temada sayfa zemini kartlarla aynı ton. Yalnızca görünüm değişti; hiçbir komut ya da özellik kalkmadı.
+
 ## early-alpha 0.1.53 — Tek export klasörü: HDL Generator
 - **HDL Generator** projenin tüm HDL'ini tek export klasöründe toplar (`core/export.py`): `ip/<IP>/` (IP'nin
   kendi kaynakları, register haritasından slave, örneklerin üretici blokları), `ip/interconnect/`, `ip/cmd_seq/`,

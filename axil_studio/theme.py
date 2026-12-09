@@ -19,14 +19,14 @@ BLUE_TINTS = {100: "#003087", 80: "#33599F", 60: "#6683B7", 40: "#99ACCF", 20: "
 ORANGE = "#F7931D"
 
 LIGHT = {
-    "bg": "#F2F4F8", "surface": "#FFFFFF", "surface2": "#EEF1F7", "sidebar": "#E8ECF4",
-    "border": "#D3DAE6", "text": "#1A1A1A", "muted": "#5A6475", "accent": BLUE,
-    "accent_hover": "#33599F", "accent_text": "#FFFFFF", "accent_soft": "#E5EAF3",
+    "bg": "#FFFFFF", "surface": "#FFFFFF", "surface2": "#F4F6F9", "sidebar": "#F7F8FA",
+    "border": "#DDE2EA", "text": "#1A1A1A", "muted": "#5A6475", "accent": BLUE,
+    "accent_hover": "#33599F", "accent_text": "#FFFFFF", "accent_soft": "#E9EDF5",
     "primary": BLUE, "primary_hover": "#33599F",
-    "hover": "#E6EAF2", "selection": "#CCD6E7", "danger": "#C62828", "success": "#2E7D32",
+    "hover": "#EEF1F6", "selection": "#D6DFEE", "danger": "#C62828", "success": "#2E7D32",
     "warning": ORANGE, "highlight": ORANGE, "input": "#FFFFFF",
-    # list rows: neither of the two is white, so a list stands out from the white cards
-    "row": "#F6F7FA", "row_alt": "#ECEFF5", "list_bg": "#F6F7FA",   # list background: its lightest row tone
+    # list rows: white with a faint second tone; lists are framed by a thin border
+    "row": "#FFFFFF", "row_alt": "#F7F8FA", "list_bg": "#FFFFFF",
     # block colours (block diagram, memory strip): pastel fill / border / title per block kind
     "blk_ip": "#DDEBFB", "blk_ip_b": "#7FA8DA", "blk_ip_t": "#1F4E86",
     "blk_ext": "#ECEEF2", "blk_ext_b": "#A3ABB8", "blk_ext_t": "#465063",
@@ -45,13 +45,13 @@ LIGHT = {
     "row_err": "#FBE9E9", "row_to": "#FEF6EC", "faint": "#8B95A1",
 }
 DARK = {   # black / graphite, not navy; the corporate blue stays on buttons and accents
-    "bg": "#0B0B0D", "surface": "#151518", "surface2": "#1C1C20", "sidebar": "#111114",
+    "bg": "#151518", "surface": "#151518", "surface2": "#1C1C20", "sidebar": "#111114",
     "border": "#2D2D33", "text": "#F2F2F4", "muted": "#9C9CA6", "accent": "#99ACCF",
     "accent_hover": "#CCD6E7", "accent_text": "#FFFFFF", "accent_soft": "#202634",
     "primary": "#1F4C9C", "primary_hover": "#33599F",
     "hover": "#232328", "selection": "#2C3A57", "danger": "#EF6B6B", "success": "#5CBF73",
     "warning": ORANGE, "highlight": ORANGE, "input": "#101013",
-    "row": "#18181C", "row_alt": "#202025", "list_bg": "#202025",
+    "row": "#151518", "row_alt": "#1A1A1E", "list_bg": "#151518",
     "blk_ip": "#1C2A3D", "blk_ip_b": "#4F7DB5", "blk_ip_t": "#A9C8EE",
     "blk_ext": "#24262B", "blk_ext_b": "#646C7A", "blk_ext_t": "#C2C8D2",
     "blk_xbar": "#2A2440", "blk_xbar_b": "#7D6BC0", "blk_xbar_t": "#CBBEF2",
@@ -110,11 +110,11 @@ QToolTip {{ background: {surface}; color: {text}; border: 1px solid {border}; pa
 #SidebarFooter {{ color: {muted}; font-size: 11px; }}
 
 /* ---------------------------------------------------------------- text roles */
-QLabel[role="title"] {{ font-size: 20px; font-weight: 700; }}
+QLabel[role="title"] {{ font-size: 18px; font-weight: 600; }}
 QLabel[role="subtitle"] {{ color: {muted}; font-size: 13px; }}
 QLabel[role="section"] {{ color: {muted}; font-size: 11px; font-weight: 600; letter-spacing: 0.5px; }}
 QLabel[role="muted"] {{ color: {muted}; }}
-QLabel[role="cardTitle"] {{ font-size: 15px; font-weight: 600; }}
+QLabel[role="cardTitle"] {{ font-size: 14px; font-weight: 600; }}
 QLabel[role="mono"] {{ font-family: "{mono}"; }}
 QLabel[role="pill"] {{ border-radius: 9px; padding: 2px 9px; font-size: 11px; font-weight: 600;
     background: {surface2}; color: {muted}; border: 1px solid {border}; }}
@@ -151,7 +151,9 @@ QWidget[changed="true"] QLineEdit, QWidget[changed="true"] QComboBox {{ border-c
 QWidget[changed="true"] QCheckBox {{ background: transparent; border: none; }}
 
 /* ---------------------------------------------------------------- action bar */
-#ActionBar {{ background: {surface}; border: 1px solid {border}; border-radius: 10px; }}
+#ActionBar {{ background: {surface}; border: 1px solid {border}; border-radius: 6px; }}
+/* the tool bar on top of a page: full width, a line under it (like the start page, no box) */
+#ActionBar[flat="true"] {{ border-width: 0 0 1px 0; border-radius: 0; }}
 #ActionBar QPushButton {{ background: transparent; border-color: transparent; padding: 5px 10px; }}
 #RowActions {{ background: transparent; }}
 #RowAction {{ background: transparent; border: none; padding: 0; }}
@@ -169,10 +171,10 @@ QPushButton[variant="danger"]:disabled, #ActionBar QPushButton[variant="danger"]
 #ActionSep {{ background: {border}; min-width: 1px; max-width: 1px; margin: 6px 4px; }}
 
 /* ---------------------------------------------------------------- cards */
-#Card {{ background: {surface}; border: 1px solid {border}; border-radius: 12px; }}
+#Card {{ background: {surface}; border: 1px solid {border}; border-radius: 6px; }}
 #Card[hover="true"]:hover {{ border-color: {accent}; }}
 /* bit fields not in a register yet: a dashed, tinted card so they never look like placed ones */
-#IconTile {{ background: {accent_soft}; border-radius: 10px; }}
+#IconTile {{ background: {accent_soft}; border-radius: 7px; }}
 #Divider {{ background: {border}; max-height: 1px; min-height: 1px; border: none; }}
 
 /* ---------------------------------------------------------------- hub (start page) */
@@ -192,7 +194,7 @@ QPushButton#HubRecent:hover {{ background: {hover}; }}
 
 /* ---------------------------------------------------------------- buttons */
 QPushButton, QToolButton {{
-    background: {surface}; border: 1px solid {border}; border-radius: 7px;
+    background: {surface}; border: 1px solid {border}; border-radius: 5px;
     padding: 6px 12px; min-height: 18px;
 }}
 QPushButton:hover, QToolButton:hover {{ background: {hover}; }}
@@ -218,7 +220,7 @@ QToolButton::menu-indicator {{ image: none; width: 0; }}
 
 /* ---------------------------------------------------------------- inputs */
 QLineEdit, QSpinBox, QComboBox, QPlainTextEdit, QTextEdit {{
-    background: {input}; border: 1px solid {border}; border-radius: 7px; padding: 5px 8px;
+    background: {input}; border: 1px solid {border}; border-radius: 5px; padding: 5px 8px;
     selection-background-color: {selection}; selection-color: {text};
 }}
 QLineEdit:focus, QSpinBox:focus, QComboBox:focus, QPlainTextEdit:focus, QTextEdit:focus {{ border-color: {accent}; }}
@@ -233,7 +235,7 @@ QCheckBox {{ spacing: 7px; }}
 /* ---------------------------------------------------------------- views */
 QTreeView, QTableView, QListView {{
     background: {list_bg}; alternate-background-color: {row_alt}; border: 1px solid {border};
-    border-radius: 8px; gridline-color: {border};
+    border-radius: 4px; gridline-color: {border};
     selection-background-color: {selection}; selection-color: {text};
 }}
 QTreeView::item, QTableView::item, QListView::item {{ padding: 4px 2px; background: {row}; }}
@@ -254,7 +256,7 @@ QHeaderView::section {{
 }}
 QTableCornerButton::section {{ background: {surface2}; border: none; }}
 
-QTabWidget::pane {{ border: 1px solid {border}; border-radius: 8px; background: {surface}; top: -1px; }}
+QTabWidget::pane {{ border: 1px solid {border}; border-radius: 4px; background: {surface}; top: -1px; }}
 QTabBar::tab {{ background: transparent; color: {muted}; padding: 7px 14px; border: none;
     border-bottom: 2px solid transparent; }}
 QTabBar::tab:hover {{ color: {text}; }}
@@ -271,7 +273,7 @@ QScrollBar::handle:hover {{ background: {muted}; }}
 QScrollBar::add-line, QScrollBar::sub-line {{ width: 0; height: 0; }}
 QScrollBar::add-page, QScrollBar::sub-page {{ background: transparent; }}
 
-QMenuBar {{ background: {bg}; border-bottom: 1px solid {border}; }}
+QMenuBar {{ background: {surface}; border-bottom: 1px solid {border}; }}
 QMenuBar::item {{ padding: 5px 10px; background: transparent; border-radius: 5px; }}
 QMenuBar::item:selected {{ background: {hover}; }}
 QMenu {{ background: {surface}; border: 1px solid {border}; border-radius: 8px; padding: 4px; }}
@@ -280,7 +282,7 @@ QMenu::item:selected {{ background: {selection}; color: {text}; }}
 QMenu::item:disabled {{ color: {muted}; }}
 QMenu::separator {{ height: 1px; background: {border}; margin: 4px 6px; }}
 
-QStatusBar {{ background: {sidebar}; color: {muted}; border-top: 1px solid {border}; font-size: 12px; }}
+QStatusBar {{ background: {surface2}; color: {muted}; border-top: 1px solid {border}; font-size: 12px; }}
 QStatusBar::item {{ border: none; }}
 """
 

@@ -267,7 +267,8 @@ class ToolHeader(ActionBar):
     def __init__(self, title, icon_name=None, version_label="", tip=""):
         super().__init__()
         self.icon_name = icon_name
-        self.lay.setContentsMargins(10, 4, 8, 4)
+        self.setProperty("flat", "true")         # full width with a line under it
+        self.lay.setContentsMargins(14, 6, 12, 6)
         self.tile = None
         if icon_name:
             self.tile = QLabel()
