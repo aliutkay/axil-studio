@@ -774,9 +774,11 @@ class DebugBridgePage(ToolPage):
             self.connection_changed.emit(on)
         self.conn_btn.setEnabled(self._exclusive is None)
         self.conn_btn.setText(tr("Disconnect") if on else tr("Connect"))
-        self.conn_btn.setProperty("variant", None if on else "primary")
+        self.conn_btn.setProperty("variant", "danger" if on else "primary")
         theme.repolish(self.conn_btn)
         ui.refresh_icons(self.conn_btn.parentWidget())
+        if on:
+            self.conn_btn.setIcon(icons.icon("plug", "danger", 16))
         self.port_cb.setEnabled(not on)
         self.baud_cb.setEnabled(not on)
         self.refresh_btn.setEnabled(not on)
@@ -3073,6 +3075,8 @@ class DebugBridgePage(ToolPage):
     def on_theme(self):
         self.refresh_btn.setIcon(icons.icon("refresh", "text", 16))
         self.more_btn.setIcon(icons.icon("dots", "text", 16))
+        if self.link.connected:
+            self.conn_btn.setIcon(icons.icon("plug", "danger", 16))
         self.search_ed.addAction(icons.icon("search", "muted", 16), QLineEdit.ActionPosition.LeadingPosition) \
             if not self.search_ed.actions() else self.search_ed.actions()[0].setIcon(icons.icon("search", "muted", 16))
         if self.tree.topLevelItemCount():

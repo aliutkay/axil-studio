@@ -158,6 +158,10 @@ QWidget[changed="true"] QCheckBox {{ background: transparent; border: none; }}
 #ActionBar QPushButton[variant="primary"]:hover {{ background: {primary_hover}; border-color: {primary_hover}; }}
 #ActionBar QPushButton[variant="primary"]:disabled {{ background: {accent_soft}; border-color: {accent_soft}; color: {muted}; }}
 #ActionBar QPushButton:hover {{ background: {hover}; }}
+/* outlined red: ends something (Debug Bridge: disconnect) */
+QPushButton[variant="danger"], #ActionBar QPushButton[variant="danger"] {{ background: transparent; border: 1px solid {danger}; color: {danger}; }}
+QPushButton[variant="danger"]:hover, #ActionBar QPushButton[variant="danger"]:hover {{ background: {err_bg}; border-color: {danger}; }}
+QPushButton[variant="danger"]:disabled, #ActionBar QPushButton[variant="danger"]:disabled {{ border-style: dashed; color: {muted}; border-color: {border}; }}
 #ActionSep {{ background: {border}; min-width: 1px; max-width: 1px; margin: 6px 4px; }}
 
 /* ---------------------------------------------------------------- cards */
