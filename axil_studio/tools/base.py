@@ -27,6 +27,8 @@ class ToolPage(QWidget):
         # header.sep), status and the main action on the right (header.add_right)
         self.header = ui.ToolHeader(self.title, self.icon_name, "", self.subtitle)
         self.outer.addWidget(self.header)
+        ctx.state_changed.connect(self._update_context)
+        self._update_context()
         self.body = QVBoxLayout()
         self.body.setContentsMargins(12, 12, 12, 12)
         self.body.setSpacing(12)
@@ -99,6 +101,9 @@ class ToolPage(QWidget):
     def _on_modified(self, source):
         if source != self.tool_id:
             self.on_project_modified()
+
+    def _update_context(self):
+        self.header.set_context(self.ctx.display_name, self.ctx.path or tr("Not saved yet"))
 
     def _on_theme(self):
         self.header.retint()

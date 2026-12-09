@@ -146,7 +146,7 @@ testbench'i ve dokümanı da yazar; export'a yalnızca tasarımın HDL'i girer.
 
 Register seçenekleri: `o_<reg>_wr` / `o_<reg>_rd` strobe'ları (FIFO push/pop için).
 
-**HDL Designer için paketli AXI wrapper'ı** (register spec'inde açıksa): IP her zaman normal `S_AXI_*` portlu `<ip>.v` olarak üretilir; üstüne `<ip>_pk.v` HDL Designer bloğu (`SLAVE_AXI_REQ/RSP`, içinde normal IP) eklenir. Hazır modüller için aynı blok HDL Generator'da **Hazır modülü sar…** ile üretilir.
+**HDL Designer için paketli AXI wrapper'ı** (register spec'inde açıksa; HDL Generator'da IP seçiliyken sağ üstteki kutu ya da sağ tık menüsü): IP her zaman normal `S_AXI_*` portlu `<ip>.v` olarak üretilir; üstüne `<ip>_pk.v` HDL Designer bloğu (`SLAVE_AXI_REQ/RSP`, içinde normal IP) eklenir. Hazır modüller için aynı blok HDL Generator'da **Hazır modülü sar…** ile üretilir.
 
 **Export'a girenler:** `ip/<IP>/<ip>.v` (normal S_AXI_* portlu IP) ve `ip/<IP>/<ip>_pk.v` (HDL Designer wrapper'ı).
 Komut satırı `axilgen` ayrıca `<ip>_tb.v`, `<ip>_inst.v`, `<ip>_pk_inst.v`, `<ip>_regs.md`, `<ip>.hdlspec.json`
@@ -499,7 +499,8 @@ portları, **parametre yok**, değerler port genişliklerinde ve IP'nin örnekle
 başına ayrı modül (UART1 → `uart1_pk`, UART2 → `uart2_pk`; ikisi farklı baud'da olabilir). VHDL üst
 blok generic görmez, 32 bitlik değerler taşmaz.
 
-- **Yapılandır…:** IP'nin üretici penceresini açar. Hesaplanan değerler yazarken güncellenir (baud
+- **Yapılandır…:** IP'nin üretici penceresini açar (bloğun satırı, IP'nin başlık satırı ya da dosyalarından biri
+  seçiliyken; birden çok örnek varsa hangisi olduğu sorulur; çift tık ve sağ tık menüsü de açar). Hesaplanan değerler yazarken güncellenir (baud
   böleni, gerçek baud ve hata %, DE çevrimleri …); hata varsa Tamam kapalıdır.
 - **Blok ekle…:** adres haritasında olmayan bir bus master (ör. hexbus) için blok.
 - Address Map Editor'da örneğe sağ tık → *HDL bloğunu yapılandır*.
@@ -597,8 +598,8 @@ Register ve alan adları IP spec'inde vardır, çünkü port ve sinyal adları o
 satırlarında da yalnızca HDL spec'teki bilgiler bulunur; testbench IP'nin adresine bağlı değildir (üst adres
 bitlerinin yok sayıldığını sabit bir adresle dener).
 
-HDL spec'i görmek: Wrapper'ın ve Interconnect Configurator'ın **Spec** sekmesi, Register Map Editor'daki **Spec**
-penceresi (hepsi salt okunur); her üretimde çıktı klasörüne de yazılır. Komut satırı:
+HDL spec'i görmek: HDL Generator önizlemesinin **Spec** sekmesi (seçili slave ya da crossbar; *.hdlspec.json* olarak
+kaydedilebilir), Register Map Editor'daki **Spec** penceresi (hepsi salt okunur). Komut satırı:
 
 ```
 python -m axil_studio.core.axilgen --dump-spec proje.axproj.json   # projedeki tüm IP ve interconnect HDL spec'leri

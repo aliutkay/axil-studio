@@ -1461,5 +1461,12 @@
  "Configure the system's AXI4-Lite crossbars; the HDL Generator makes their HDL.": "Sistemin AXI4-Lite crossbar'larını yapılandır; HDL'lerini HDL Generator üretir.",
  "Crossbar configuration for every bus of the address map: masters, module names and port style, with slave ports and address decoding that follow the address map, system and crossbar block diagrams (PDF, draw.io); the HDL Generator writes the ZipCPU axilxbar wrappers.": "Adres haritasının her bus'ı için crossbar ayarları: master'lar, modül adları ve port stili; adres haritasını izleyen slave portları ve adres çözümleme, sistem ve crossbar blok diyagramları (PDF, draw.io); ZipCPU axilxbar wrapper'larını HDL Generator yazar.",
  "The crossbar wrappers are made and exported by the HDL Generator": "Crossbar wrapper'larını HDL Generator üretir ve export eder",
- "Show HDL (HDL Generator)": "HDL'i göster (HDL Generator)"
+ "Show HDL (HDL Generator)": "HDL'i göster (HDL Generator)",
+ "Configure {0}…": "{0} yapılandır…",
+ "Double-click: set up {0} in its generator application": "Çift tık: {0} bloğunu kendi üretici uygulamasında ayarla",
+ "HDL spec (read-only): the Verilog files of the selected slave or crossbar are made from this alone. Command line: python -m axil_studio.core.hdlspec <file> -o out": "HDL spec (salt okunur): seçili slave ya da crossbar'ın Verilog dosyaları yalnızca bundan üretilir. Komut satırı: python -m axil_studio.core.hdlspec <dosya> -o out",
+ "Interconnect settings…": "Interconnect ayarları…",
+ "Select a slave (register map) or a crossbar file to see its HDL spec.": "HDL spec'ini görmek için bir slave (register haritası) ya da crossbar dosyası seç.",
+ "Set up the selected IP's block in its own generator application (clock, baud rate, pins …); double-click a block does the same": "Seçili IP'nin bloğunu kendi üretici uygulamasında ayarla (saat, baud hızı, pinler …); bloğa çift tıklamak da aynısını yapar",
+ "Not saved yet": "Henüz kaydedilmedi"
 }

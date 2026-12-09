@@ -78,13 +78,19 @@ def note(text, help_text=None):
     return box
 
 
-def button(text, icon=None, variant=None, slot=None, tip=None):
+def _icon_token(b):
+    return "accent_text" if b.property("variant") == "primary" else (b.property("iconToken") or "text")
+
+
+def button(text, icon=None, variant=None, slot=None, tip=None, icon_token=None):
     b = QPushButton(text)
     if variant:
         b.setProperty("variant", variant)
+    if icon_token:
+        b.setProperty("iconToken", icon_token)
     if icon:
         b.setProperty("iconName", icon)
-        b.setIcon(icons.icon(icon, "accent_text" if variant == "primary" else "text", 16))
+        b.setIcon(icons.icon(icon, _icon_token(b), 16))
     if slot:
         b.clicked.connect(slot)
     if tip:
@@ -98,7 +104,7 @@ def refresh_icons(root: QWidget):
     for b in root.findChildren(QPushButton):
         name = b.property("iconName")
         if name:
-            b.setIcon(icons.icon(name, "accent_text" if b.property("variant") == "primary" else "text", 16))
+            b.setIcon(icons.icon(name, _icon_token(b), 16))
 
 
 def row_icon(name, hover_token):
@@ -268,7 +274,8 @@ class ToolHeader(ActionBar):
         super().__init__()
         self.icon_name = icon_name
         self.setProperty("flat", "true")         # full width with a line under it
-        self.lay.setContentsMargins(14, 6, 12, 6)
+        self.setFixedHeight(52)
+        self.lay.setContentsMargins(14, 0, 12, 0)
         self.tile = None
         if icon_name:
             self.tile = QLabel()
@@ -276,11 +283,19 @@ class ToolHeader(ActionBar):
             self.tile.setFixedSize(30, 30)
             self.tile.setAlignment(Qt.AlignmentFlag.AlignCenter)
             self.lay.addWidget(self.tile)
-            self.lay.addSpacing(6)
-        name = label(title, "cardTitle")
+            self.lay.addSpacing(8)
+        # name, and under it the project the tool works on (like a tool row on the start page)
+        names = QVBoxLayout()
+        names.setContentsMargins(0, 0, 0, 0)
+        names.setSpacing(0)
+        name = label(title, "barTitle")
         if tip:
             name.setToolTip(tip)
-        self.lay.addWidget(name)
+        names.addWidget(name)
+        self.context = label("", "barContext")
+        self.context.hide()
+        names.addWidget(self.context)
+        self.lay.addLayout(names)
         if version_label:
             self.lay.addSpacing(8)
             self.lay.addWidget(label(version_label, "muted"))
@@ -310,6 +325,12 @@ class ToolHeader(ActionBar):
         self._items = []                        # command buttons and separators, in order
         self.retint()
 
+    def set_context(self, text, tip=""):
+        """The line under the tool's name: the project it works on."""
+        self.context.setText(text)
+        self.context.setToolTip(tip)
+        self.context.setVisible(bool(text))
+
     def retint(self):
         if self.tile:
             self.tile.setPixmap(icons.pixmap(self.icon_name, 18, theme.manager().tokens["accent"]))
@@ -318,12 +339,12 @@ class ToolHeader(ActionBar):
     def _insert(self, w):
         self.cmds_lay.insertWidget(self.cmds_lay.count() - 1, w)     # before the stretch
         self._items.append(w)
-        QTimer.singleShot(0, self._fit)
+        QTimer.singleShot(0, self, self._fit)          # cancelled if the bar is gone
 
     def add(self, text, icon=None, slot=None, tip=None, enabled=True):
         if not self._items:
             self.sep()                          # a divider between the name and the first command
-        b = button(text, icon, None, slot, tip)
+        b = button(text, icon, None, slot, tip, icon_token="muted")
         b.setEnabled(enabled)
         self._insert(b)
         return b

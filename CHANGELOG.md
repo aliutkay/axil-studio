@@ -11,6 +11,16 @@ Geliştirme aşamaları: **early-alpha → alpha → beta → release**. AXIL St
 - Her sürüm için bu dosyaya bir bölüm eklenir ve `early-alpha-<hub sürümü>` etiketi atılır.
 - early-alpha boyunca eski dosya biçimleriyle geriye dönük uyumluluk yoktur; alpha'dan itibaren sağlanır.
 
+## early-alpha 0.1.55 — Üst bar; HDL Generator'da IP ayarları
+- **Üst bar** her araçta aynı: araç adının altında üzerinde çalışılan proje, sabit yükseklik, sade (gri) komut
+  ikonları; açılır kutularda ayrı ok kutusu yerine düz ok. Debug Bridge'in bağlantı kutusu bara oturur.
+- **HDL Generator**: IP'nin başlık satırı (ya da dosyalarından biri) seçiliyken *Yapılandır…* o IP'nin
+  bloklarını kendi üretici uygulamasında açar (birden çok örnekte hangisi olduğu sorulur); blok satırında
+  örnek adı ve üretici görünür; sağ tık menüsü (yapılandır, bloğu kaldır, register haritasını düzenle,
+  testbench, Interconnect ayarları, HDL spec kaydet). Wrapper'dan gelen iki özellik geri geldi:
+  *HDL Designer için paketli AXI wrapper* seçeneği (register haritasından üretilen slave'ler için, IP ile
+  saklanır) ve önizlemede **Spec** sekmesi (slave ya da crossbar'ın HDL spec'i, *.hdlspec.json* olarak kaydet).
+
 ## early-alpha 0.1.54 — Araçlar başlangıç sayfasının görünümünde
 - Araç sayfaları başlangıç sayfasıyla aynı sade, düz görünümde: beyaz zemin, pencere genişliğinde araç çubuğu
   (altında ince çizgi, kutu yok), daha küçük köşe yuvarlaklıkları, beyaz liste satırları ve ince çerçeveler.

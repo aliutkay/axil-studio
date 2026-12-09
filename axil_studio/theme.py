@@ -115,6 +115,8 @@ QLabel[role="subtitle"] {{ color: {muted}; font-size: 13px; }}
 QLabel[role="section"] {{ color: {muted}; font-size: 11px; font-weight: 600; letter-spacing: 0.5px; }}
 QLabel[role="muted"] {{ color: {muted}; }}
 QLabel[role="cardTitle"] {{ font-size: 14px; font-weight: 600; }}
+QLabel[role="barTitle"] {{ font-size: 14px; font-weight: 600; }}
+QLabel[role="barContext"] {{ color: {muted}; font-size: 11px; }}
 QLabel[role="mono"] {{ font-family: "{mono}"; }}
 QLabel[role="pill"] {{ border-radius: 9px; padding: 2px 9px; font-size: 11px; font-weight: 600;
     background: {surface2}; color: {muted}; border: 1px solid {border}; }}
@@ -168,7 +170,8 @@ QWidget[changed="true"] QCheckBox {{ background: transparent; border: none; }}
 QPushButton[variant="danger"], #ActionBar QPushButton[variant="danger"] {{ background: transparent; border: 1px solid {danger}; color: {danger}; }}
 QPushButton[variant="danger"]:hover, #ActionBar QPushButton[variant="danger"]:hover {{ background: {err_bg}; border-color: {danger}; }}
 QPushButton[variant="danger"]:disabled, #ActionBar QPushButton[variant="danger"]:disabled {{ border-style: dashed; color: {muted}; border-color: {border}; }}
-#ActionSep {{ background: {border}; min-width: 1px; max-width: 1px; margin: 6px 4px; }}
+#ActionSep {{ background: {border}; min-width: 1px; max-width: 1px; margin: 6px 6px; }}
+#ActionBar[flat="true"] QPushButton {{ padding: 5px 9px; border-radius: 5px; }}
 
 /* ---------------------------------------------------------------- cards */
 #Card {{ background: {surface}; border: 1px solid {border}; border-radius: 6px; }}
@@ -230,6 +233,10 @@ QComboBox QAbstractItemView {{
     background: {surface}; border: 1px solid {border}; selection-background-color: {selection};
     selection-color: {text}; padding: 4px;
 }}
+QComboBox {{ padding-right: 24px; }}
+QComboBox::drop-down {{ subcontrol-origin: padding; subcontrol-position: center right; width: 22px; border: none; }}
+QComboBox::down-arrow {{ image: url("{branch_open}"); width: 12px; height: 12px; }}
+QComboBox::down-arrow:disabled {{ image: none; }}
 QCheckBox {{ spacing: 7px; }}
 
 /* ---------------------------------------------------------------- views */

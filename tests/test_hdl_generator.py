@@ -187,3 +187,39 @@ def test_window_runs(qapp, tmp_path):
     assert rc == 0 and json.loads(fout.read_text())["params"]["NOUT"] == 12
     sys.path.remove(os.path.join(ROOT, "generators", "axilgpio"))
     sys.modules.pop("gen", None)
+
+
+def test_tool_page_ip_settings(qapp, no_dialogs):
+    """An IP's header row stands for its blocks (Configure / right-click), a slave made from a
+    register map keeps the packed-wrapper option and shows its HDL spec."""
+    from axil_studio.project import ProjectContext
+    from axil_studio.tools.hdl_generator import HdlGeneratorPage
+
+    def tops(page):
+        return {page.tree.topLevelItem(i).text(0): page.tree.topLevelItem(i)
+                for i in range(page.tree.topLevelItemCount())}
+
+    def files(page, group):
+        top = tops(page)[group]
+        return [top.child(k).text(0) for k in range(top.childCount())]
+    ctx = ProjectContext(qapp)
+    ctx.project = Project.load(RS485)
+    page = HdlGeneratorPage(ctx)
+    page.tree.setCurrentItem(tops(page)["ip/axiluart_phy/"])
+    assert page.config_targets() == ["UART1", "UART2"] and page.cfg_btn.isEnabled()
+    assert {"Configure UART1…", "Configure UART2…"} <= {a.text() for a in page.context_menu().actions()}
+    page.deleteLater()
+
+    ctx.project = Project.load(os.path.join(ROOT, "examples", "gpio_demo.axproj.json"))
+    gpio = ctx.project.get_ip("GPIO")
+    gpio.sources, gpio.hdl_gen = [], ""             # its slave is generated from the register map
+    page = HdlGeneratorPage(ctx)
+    page.tree.setCurrentItem(tops(page)["ip/GPIO/"])
+    assert page.slave_ip() is gpio and not page.packed_cb.isHidden() and page.packed_cb.isChecked()
+    assert "GPIO_pk.v" in files(page, "ip/GPIO/")
+    assert "Edit register map" in {a.text() for a in page.context_menu().actions()}
+    page.pv_tabs.setCurrentWidget(page.spec_view)
+    assert '"axil-ip-hdlspec"' in page.spec_view.text.toPlainText()
+    page.packed_cb.setChecked(False)
+    assert gpio.regspec["packed"] is False
+    assert "GPIO_pk.v" not in files(page, "ip/GPIO/") and "GPIO.v" in files(page, "ip/GPIO/")

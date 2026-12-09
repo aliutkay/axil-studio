@@ -20,17 +20,19 @@ import shutil
 import subprocess
 import tempfile
 
-from PySide6.QtCore import QProcess, QProcessEnvironment, Qt
+from PySide6.QtCore import QPoint, QProcess, QProcessEnvironment, Qt
 from PySide6.QtGui import QColor
-from PySide6.QtWidgets import (QApplication, QDialog, QDialogButtonBox, QFileDialog, QFormLayout, QHeaderView,
-                               QInputDialog, QLabel, QLineEdit, QMessageBox, QPlainTextEdit, QSplitter,
-                               QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget)
+from PySide6.QtWidgets import (QApplication, QCheckBox, QDialog, QDialogButtonBox, QFileDialog, QFormLayout,
+                               QHBoxLayout, QHeaderView, QInputDialog, QLabel, QLineEdit, QMenu, QMessageBox,
+                               QPlainTextEdit, QSplitter, QTabWidget, QTreeWidget, QTreeWidgetItem, QVBoxLayout,
+                               QWidget)
 
 from axil_studio import ROOT, APP_NAME, theme, ui, version_text
 from axil_studio.core import axilgen as G
 from axil_studio.core import axilpack
 from axil_studio.core import export as E
 from axil_studio.core import generators as GN
+from axil_studio.core import hdlspec as H
 from axil_studio.i18n import language, tr
 from axil_studio.tools.base import ToolPage
 
@@ -58,7 +60,8 @@ class HdlGeneratorPage(ToolPage):
         self.has_iverilog = bool(shutil.which("iverilog"))
         bar = self.header
         self.cfg_btn = bar.add(tr("Configure…"), "edit", self.configure_selected,
-                               tr("Open the block's generator application"))
+                               tr("Set up the selected IP's block in its own generator application "
+                                  "(clock, baud rate, pins …); double-click a block does the same"))
         bar.add(tr("Add block…"), "plus", self.add_block,
                 tr("A block that is not in the address map (e.g. the hexbus Debug Bridge)"))
         self.rm_btn = bar.add(tr("Remove block"), "trash", self.remove_block, tr("Only blocks added by hand"))
@@ -89,7 +92,9 @@ class HdlGeneratorPage(ToolPage):
             h.setSectionResizeMode(i, QHeaderView.ResizeMode.ResizeToContents)
         h.setStretchLastSection(True)
         self.tree.itemSelectionChanged.connect(self._selection_changed)
-        self.tree.itemDoubleClicked.connect(lambda *_: self.configure_selected())
+        self.tree.itemDoubleClicked.connect(self._double_clicked)
+        self.tree.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+        self.tree.customContextMenuRequested.connect(self._tree_menu)
         ll.addWidget(self.tree, 1)
         self.notes = QLabel()
         self.notes.setWordWrap(True)
@@ -103,14 +108,30 @@ class HdlGeneratorPage(ToolPage):
         rl = QVBoxLayout(right)
         rl.setContentsMargins(0, 0, 0, 0)
         rl.setSpacing(6)
+        top = QHBoxLayout()
         self.pv_title = ui.label("", "mono")
         self.pv_title.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
-        rl.addWidget(self.pv_title)
+        top.addWidget(self.pv_title, 1)
+        self._loading = False
+        self.packed_cb = QCheckBox(tr("Packed AXI wrapper for HDL Designer"))
+        self.packed_cb.setToolTip(tr("Besides the IP with S_AXI_* ports, also generates a block with packed\nSLAVE_AXI_REQ / SLAVE_AXI_RSP ports (<module>_pk.v) for HDL Designer."))
+        self.packed_cb.toggled.connect(self._packed_changed)
+        self.packed_cb.hide()
+        top.addWidget(self.packed_cb)
+        rl.addLayout(top)
+        self.pv_tabs = QTabWidget()
+        self.pv_tabs.setDocumentMode(True)
         self.preview = QPlainTextEdit()
         self.preview.setReadOnly(True)
         self.preview.setLineWrapMode(QPlainTextEdit.LineWrapMode.NoWrap)
         self.preview.setFont(theme.mono_font())
-        rl.addWidget(self.preview, 1)
+        self.pv_tabs.addTab(self.preview, tr("File"))
+        self.spec_view = ui.SpecView(
+            tr("HDL spec (read-only): the Verilog files of the selected slave or crossbar are made from this alone. Command line: python -m axil_studio.core.hdlspec <file> -o out"),
+            self.save_hdlspec, tr("Save (.hdlspec.json)…"), tr("Write the HDL spec to a file"))
+        self.pv_tabs.addTab(self.spec_view, "Spec")
+        self.pv_tabs.currentChanged.connect(lambda *_: self._refresh_spec())
+        rl.addWidget(self.pv_tabs, 1)
         split.addWidget(right)
         split.setSizes([520, 680])
         self.body.addWidget(split, 1)
@@ -143,6 +164,7 @@ class HdlGeneratorPage(ToolPage):
         states = E.status(pl, out) if out and os.path.isdir(out) else {}
         stored = (self.proj.hdl_gen or {}).get("blocks", {})
         free = {n for n, _, k in GN.rows(self.proj) if k == "block"}
+        gids = {n: g for n, g, _ in GN.rows(self.proj)}
         groups = {}
         for g in pl.groups:
             top = QTreeWidgetItem([f"ip/{g}/", self._group_text(g, free), "", ""])
@@ -156,15 +178,21 @@ class HdlGeneratorPage(ToolPage):
         muted = QColor(theme.manager().tokens["muted"])
         for it in pl.items:
             settings = ""
+            kind = KIND_TEXT.get(it.kind, it.kind)
             if it.kind == "block":
                 e = stored.get(it.owner, {})
                 settings = e.get("summary") or tr("defaults (not configured yet)")
+                gen = self.gens.get(gids.get(it.owner, ""))
+                kind = f"{it.owner} · " + (gen.label(language()) if gen else kind)
             elif it.kind == "source":
                 settings = it.entry
-            row = QTreeWidgetItem([it.name, KIND_TEXT.get(it.kind, it.kind), STATE_TEXT.get(states.get(it.rel), ""),
-                                   settings])
+            row = QTreeWidgetItem([it.name, kind, STATE_TEXT.get(states.get(it.rel), ""), settings])
             row.setData(0, ROLE, ("file", it.rel))
             row.setToolTip(0, it.rel)
+            if it.kind == "block":
+                tip = tr("Double-click: set up {0} in its generator application").format(it.owner)
+                for c in (1, 3):
+                    row.setToolTip(c, tip)
             if it.kind == "source":
                 row.setToolTip(3, it.src)
                 for c in (1, 3):
@@ -226,12 +254,107 @@ class HdlGeneratorPage(ToolPage):
         name = self.selected_name()
         return next((r for r in GN.rows(self.proj) if r[0] == name), None) if name else None
 
+    def _sel_group(self):
+        it = self.tree.currentItem()
+        d = it.data(0, ROLE) if it else None
+        if not d:
+            return None
+        if d[0] == "group":
+            return d[1]
+        f = self._plan.find(d[1]) if d[0] == "file" else None
+        return f.group if f is not None else None
+
+    def config_targets(self):
+        """Generator blocks the selection stands for: the selected block, or every block of the
+        selected IP's group (its header row or any of its files)."""
+        f = self._selected_item()
+        if f is not None and f.kind == "block":
+            return [f.owner]
+        g = self._sel_group()
+        if g is None or g == E.COMMON:
+            return []
+        return [it.owner for it in self._plan.items if it.kind == "block" and it.group == g]
+
+    def slave_ip(self):
+        """The project IP whose slave (made from its register map) the selection belongs to."""
+        f = self._selected_item()
+        if f is not None and f.kind == "slave":
+            name = f.owner
+        else:
+            g = self._sel_group()
+            name = g if g and g != E.COMMON and any(it.kind == "slave" and it.group == g
+                                                    for it in self._plan.items) else None
+        return self.proj.get_ip(name) if name else None
+
+    def spec_data(self):
+        """HDL spec of the selected slave or crossbar (what its Verilog is made from), or None."""
+        try:
+            ip = self.slave_ip()
+            if ip is not None:
+                return H.ip_hdlspec(G.spec_from_ipblock(ip))
+            f = self._selected_item()
+            mod = f.owner if f is not None and f.kind == "xbar" else None
+            if mod or self._sel_group() == E.XBAR_GROUP:
+                specs = [x for x in H.project_xbar_specs(self.proj) if x.slaves]
+                x = next((x for x in specs if x.module == mod), specs[0] if specs else None)
+                return H.xbar_hdlspec(x) if x is not None else None
+        except (G.SpecError, H.HdlSpecError, ValueError):
+            return None
+        return None
+
+    def _refresh_spec(self):
+        if self.pv_tabs.currentWidget() is not self.spec_view:
+            return
+        data = self.spec_data()
+        self.spec_view.set_data(data if data is not None else
+                                tr("Select a slave (register map) or a crossbar file to see its HDL spec."))
+
+    def save_hdlspec(self):
+        d = self.spec_data()
+        if d is None:
+            return
+        path, _ = QFileDialog.getSaveFileName(self, "HDL spec", os.path.join(self.outdir() or ROOT, H.file_name(d)),
+                                              "HDL spec (*.hdlspec.json);;JSON (*.json)")
+        if not path:
+            return
+        try:
+            H.save(d, path)
+        except OSError as exc:
+            return self.error(tr("Could not save"), exc)
+        self.status(tr("Saved: {0}").format(path))
+
+    def _packed_changed(self, on):
+        if self._loading:
+            return
+        ip = self.slave_ip()
+        if ip is None:
+            return
+        spec = G.spec_from_ipblock(ip)
+        if spec.packed == on:
+            return
+        spec.packed = on                # kept with the IP definition, as the Register Map Editor stores it
+        ip.regspec = dict(ip.regspec, packed=on) if ip.regspec else spec.to_dict()
+        self.ctx.mark_modified(self.tool_id)
+        self.refresh()
+
     def _selection_changed(self):
         row = self._block_row()
-        self.cfg_btn.setEnabled(bool(row and row[1] in self.gens))
+        targets = [n for n in self.config_targets()
+                   if (next((r for r in GN.rows(self.proj) if r[0] == n), (0, None))[1] in self.gens)]
+        self.cfg_btn.setEnabled(bool(targets))
         self.rm_btn.setEnabled(bool(row and row[2] == "block"))
         f = self._selected_item()
         self.tb_btn.setEnabled(self.has_iverilog and f is not None and f.kind == "slave")
+        ip = self.slave_ip()
+        self.packed_cb.setVisible(ip is not None)
+        if ip is not None:
+            self._loading = True
+            try:
+                self.packed_cb.setChecked(G.spec_from_ipblock(ip).packed)
+            except (G.SpecError, ValueError):
+                pass
+            self._loading = False
+        self._refresh_spec()
         if f is None:
             self.pv_title.setText("")
             self.preview.setPlainText("")
@@ -336,9 +459,56 @@ class HdlGeneratorPage(ToolPage):
 
     # ------------------------------------------------------------ configure (the generator's window)
     def configure_selected(self):
-        name = self.selected_name()
-        if name:
-            self.configure(name)
+        names = self.config_targets()
+        if len(names) == 1:
+            self.configure(names[0])
+        elif names:                     # an IP with several instances: choose one
+            m = QMenu(self)
+            for n in names:
+                m.addAction(tr("Configure {0}…").format(n), lambda n=n: self.configure(n))
+            m.exec(self.cfg_btn.mapToGlobal(QPoint(0, self.cfg_btn.height())))
+
+    def _double_clicked(self, item, _col):
+        d = item.data(0, ROLE)
+        f = self._plan.find(d[1]) if d and d[0] == "file" else None
+        if f is not None and f.kind == "block":
+            self.configure(f.owner)
+
+    def _tree_menu(self, pos):
+        it = self.tree.itemAt(pos)
+        if it is None:
+            return
+        self.tree.setCurrentItem(it)
+        m = self.context_menu()
+        if not m.isEmpty():
+            m.exec(self.tree.viewport().mapToGlobal(pos))
+
+    def context_menu(self):
+        """Commands for the selected row (right-click)."""
+        m = QMenu(self)
+        for n in self.config_targets():
+            row = next((r for r in GN.rows(self.proj) if r[0] == n), None)
+            a = m.addAction(tr("Configure {0}…").format(n), lambda n=n: self.configure(n))
+            a.setEnabled(bool(row and row[1] in self.gens))
+        if self.rm_btn.isEnabled():
+            m.addAction(tr("Remove block"), self.remove_block)
+        ip = self.slave_ip()
+        if ip is not None:
+            if not m.isEmpty():
+                m.addSeparator()
+            a = m.addAction(self.packed_cb.text(), lambda: self.packed_cb.setChecked(not self.packed_cb.isChecked()))
+            a.setCheckable(True)
+            a.setChecked(self.packed_cb.isChecked())
+            m.addAction(tr("Edit register map"), lambda: self.edit_register_map(ip.name))
+            if self.tb_btn.isEnabled():
+                m.addAction(tr("Run testbench"), self.run_testbench)
+        if self._sel_group() == E.XBAR_GROUP:
+            if not m.isEmpty():
+                m.addSeparator()
+            m.addAction(tr("Interconnect settings…"), lambda: self.open_tool("interconnect"))
+        if self.spec_data() is not None:
+            m.addAction(tr("Save (.hdlspec.json)…"), self.save_hdlspec)
+        return m
 
     def configure(self, name):
         row = next((r for r in GN.rows(self.proj) if r[0] == name), None)
