@@ -65,6 +65,10 @@ def apply(app, theme=None):
     if theme and theme.get("tokens"):
         _tokens = dict(FALLBACK, **theme["tokens"])
     t = _tokens
+    dark = QColor(t['bg']).lightness() < 128
+    edge = QColor(t['border']).darker(108 if dark else 118).name()     # button border: a step stronger
+    top = QColor(t['surface']).lighter(112).name() if dark else t['surface']
+    low = QColor(t['surface2']).name()
     app.setStyleSheet(f"""
 QWidget {{ color: {t['text']}; }}
 QWidget#Page, QDialog {{ background: {t['bg']}; }}
@@ -79,15 +83,41 @@ QLabel[role="pill"][state="ok"] {{ color: {t['success']}; border-color: {t['succ
 QLabel[role="pill"][state="err"] {{ color: {t['danger']}; border-color: {t['danger']}; }}
 QLabel[role="pill"][state="warn"] {{ color: {t['warning']}; border-color: {t['warning']}; }}
 QLabel[role="pill"][state="accent"] {{ color: {t['accent']}; border-color: {t['accent']}; }}
-QPushButton {{ background: {t['surface']}; border: 1px solid {t['border']}; border-radius: 6px; padding: 5px 12px; }}
-QPushButton:hover {{ background: {t['hover']}; }}
-QPushButton:disabled {{ color: {t['muted']}; }}
+QPushButton {{ background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 {top}, stop:1 {low});
+    border: 1px solid {edge}; border-radius: 5px; padding: 5px 12px; font-weight: 500; }}
+QPushButton:hover {{ background: {t['hover']}; border-color: {t['muted']}; }}
+QPushButton:pressed {{ background: {t['selection']}; }}
+QPushButton:disabled {{ color: {t['muted']}; background: {t['surface2']}; border-color: {t['border']}; }}
+QPushButton[variant="go"] {{ background: {t['success']}; color: white; border-color: {t['success']}; font-weight: 600; }}
+QPushButton[variant="go"]:hover {{ background: {QColor(t['success']).lighter(115).name()}; }}
+QPushButton[variant="warn"] {{ background: {t['warning']}; color: #1A1A1A; border-color: {t['warning']}; font-weight: 600; }}
+QPushButton[variant="warn"]:hover {{ background: {QColor(t['warning']).lighter(112).name()}; }}
+QPushButton[variant="dangerText"] {{ color: {t['danger']}; }}
+QPushButton[variant="dangerText"]:hover {{ border-color: {t['danger']}; }}
+QPushButton[variant="dangerText"]:disabled {{ color: {t['muted']}; }}
 QPushButton[variant="primary"] {{ background: {t['primary']}; color: {t['accent_text']}; border-color: {t['primary']};
     font-weight: 600; }}
 QPushButton[variant="primary"]:hover {{ background: {t['primary_hover']}; }}
 QPushButton[variant="primary"]:disabled {{ background: {t['border']}; border-color: {t['border']}; }}
-QPushButton[variant="ghost"] {{ background: transparent; }}
-QPushButton[variant="ghost"]:hover {{ background: {t['hover']}; }}
+QPushButton[variant="ghost"] {{ background: transparent; border-color: transparent; }}
+QPushButton[variant="ghost"]:hover {{ background: {t['hover']}; border-color: {t['border']}; }}
+QFrame#Toolbar {{ background: {t['surface']}; border-bottom: 1px solid {t['border']}; }}
+QFrame#Toolbar QLabel[role="title"] {{ font-size: 13px; }}
+QPushButton[view] {{ background: transparent; border: 1px solid transparent; border-radius: 5px; padding: 5px 12px;
+    color: {t['muted']}; font-weight: 500; }}
+QPushButton[view]:hover {{ background: {t['hover']}; }}
+QPushButton[view]:checked {{ background: {t['accent_soft']}; color: {t['accent']}; font-weight: 600; }}
+QPushButton[tab] {{ background: transparent; border: none; border-bottom: 2px solid transparent; border-radius: 0;
+    padding: 6px 2px; margin-right: 12px; color: {t['muted']}; }}
+QPushButton[tab]:hover {{ color: {t['text']}; }}
+QPushButton[tab]:checked {{ color: {t['accent']}; border-bottom-color: {t['accent']}; font-weight: 600; }}
+QFrame#StatusBar {{ background: {t['accent']}; }}
+QFrame#StatusBar QLabel {{ color: {t['accent_text']}; font-size: 11px; }}
+QFrame#StatusBar QLabel[state="ok"] {{ font-weight: 600; }}
+QFrame#StatusBar QLabel[state="warn"], QFrame#StatusBar QLabel[state="err"] {{ color: #FFD27A; font-weight: 600; }}
+QFrame#StatusBar QLabel[state="accent"] {{ font-weight: 700; }}
+QFrame#PanelHead {{ background: {t['surface']}; border-bottom: 1px solid {t['border']}; }}
+QLabel[role="section"] {{ color: {t['muted']}; font-size: 10px; font-weight: 700; letter-spacing: 1px; }}
 QLineEdit, QPlainTextEdit {{ background: {t['input']}; border: 1px solid {t['border']};
     border-radius: 6px; padding: 3px 6px; selection-background-color: {t['selection']}; selection-color: {t['text']}; }}
 QComboBox QAbstractItemView {{ background: {t['surface']}; selection-background-color: {t['selection']}; }}
@@ -167,6 +197,16 @@ class Pill(QLabel):
         super().__init__(text)
         self.setProperty("role", "pill")
         self.set(text, state)
+
+    def set(self, text, state=""):
+        self.setText(text)
+        self.setProperty("state", state)
+        self.setVisible(bool(text))
+        repolish(self)
+
+
+class StatusItem(QLabel):
+    """A field of the status bar: text and a state (ok, warn, err, accent) for its look."""
 
     def set(self, text, state=""):
         self.setText(text)

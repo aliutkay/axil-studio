@@ -1192,6 +1192,7 @@ def generate(ws, pmap=None, syms=None):
 # ---------------------------------------------------------------- palette
 MODES = {"all": None, "write": ("p_write", "p_writef", "p_setf"), "read": ("p_read", "p_readd", "p_getf"),
          "fields": ("p_setf", "p_getf", "p_waitf", "p_iff")}
+MODE_TITLES = [("all", "All"), ("write", "Write"), ("read", "Read"), ("fields", "Fields")]
 
 
 def project_blocks(pmap, inst_name=None, reg=None, mode="all"):
@@ -1237,17 +1238,17 @@ def project_blocks(pmap, inst_name=None, reg=None, mode="all"):
     return items
 
 
+def category_blocks(cat, pmap, inst_name=None, reg=None, mode="all"):
+    """The palette items of one category (project: the blocks of one IP, project_blocks)."""
+    if cat == "project":
+        return project_blocks(pmap, inst_name, reg, mode)
+    return [Block(k) for k in PALETTE_ORDER if SPECS[k].cat == cat and not k.startswith("p_")]
+
+
 def palette(pmap, inst_name=None, reg=None, mode="all"):
     """[(category, [Block | header])]: the blocks of the palette; the project category holds
     the blocks of one IP (project_blocks)."""
-    out = []
-    for cat, _title, _col in CATEGORIES:
-        if cat == "project":
-            items = project_blocks(pmap, inst_name, reg, mode)
-        else:
-            items = [Block(k) for k in PALETTE_ORDER if SPECS[k].cat == cat and not k.startswith("p_")]
-        out.append((cat, items))
-    return out
+    return [(cat, category_blocks(cat, pmap, inst_name, reg, mode)) for cat, _title, _col in CATEGORIES]
 
 
 def starter_workspace():

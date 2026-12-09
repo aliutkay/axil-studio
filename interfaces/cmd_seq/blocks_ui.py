@@ -54,7 +54,9 @@ from PySide6.QtWidgets import (
     QMessageBox,
     QPlainTextEdit,
     QPushButton,
+    QSizePolicy,
     QSplitter,
+    QStyledItemDelegate,
     QToolButton,
     QVBoxLayout,
     QWidget,
@@ -273,6 +275,7 @@ class BlockItem(QGraphicsItem):
         self.path = block_path(block, geo)
         self.color = QColor("#A3ACB9" if B.is_off(block) else B.CAT_COLOR.get(block.spec.cat, "#888888"))
         self.active = False
+        self.tag = ""
         self.error = ""
         self.selected = False
         tip = tr(block.spec.tip) if block.spec.tip else ""
@@ -281,7 +284,7 @@ class BlockItem(QGraphicsItem):
         self.setToolTip(tip)
 
     def boundingRect(self):
-        return self.path.boundingRect().adjusted(-4, -4, 4, 4)
+        return self.path.boundingRect().adjusted(-4, -4, 4 + (110 if self.tag else 0), 4)
 
     def shape(self):
         return self.path
@@ -305,6 +308,19 @@ class BlockItem(QGraphicsItem):
         else:
             painter.setPen(QPen(dark, 1))
         painter.drawPath(self.path)
+        if self.active and self.tag:
+            tf = QFont(self.font)
+            tf.setPointSizeF(self.font.pointSizeF() * 0.8)
+            painter.setFont(tf)
+            w = QFontMetricsF(tf).horizontalAdvance(self.tag) + 12
+            top = self.geo.rows[0][0] if self.geo.rows else 0
+            h0 = self.geo.rows[0][1] if self.geo.rows else 24
+            r = QRectF(self.path.boundingRect().right() + 8, top + h0 / 2 - 9, w, 18)
+            painter.setPen(QPen(QColor("#E0B400"), 1))
+            painter.setBrush(QColor("#FFF3BF"))
+            painter.drawRoundedRect(r, 3, 3)
+            painter.setPen(QColor("#6B4F00"))
+            painter.drawText(r, Qt.AlignmentFlag.AlignCenter, self.tag)
         painter.setFont(self.font)
         small = QFont(self.font)
         small.setPointSizeF(self.font.pointSizeF() * 0.8)
@@ -425,6 +441,7 @@ class Canvas(QGraphicsView):
         self.selected = None               # the block clicked last
         self.sel = set()                   # every selected block
         self.active = None
+        self.active_tag = ""
         self.errors = {}
         self._press = None
         self._pan = None
@@ -477,6 +494,9 @@ class Canvas(QGraphicsView):
         for bid, it in self.items_.items():
             it.selected = bid in self.sel
             it.active = bid == self.active
+            if it.active and self.active_tag:
+                it.prepareGeometryChange()
+                it.tag = self.active_tag
             if bid in self.errors:
                 it.set_error(self.errors[bid])
         r = self.scene_.itemsBoundingRect().adjusted(-400, -300, 1200, 900).united(QRectF(-200, -200, 1800, 1400))
@@ -498,15 +518,23 @@ class Canvas(QGraphicsView):
                 x += step
             y += step
 
-    def set_active(self, bid):
-        if bid == self.active:
+    def set_active(self, bid, tag="", follow=False):
+        """The block of the instruction at the PC: a yellow outline and a tag (PC 5); `follow`
+        scrolls it into view."""
+        if bid == self.active and tag == self.active_tag:
             return
+        self.active_tag = tag
         for k in (self.active, bid):
             it = self.items_.get(k)
             if it:
+                it.prepareGeometryChange()
                 it.active = k == bid
+                it.tag = tag if k == bid else ""
                 it.update()
+        moved = bid != self.active
         self.active = bid
+        if follow and moved and bid in self.items_:
+            self.ensureVisible(self.items_[bid], 60, 60)
 
     def set_errors(self, errs):
         self.errors = dict(errs)
@@ -1082,11 +1110,13 @@ class Palette(QGraphicsView):
         self.groups = []
         self.folded = set()
         self.pal = []
+        self.titles = True
+        self.empty = ""
 
-    def fill(self, pal, empty=""):
+    def fill(self, pal, empty="", titles=True):
         """pal: [(category, items)] (blocks.palette); a register row ("sub", text, tip, name)
-        folds its blocks in and out when clicked."""
-        self.pal = pal
+        folds its blocks in and out when clicked. `titles`: a heading over each category."""
+        self.pal, self.empty, self.titles = pal, empty, titles
         self.scene_.clear()
         self.sections, self.items_, self.groups = {}, [], []
         layout = Layout(QFontMetricsF(self.font_))
@@ -1097,12 +1127,13 @@ class Palette(QGraphicsView):
         muted = look.color("muted")
         for cat, items in pal:
             self.sections[cat] = y
-            t = QGraphicsSimpleTextItem(tr(titles[cat]))
-            t.setFont(hf)
-            t.setBrush(look.color("text"))
-            t.setPos(12, y)
-            self.scene_.addItem(t)
-            y += 30
+            if self.titles:
+                t = QGraphicsSimpleTextItem(tr(titles[cat]))
+                t.setFont(hf)
+                t.setBrush(look.color("text"))
+                t.setPos(12, y)
+                self.scene_.addItem(t)
+                y += 30
             folded = False
             for item in items:
                 if isinstance(item, tuple):
@@ -1152,7 +1183,7 @@ class Palette(QGraphicsView):
         else:
             self.folded.discard(key)
         v = self.verticalScrollBar().value()
-        self.fill(self.pal)
+        self.fill(self.pal, self.empty, self.titles)
         self.verticalScrollBar().setValue(v)
 
     def drawBackground(self, painter, rect):
@@ -1199,6 +1230,27 @@ class Palette(QGraphicsView):
             e.accept()
         else:
             e.ignore()
+
+
+COUNT_ROLE = Qt.ItemDataRole.UserRole + 1
+
+
+def count_blocks(items):
+    return sum(1 for it in items if not isinstance(it, tuple))
+
+
+class CountDelegate(QStyledItemDelegate):
+    """A rail row with its number of blocks on the right."""
+
+    def paint(self, painter, opt, index):
+        super().paint(painter, opt, index)
+        n = index.data(COUNT_ROLE)
+        if n:
+            painter.save()
+            painter.setPen(look.color("muted"))
+            painter.drawText(QRectF(opt.rect).adjusted(0, 0, -8, 0),
+                             Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignRight, n)
+            painter.restore()
 
 
 def menu_button(text, menu):
@@ -1282,18 +1334,16 @@ class BlocksTab(QWidget):
         self.modified = False
         self.prog = None
         self.asm_ok = False
-        self.inst = None                   # IP whose blocks the palette shows
-
-        self.reg = None                    # register whose blocks the palette shows (None: all)
-        self.mode = "all"
+        self.inst = None                   # IP whose blocks the Project category shows
+        self.mode = "all"                  # its kind of blocks (blocks.MODES)
 
         lay = QVBoxLayout(self)
         lay.setContentsMargins(12, 12, 12, 12)
         self.io_buttons = []
-        self.btn_send = look.button(tr("Send to editor"), None, lambda: self.to_program.emit(False),
-                                    tr("Put the generated program into the Program tab and assemble it"))
-        self.btn_run = look.button(tr("Load and run"), "primary", lambda: self.to_program.emit(True),
-                                   tr("Generate, assemble, load into I-mem and run"))
+        self.btn_send = look.button(tr("Send to Code") + "  →", None, lambda: self.to_program.emit(False),
+                                    tr("Open these blocks as text in the Code view and assemble them"))
+        self.btn_run = look.button(tr("Load & Run").replace("&", "&&"), "primary", lambda: self.to_program.emit(True),
+                                   tr("Write the code into the device and start it"))
         self.io_buttons.append(self.btn_run)
         self.file_lbl = look.label("", "muted")
         self.canvas = Canvas(self)
@@ -1326,14 +1376,12 @@ class BlocksTab(QWidget):
         lay.addLayout(look.hline(
             menu_button(tr("File"), file_menu), menu_button(tr("Edit"), edit_menu), 4,
             icon_button("↶", self.undo, tr("Undo (Ctrl+Z)")), icon_button("↷", self.redo, tr("Redo (Ctrl+Shift+Z)")),
-            12, look.button(tr("Program → blocks"), "ghost", self.want_program.emit,
-                            tr("Turn the program of the Program tab into blocks")),
             "stretch", self.file_lbl, 8, self.btn_send, self.btn_run, stretch=False))
 
         split = QSplitter(Qt.Orientation.Horizontal)
         self.cats = QListWidget()
         self.cats.setObjectName("Rail")
-        self.cats.setFixedWidth(128)
+        self.cats.setFixedWidth(150)
         self.cats.setSpacing(1)
         self.palette = Palette(self.canvas)
         self.palette.setMinimumWidth(250)
@@ -1341,50 +1389,56 @@ class BlocksTab(QWidget):
         self.cats.itemClicked.connect(self._category_clicked)
         split.addWidget(self.cats)
 
+        self.cat = "project"               # the category the palette shows
         side = QWidget()
         sl = QVBoxLayout(side)
         sl.setContentsMargins(0, 0, 0, 0)
         sl.setSpacing(6)
-        self.ip_box = QComboBox()
-        self.ip_box.setToolTip(tr("IP whose register blocks are shown"))
-        self.ip_box.activated.connect(lambda _i: self.show_ip(self.ip_box.currentData()))
-        self.reg_box = QComboBox()
-        self.reg_box.setToolTip(tr("Register"))
-        self.reg_box.activated.connect(lambda _i: self.show_register(self.reg_box.currentData()))
         self.search = QLineEdit()
-        self.search.setPlaceholderText(tr("Search blocks, registers, fields"))
+        self.search.setPlaceholderText(tr("Search all blocks, registers, fields"))
         self.search.setClearButtonEnabled(True)
         self._search_timer = QTimer(self)
         self._search_timer.setSingleShot(True)
         self._search_timer.setInterval(150)
         self._search_timer.timeout.connect(self.refill)
         self.search.textChanged.connect(lambda _t: self._search_timer.start())
-        seg = QHBoxLayout()
-        seg.setSpacing(0)
+        sl.addWidget(self.search)
+        # IP and kind of block: only for the Project category
+        self.proj_box = QWidget()
+        pl = QVBoxLayout(self.proj_box)
+        pl.setContentsMargins(0, 2, 0, 0)
+        pl.setSpacing(4)
+        self.ip_box = QComboBox()
+        self.ip_box.setToolTip(tr("IP whose register blocks are shown"))
+        self.ip_box.activated.connect(lambda _i: self.show_ip(self.ip_box.currentData()))
+        self.ip_base = look.label("", "muted")
+        self.ip_base.setFont(look.mono_font(-1))
+        pl.addLayout(look.hline(look.label(tr("IP"), "section"), self.ip_box, self.ip_base, stretch=False))
+        self.ip_box.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        tabs = QHBoxLayout()
+        tabs.setSpacing(0)
         self.mode_group = QButtonGroup(self)
-        for i, (mode, text) in enumerate((("all", tr("All")), ("write", tr("Write")), ("read", tr("Read")),
-                                           ("fields", tr("Fields")))):
-            b = QPushButton(text)
+        self.mode_btns = {}
+        for mode, text in B.MODE_TITLES:
+            b = QPushButton(tr(text))
             b.setCheckable(True)
             b.setChecked(mode == "all")
-            b.setProperty("seg", "first" if i == 0 else "last" if i == 3 else "mid")
+            b.setProperty("tab", mode)
             b.setCursor(Qt.CursorShape.PointingHandCursor)
             b.clicked.connect(lambda _c=False, m=mode: self.set_mode(m))
             self.mode_group.addButton(b)
-            seg.addWidget(b)
-        grid = QHBoxLayout()
-        grid.addWidget(self.ip_box, 1)
-        grid.addWidget(self.reg_box, 1)
-        sl.addLayout(grid)
-        sl.addWidget(self.search)
-        sl.addLayout(seg)
+            self.mode_btns[mode] = b
+            tabs.addWidget(b)
+        tabs.addStretch(1)
+        pl.addLayout(tabs)
+        sl.addWidget(self.proj_box)
         sl.addWidget(self.palette, 1)
         split.addWidget(side)
         split.addWidget(self.canvas)
         right = QWidget()
         rl = QVBoxLayout(right)
         rl.setContentsMargins(0, 0, 0, 0)
-        rl.addWidget(look.label(tr("Assembly"), "cardTitle"))
+        rl.addWidget(look.label(tr("Code preview"), "cardTitle"))
         self.code = QPlainTextEdit()
         self.code.setReadOnly(True)
         self.code.setFont(look.mono_font(-1))
@@ -1398,7 +1452,7 @@ class BlocksTab(QWidget):
         rl.addWidget(self.err_list)
         split.addWidget(right)
         split.setStretchFactor(2, 1)
-        split.setSizes([128, 330, 620, 300])
+        split.setSizes([150, 330, 600, 300])
         lay.addWidget(split, 1)
         self.toast = QLabel(self.canvas.viewport())
         self.toast.setObjectName("Toast")
@@ -1415,7 +1469,7 @@ class BlocksTab(QWidget):
             sc.setContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
         self.history, self.hpos = [], -1
         self._fill_pickers()
-        self.refill()
+        self.show_category(self.cat)
         self.set_workspace(B.starter_workspace(), modified=False)
 
     def notify(self, text):
@@ -1435,7 +1489,7 @@ class BlocksTab(QWidget):
         self.syms = S.symbols(entries)
         self._update_ctx()
         if self.inst not in [i.name for i in self.pmap.instances]:
-            self.inst, self.reg = None, None
+            self.inst = None
         self._fill_pickers()
         self.refill()
         self.canvas.render()
@@ -1448,18 +1502,33 @@ class BlocksTab(QWidget):
     # ---- categories, IP and register pickers, search
     def _fill_categories(self):
         self.cats.clear()
+        self.cats.setItemDelegate(CountDelegate(self.cats))
         for cat, title, color in B.CATEGORIES:
             it = QListWidgetItem(dot_icon(color), tr(title))
             it.setData(Qt.ItemDataRole.UserRole, ("cat", cat))
             it.setSizeHint(QSize(110, 30))
             self.cats.addItem(it)
 
+    def _update_counts(self):
+        """The number of blocks of each category on the rail; per kind on the Project tabs."""
+        for i in range(self.cats.count()):
+            it = self.cats.item(i)
+            cat = it.data(Qt.ItemDataRole.UserRole)[1]
+            it.setData(COUNT_ROLE, str(count_blocks(B.category_blocks(cat, self.pmap, self.inst, None, "all"))))
+        for mode, text in B.MODE_TITLES:
+            n = count_blocks(B.project_blocks(self.pmap, self.inst, None, mode))
+            self.mode_btns[mode].setText(f"{tr(text)}  {n}")
+
     def _category_clicked(self, it):
-        kind, name = it.data(Qt.ItemDataRole.UserRole)
-        if kind == "ip":
-            self.show_ip(name)
-        else:
-            self.palette.scroll_to(name)
+        self.show_category(it.data(Qt.ItemDataRole.UserRole)[1])
+
+    def show_category(self, cat):
+        """The palette shows the blocks of one category (a search looks in all of them)."""
+        self.cat = cat
+        for i in range(self.cats.count()):
+            if self.cats.item(i).data(Qt.ItemDataRole.UserRole)[1] == cat:
+                self.cats.setCurrentRow(i)
+        self.refill()
 
     def _insts(self):
         return [i for i in self.pmap.instances if i.registers]
@@ -1480,51 +1549,37 @@ class BlocksTab(QWidget):
         self.ip_box.setEnabled(bool(insts))
         self.ip_box.blockSignals(False)
         inst = next((i for i in insts if i.name == self.inst), None)
-        self.reg_box.blockSignals(True)
-        self.reg_box.clear()
-        self.reg_box.addItem(tr("All registers"), None)
-        for r in inst.registers if inst else []:
-            self.reg_box.addItem(r.name, r.name)
-            self.reg_box.setItemData(self.reg_box.count() - 1, f"+0x{r.offset:02X}  {r.access}  {r.desc}".strip(),
-                                     Qt.ItemDataRole.ToolTipRole)
-        if self.reg is not None and self.reg_box.findData(self.reg) < 0:
-            self.reg = None
-        self.reg_box.setCurrentIndex(max(0, self.reg_box.findData(self.reg)))
-        self.reg_box.setEnabled(bool(inst))
-        self.reg_box.blockSignals(False)
+        self.ip_base.setText(f"0x{inst.base:08X}" if inst else "")
+        self._update_counts()
 
     def show_ip(self, name):
-        """The palette shows the blocks of one IP."""
+        """The Project category shows the blocks of one IP."""
         if name is None:
             return
-        self.inst, self.reg = name, None
+        self.inst = name
+        self.cat = "project"
         self._fill_pickers()
-        self.refill()
-        self.palette.scroll_to("project")
-
-    def show_register(self, name):
-        self.reg = name
-        self.refill()
-        self.palette.scroll_to("project")
+        self.show_category("project")
 
     def set_mode(self, mode):
         self.mode = mode
-        for b in self.mode_group.buttons():
-            b.setChecked(b.text() == {"all": tr("All"), "write": tr("Write"), "read": tr("Read"),
-                                      "fields": tr("Fields")}[mode])
-        self.refill()
-        self.palette.scroll_to("project")
+        self.mode_btns[mode].setChecked(True)
+        self.show_category("project")
 
     def refill(self):
-        """The palette for the chosen IP, register, kind and search text."""
-        pal = B.palette(self.pmap, self.inst, self.reg, self.mode)
+        """The palette: the blocks of the chosen category; with a search text, the blocks of every
+        category that match it."""
         q = self.search.text().strip().lower()
+        self.proj_box.setVisible(self.cat == "project" and not q)
         if q:
+            pal = B.palette(self.pmap, self.inst, None, self.mode if self.cat == "project" else "all")
             pal = [(cat, filter_items(items, q)) for cat, items in pal]
             pal = [(cat, items) for cat, items in pal if items]
-        self.palette.fill(pal, tr("No blocks match '{0}'").format(self.search.text().strip()) if q else "")
-        if q:
-            self.palette.verticalScrollBar().setValue(0)
+            self.palette.fill(pal, tr("No blocks match '{0}'").format(self.search.text().strip()))
+        else:
+            self.palette.fill([(self.cat, B.category_blocks(self.cat, self.pmap, self.inst, None, self.mode))],
+                              titles=False)
+        self.palette.verticalScrollBar().setValue(0)
 
     def set_sizes(self, imem_aw, dmem_aw):
         self.imem_aw, self.dmem_aw = imem_aw, dmem_aw
@@ -1733,7 +1788,7 @@ class BlocksTab(QWidget):
             try:
                 prog, _entry, _lines = S.assemble(self.prog.text, self.imem_aw, self.dmem_aw, self.syms)
                 self.asm_ok = True
-                self.status.setText(tr("{0} instructions · IMEM_SUM 0x{1:08X} · I-mem {2}").format(
+                self.status.setText(tr("{0} of {2} instructions · checksum 0x{1:08X}").format(
                     len(prog), A.imem_sum(prog), 1 << self.imem_aw))
             except A.AsmError as exc:
                 m = re.match(r"line (\d+)", str(exc))

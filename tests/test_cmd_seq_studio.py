@@ -165,7 +165,7 @@ def test_window_assemble_load_run_step(qapp, seq_bridge, no_dialogs):
     _wait(qapp, w)
     link = page.link
     assert link.cnt == 7 and link.m.imem[6] == w.prog[6][1]
-    assert w.card_pill.text() == "I-mem = this program"
+    assert w.card_pill.text() == "Device code ✓ up to date"
     assert page.service.lock_owner is None                  # the lock is given back
     # run to the end
     w.auto.setChecked(False)
@@ -218,7 +218,7 @@ def test_window_reports_a_bad_load(qapp, seq_bridge, no_dialogs, monkeypatch):
     monkeypatch.setattr(page.link, "write", lossy)
     w.load()
     _wait(qapp, w)
-    assert w.msg.text() == "Load failed" and w.card_pill.text() == "I-mem ≠ this program"
+    assert w.msg.text() == "Load failed" and w.card_pill.text() == "Device code differs from this code"
     _dispose(qapp, w, c)
 
 
@@ -236,12 +236,13 @@ def test_interface_texts_are_translated():
     import seq_ui
     keys |= {t for _, n, h, _ in seq_ui.FEEDS for t in (n, h)} | {t for _, t in seq_ui.POLICIES}
     keys |= {d for _, _, d in seq_ui.CONTROL_BITS} | set(seq_ui.REG_COLUMNS)
+    keys |= {t for _, t in seq_ui.VIEWS}
     # the block editor: block texts, tips, categories, menus and the messages of the generator
     import blocks
     import blocks_ui
     for spec in blocks.SPECS.values():
         keys |= {r for r in spec.rows if r} | ({spec.tip} if spec.tip else set())
-    keys |= {t for _, t, _ in blocks.CATEGORIES} | {lbl for lbl, _ in blocks.CMP_OPS}
+    keys |= {t for _, t, _ in blocks.CATEGORIES} | {lbl for lbl, _ in blocks.CMP_OPS} | {t for _, t in blocks.MODE_TITLES}
     keys |= {"add", "subtract", "and", "or", "xor", "shift left", "shift right", blocks_ui.FILTER,
              blocks_ui.OPEN_FILTER}
     # data types and the messages of their values; branch flags
@@ -300,7 +301,7 @@ def test_edited_program_loads_again(qapp, seq_bridge, no_dialogs):
     w.load()
     _wait(qapp, w)
     assert page.link.m.imem[0] != first and page.link.m.imem[0] == w.prog[0][1]
-    assert w.card_pill.text() == "I-mem = this program"
+    assert w.card_pill.text() == "Device code ✓ up to date"
     ip, reg = page._resolve(("project", "SEQ0", "IMEM_DATA"))
     a = ip.address(reg)
     page.last_written[a] = 0x11111111
@@ -395,7 +396,7 @@ def test_dmem_clear_columns_and_symbols(qapp, seq_bridge, no_dialogs):
     w.editor.setPlainText("NOP\nEND\n")
     w.load()
     _wait(qapp, w)
-    assert set(m.dmem[0]) == {0} and w.card_pill.text() == "I-mem = this program"
+    assert set(m.dmem[0]) == {0} and w.card_pill.text() == "Device code ✓ up to date"
     # register columns can be hidden and are remembered
     act = next(a for a in w.col_menu.actions() if a.data() == "Binary")
     act.setChecked(False)

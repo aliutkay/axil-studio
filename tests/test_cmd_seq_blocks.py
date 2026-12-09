@@ -469,14 +469,16 @@ def test_tab_data_types_ip_list_and_conversion(qapp, tab, monkeypatch):
     tab.ip_box.activated.emit(tab.ip_box.currentIndex())
     assert tab.inst == "DEV2"
     assert {i.block.params.get("addr") for i in tab.palette.items_ if i.block.kind == "p_write"} == {"DEV2.CTRL", "DEV2.DATA"}
-    # one register, one kind of block, a search
-    tab.reg_box.setCurrentIndex(tab.reg_box.findData("CTRL"))
-    tab.reg_box.activated.emit(tab.reg_box.currentIndex())
+    # one kind of block (its count on the tab), a search
     tab.set_mode("read")
-    proj = [i.block for i in tab.palette.items_ if i.block.spec.cat == "project"]
-    assert {b.kind for b in proj} == {"p_read", "p_readd", "p_getf"} and all("CTRL" in b.params.get("addr", b.params.get("field", "")) for b in proj)
+    proj = [i.block for i in tab.palette.items_]
+    assert {b.kind for b in proj} == {"p_read", "p_readd", "p_getf"}
+    assert tab.mode_btns["read"].text().endswith(str(len(proj))) and tab.proj_box.isVisibleTo(tab)
     tab.set_mode("all")
-    tab.show_register(None)
+    # another category: only its blocks, no IP picker
+    tab.show_category("control")
+    assert not tab.proj_box.isVisibleTo(tab) and {i.block.spec.cat for i in tab.palette.items_} == {"control"}
+    tab.show_category("project")
     tab.search.setText("mode")
     tab.refill()
     kinds = {i.block.kind for i in tab.palette.items_}

@@ -24,6 +24,7 @@ from PySide6.QtGui import QColor, QKeySequence, QShortcut, QTextCursor, QTextFor
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QApplication,
+    QButtonGroup,
     QCheckBox,
     QComboBox,
     QDialog,
@@ -33,11 +34,13 @@ from PySide6.QtWidgets import (
     QGridLayout,
     QHBoxLayout,
     QHeaderView,
+    QLabel,
     QLineEdit,
     QListWidget,
     QListWidgetItem,
     QMenu,
     QMessageBox,
+    QPushButton,
     QRadioButton,
     QSpinBox,
     QSplitter,
@@ -81,21 +84,24 @@ loop:   ADD   R1, 1
 """
 
 # the periodic reads: (key, name, where it shows, default interval in ms; 0: follows the status)
-FEEDS = [("status", "Status and registers", "Run tab", REFRESH_MS),
-         ("dmem", "D-mem", "While the D-mem tab is open", 1000),
-         ("blocks", "Active block", "Blocks tab: the block at the PC", 0),
-         ("imem", "I-mem check", "Is the loaded program still on the card", 2000)]
+FEEDS = [("status", "Status and registers", "Debug view", REFRESH_MS),
+         ("dmem", "Data memory", "While the Memory view is open", 1000),
+         ("blocks", "Active block", "Blocks view: the block at the PC", 0),
+         ("imem", "Device code check", "Is the loaded code still on the device", 2000)]
 INTERVALS = [100, 250, 500, 1000, 2000, 5000]
 # what a failed periodic read does
 POLICIES = [("retry", "Keep retrying, slow down"), ("pause", "Pause that feed"),
             ("dialog", "Stop all and show a dialog")]
 BACKOFF_MAX_MS = 8000
 REG_COLUMNS = ["Hex", "Unsigned", "Signed", "Binary"]
+# the views of the window, in the order of the toolbar
+VIEWS = [("blocks", "Blocks"), ("code", "Code"), ("debug", "Debug"), ("memory", "Memory")]
+HISTORY_MAX = 500
 STATUS_OPS = [S.STATUS, S.ERR_CODE, S.ERR_PC, S.ERR_ADDR, S.IRQ_STAT, S.SNAP_CNT, S.TIMER, S.CTRL] + \
              [S.REG_BASE + 4 * i for i in range(16)]
 IMEM_OPS = [S.IMEM_CNT, S.IMEM_SUM]
 CONTROL_BITS = [(S.ERR_HALT, "ERR_HALT", "Stop on bus error"),
-                (S.SNAP_EN, "SNAP_EN", "Double-buffered D-mem"),
+                (S.SNAP_EN, "SNAP_EN", "Double-buffered data memory"),
                 (S.PT_WR_RUN, "PT_WR_RUN", "Host writes while running"),
                 (S.IRQ_EN, "IRQ_EN", "Interrupt output")]
 
@@ -280,12 +286,12 @@ class ClearDialog(QDialog):
 
     def __init__(self, parent, size, opts, snap):
         super().__init__(parent)
-        self.setWindowTitle(tr("Clear D-mem"))
+        self.setWindowTitle(tr("Clear data memory"))
         self.setObjectName("Page")
         lay = QVBoxLayout(self)
         lay.setContentsMargins(18, 16, 18, 14)
         lay.setSpacing(10)
-        lay.addWidget(look.label(tr("Clear D-mem"), "title"))
+        lay.addWidget(look.label(tr("Clear data memory"), "title"))
         self.all = QRadioButton(tr("All words ({0})").format(size))
         self.rng = QRadioButton(tr("Range"))
         self.all.setChecked(True)
@@ -386,18 +392,19 @@ class SeqWindow(QWidget):
         self.auto.setChecked(bool(live.get("on", False)))
         self.auto.toggled.connect(self._live_toggled)
 
+        self.history = []                         # (time, event, pc, detail, kind)
+        self._last_state = None
         outer = QVBoxLayout(self)
-        outer.setContentsMargins(16, 12, 16, 10)
-        outer.setSpacing(10)
+        outer.setContentsMargins(0, 0, 0, 0)
+        outer.setSpacing(0)
         outer.addWidget(self._build_header())
         self.banner = Banner(self)
         outer.addWidget(self.banner)
 
-        self.tabs = QTabWidget()
+        self.tabs = QTabWidget()                  # the views; switched from the toolbar
         self.tabs.setDocumentMode(True)
-        card = look.Card(margins=0)
-        card.lay.addWidget(self.tabs)
-        outer.addWidget(card, 1)
+        self.tabs.tabBar().hide()
+        outer.addWidget(self.tabs, 1)
         self.blocks = blocks_ui.BlocksTab()
         self.blocks.to_program.connect(self.from_blocks)
         self.blocks.path_changed.connect(lambda p: self._remember(blocks=p or None))
@@ -405,19 +412,14 @@ class SeqWindow(QWidget):
         self.blocks.message.connect(self.say)
         self.tabs.addTab(self.blocks, tr("Blocks"))
         self.program_page = self._build_program_tab()
-        self.tabs.addTab(self.program_page, tr("Program"))
+        self.tabs.addTab(self.program_page, tr("Code"))
         self.run_page = self._build_run_tab()
-        self.tabs.addTab(self.run_page, tr("Run"))
+        self.tabs.addTab(self.run_page, tr("Debug"))
         self.dmem_page = self._build_dmem_tab()
-        self.tabs.addTab(self.dmem_page, tr("D-mem"))
+        self.tabs.addTab(self.dmem_page, tr("Memory"))
         self._io.append(self.blocks.btn_run)
         self.tabs.currentChanged.connect(self._tab_changed)
-        foot = QHBoxLayout()
-        self.msg = look.label("", "muted")
-        self.read_lbl = look.label("", "muted")
-        foot.addWidget(self.msg, 1)
-        foot.addWidget(self.read_lbl)
-        outer.addLayout(foot)
+        outer.addWidget(self._build_status_bar())
         self.live_panel = LivePanel(self)
 
         self._event.connect(self._on_event, Qt.ConnectionType.QueuedConnection)
@@ -428,6 +430,7 @@ class SeqWindow(QWidget):
             self.tabs.setCurrentWidget(self.blocks)
         elif self.path:
             self.tabs.setCurrentWidget(self.program_page)
+        self._tab_changed(self.tabs.currentIndex())
         self._update_title()
         self._update_live_btn()
         self._on_connection()
@@ -435,29 +438,46 @@ class SeqWindow(QWidget):
 
     # ================================================================ header
     def _build_header(self):
-        bar = look.Card(margins=10)
-        row = QHBoxLayout()
-        row.setSpacing(8)
+        """The toolbar: name and address, the views, run control, live updates."""
+        bar = QFrame()
+        bar.setObjectName("Toolbar")
+        row = QHBoxLayout(bar)
+        row.setContentsMargins(14, 7, 10, 7)
+        row.setSpacing(6)
         row.addWidget(look.label(tr(TITLE), "title"))
         self.ip_lbl = look.label("", "muted")
+        self.ip_lbl.setFont(look.mono_font(-1))
         row.addWidget(self.ip_lbl)
-        row.addSpacing(8)
-        self.conn_pill = look.Pill("")
-        row.addWidget(self.conn_pill)
-        self.state_pill = look.Pill("")
-        row.addWidget(self.state_pill)
-        self.card_pill = look.Pill("")
-        row.addWidget(self.card_pill)
-        row.addStretch(1)
-        b_run = look.button("▶  " + tr("Run"), "primary", lambda: self.pulse(S.RUN),
-                            tr("Start at ENTRY, or continue when paused"))
-        b_stop = look.button("❚❚  " + tr("Pause"), None, lambda: self.pulse(S.STOP), tr("Pause at the next instruction"))
-        b_step = look.button(tr("Step"), None, lambda: self.pulse(S.STEP), tr("Run one instruction"))
-        b_reset = look.button(tr("Reset"), None, lambda: self.pulse(S.RESET), tr("Core to IDLE, R0–R15 cleared"))
-        self._io += [b_run, b_stop, b_step, b_reset]
-        for b in (b_run, b_stop, b_step, b_reset):
+        row.addSpacing(14)
+        self.view_btns = {}
+        self.view_group = QButtonGroup(self)
+        for i, (key, text) in enumerate(VIEWS):
+            b = QPushButton(tr(text))
+            b.setProperty("view", key)
+            b.setCheckable(True)
+            b.setCursor(Qt.CursorShape.PointingHandCursor)
+            b.clicked.connect(lambda _c=False, i=i: self.tabs.setCurrentIndex(i))
+            self.view_group.addButton(b)
+            self.view_btns[key] = b
             row.addWidget(b)
-        row.addSpacing(6)
+        row.addStretch(1)
+        # one button for Run and Pause: the core either runs or not
+        self.run_btn = look.button("", "go", self.run_or_pause)
+        self.run_btn.setMinimumWidth(92)
+        self.step_btn = look.button(tr("Step"), None, lambda: self.pulse(S.STEP),
+                                    tr("Run one instruction (while the core is not running)"))
+        self.reset_btn = look.button(tr("Reset"), "dangerText", lambda: self.pulse(S.RESET),
+                                     tr("Core to IDLE, R0–R15 cleared"))
+        self._io += [self.run_btn, self.step_btn, self.reset_btn]
+        for b in (self.run_btn, self.step_btn, self.reset_btn):
+            row.addWidget(b)
+        self._update_run_btn()
+        sep = QFrame()
+        sep.setFrameShape(QFrame.Shape.VLine)
+        sep.setStyleSheet(f"color: {look.tokens().get('border', '#D3DAE6')}")
+        row.addSpacing(4)
+        row.addWidget(sep)
+        row.addSpacing(4)
         self.live_btn = QToolButton()
         self.live_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.live_btn.clicked.connect(self.show_live_panel)
@@ -469,8 +489,47 @@ class SeqWindow(QWidget):
         self.more_btn.setText("⋯")
         self.more_btn.setToolTip(tr("More"))
         row.addWidget(self.more_btn)
-        bar.lay.addLayout(row)
         return bar
+
+    def _build_status_bar(self):
+        """Connection, core state, PC, is the device's code this code, messages, last read."""
+        bar = QFrame()
+        bar.setObjectName("StatusBar")
+        row = QHBoxLayout(bar)
+        row.setContentsMargins(12, 3, 12, 3)
+        row.setSpacing(18)
+        self.conn_pill = look.StatusItem()
+        self.state_pill = look.StatusItem()
+        self.card_pill = look.StatusItem()
+        self.msg = QLabel("")
+        self.read_lbl = QLabel("")
+        for w in (self.conn_pill, self.state_pill, self.card_pill):
+            row.addWidget(w)
+        row.addWidget(self.msg, 1)
+        row.addWidget(self.read_lbl)
+        return bar
+
+    def _state(self):
+        return self.last["status"].state if self.last else None
+
+    def _update_run_btn(self):
+        running = self._state() == "RUNNING"
+        if running:
+            self.run_btn.setText("❚❚  " + tr("Pause"))
+            self.run_btn.setProperty("variant", "warn")
+            self.run_btn.setToolTip(tr("Pause at the next instruction"))
+        else:
+            self.run_btn.setText("▶  " + (tr("Continue") if self._state() == "PAUSED" else tr("Run")))
+            self.run_btn.setProperty("variant", "go")
+            self.run_btn.setToolTip(tr("Start at ENTRY, or continue when paused"))
+        look.repolish(self.run_btn)
+        on = self.connected and not self._busy_op
+        self.step_btn.setEnabled(on and not running)
+        if hasattr(self, "run_to_btn"):
+            self.run_to_btn.setEnabled(on and not running)
+
+    def run_or_pause(self):
+        self.pulse(S.STOP if self._state() == "RUNNING" else S.RUN)
 
     def show_live_panel(self):
         self.live_panel.sync()
@@ -595,6 +654,7 @@ class SeqWindow(QWidget):
         on = self.connected and not self._busy_op
         for b in self._io:
             b.setEnabled(on)
+        self._update_run_btn()
 
     def _fetch_map(self):
         """Address map names for the assembler (AXIL Studio 0.1.28+)."""
@@ -630,6 +690,7 @@ class SeqWindow(QWidget):
 
     def action_failed(self, what, exc):
         self.say(f"{what}: {exc}")
+        self.log_event(what, None, str(exc), "err")
         if self.policy == "dialog":
             QMessageBox.critical(self, what, str(exc))
             return
@@ -657,6 +718,9 @@ class SeqWindow(QWidget):
         super().closeEvent(ev)
 
     def _tab_changed(self, i):
+        key = VIEWS[i][0] if 0 <= i < len(VIEWS) else None
+        if key in self.view_btns:
+            self.view_btns[key].setChecked(True)
         if self.tabs.widget(i) is self.dmem_page:
             self.refresh(quiet=True)
 
@@ -695,17 +759,22 @@ class SeqWindow(QWidget):
             a.setShortcutContext(Qt.ShortcutContext.WidgetShortcut)
         self.file_lbl = look.label("", "muted")
         self.load_btn = look.button(tr("Load"), None, self.load,
-                                    tr("Stop the sequencer, write the program into I-mem and check IMEM_CNT / IMEM_SUM"))
-        self.load_run_btn = look.button(tr("Load and run"), "primary", lambda: self.load(run=True))
-        self.run_to_btn = look.button(tr("Run to cursor"), None, self.run_to_line,
-                                      tr("Step until the PC reaches the instruction of the cursor line"))
+                                    tr("Stop the sequencer, write the code into the device and check it"))
+        self.load_run_btn = look.button(tr("Load & Run").replace("&", "&&"), "primary", lambda: self.load(run=True),
+                                        tr("Write the code into the device and start it"))
+        self.run_to_btn = look.button(tr("Run to Cursor"), None, self.run_to_line,
+                                      tr("Step until the PC reaches the instruction of the cursor line (while the core is not running)"))
+        self.follow = look.Switch(tr("Follow PC"))
+        self.follow.setToolTip(tr("Keep the line of the PC in view while the core runs"))
+        self.follow.setChecked(self.client.settings.get("follow_pc", True) is not False)
+        self.follow.toggled.connect(lambda on: self._remember(follow_pc=on))
         self._io += [self.load_btn, self.load_run_btn, self.run_to_btn]
         lay.addLayout(look.hline(
             blocks_ui.menu_button(tr("File"), file_menu), blocks_ui.menu_button(tr("Edit"), edit_menu), 8,
-            self.file_lbl, "stretch",
-            look.button(tr("To blocks"), "ghost", self.to_blocks, tr("Turn this program into blocks")),
-            look.button(tr("Assemble"), None, self.assemble, tr("Assemble the program (F7)")),
-            self.load_btn, self.load_run_btn, 8, self.run_to_btn, stretch=False))
+            self.file_lbl, "stretch", self.follow, 4, self.run_to_btn, 12,
+            look.button(tr("Send to Blocks") + "  →", None, self.to_blocks, tr("Open this code as blocks in the Blocks view")),
+            look.button(tr("Assemble"), None, self.assemble, tr("Assemble the code and list the problems, without touching the device (F7)")),
+            self.load_btn, self.load_run_btn, stretch=False))
         lay.addWidget(self.find_bar)
 
         split = QSplitter(Qt.Orientation.Horizontal)
@@ -828,12 +897,12 @@ class SeqWindow(QWidget):
         elif self.prog is None:
             parts.append(tr("Changed: assemble again (F7)"))
         else:
-            parts.append(tr("{0} instructions · IMEM_SUM 0x{1:08X} · ENTRY {2}").format(
+            parts.append(tr("{0} instructions · checksum 0x{1:08X} · ENTRY {2}").format(
                 len(self.prog), A.imem_sum(self.prog), self.entry))
             if self.card is not None:
                 cnt, total = self.card
                 same = cnt == len(self.prog) and total == A.imem_sum(self.prog)
-                parts.append(tr("I-mem matches") if same else tr("I-mem differs"))
+                parts.append(tr("Device code up to date") if same else tr("Device code differs"))
         self.status_bar.setText("   ·   ".join(parts))
 
     def new_program(self):
@@ -991,6 +1060,16 @@ class SeqWindow(QWidget):
         add(self._err_line, "#F6C6C6")
         self.editor.setExtraSelections(sels)
         self.editor.set_marks(pc_no, self._err_line)
+        if pc_no and self.follow.isChecked():
+            self._follow_line(pc_no)
+
+    def _follow_line(self, no):
+        """Scroll the editor so that line `no` is in view (the cursor stays where it is)."""
+        ed = self.editor
+        first = ed.firstVisibleBlock().blockNumber()
+        lines = max(1, ed.viewport().height() // max(1, ed.fontMetrics().lineSpacing()))
+        if not first <= no - 1 < first + lines - 1:
+            ed.verticalScrollBar().setValue(max(0, no - 1 - lines // 3))
 
     def _update_card_pill(self):
         if self.card is None:
@@ -998,11 +1077,11 @@ class SeqWindow(QWidget):
         else:
             cnt, total = self.card
             if self.prog is None:
-                self.card_pill.set(tr("I-mem: {0} instructions").format(cnt), "")
+                self.card_pill.set(tr("Device: {0} instructions").format(cnt), "")
             elif cnt == len(self.prog) and total == A.imem_sum(self.prog):
-                self.card_pill.set(tr("I-mem = this program"), "ok")
+                self.card_pill.set(tr("Device code ✓ up to date"), "ok")
             else:
-                self.card_pill.set(tr("I-mem ≠ this program"), "warn")
+                self.card_pill.set(tr("Device code differs from this code"), "warn")
         self._update_status_bar()
 
     # ---------------------------------------------------------------- loading
@@ -1046,9 +1125,12 @@ class SeqWindow(QWidget):
             if errs:
                 QMessageBox.warning(self, tr("Load"), tr("The program was not loaded correctly:\n{0}\n\nLoad it again.").format("\n".join(errs)))
                 self.say(tr("Load failed"))
+                self.log_event(tr("Load failed"), None, "; ".join(errs), "err")
                 return
             self._remember(loaded_sum=total, loaded_cnt=cnt)
-            self.say(tr("Loaded: {0} instructions, IMEM_SUM 0x{1:08X} checked").format(cnt, total) +
+            self.log_event(tr("Loaded"), None, tr("{0} · {1} instructions · checksum 0x{2:08X}").format(
+                os.path.basename(self.path) or tr("untitled"), cnt, total), "ok")
+            self.say(tr("Loaded: {0} instructions, checksum 0x{1:08X} checked").format(cnt, total) +
                      (tr(" · running") if run else ""))
             self.refresh()
             if run:
@@ -1149,8 +1231,78 @@ class SeqWindow(QWidget):
         self.regs.setColumnWidth(3, 120)
         self._apply_columns()
         rc.lay.addWidget(self.regs, 1)
-        lay.addWidget(rc, 3)
+        right = QSplitter(Qt.Orientation.Vertical)
+        right.addWidget(rc)
+        right.addWidget(self._build_history())
+        right.setSizes([520, 240])
+        lay.addWidget(right, 3)
         return page
+
+    # ---------------------------------------------------------------- history
+    def _build_history(self):
+        """Core state changes, loads, resets and errors, newest first."""
+        card = look.Card()
+        head = QHBoxLayout()
+        head.addWidget(look.label(tr("History"), "cardTitle"))
+        self.hist_errs = look.Pill("")
+        head.addWidget(self.hist_errs)
+        head.addStretch(1)
+        self.hist_only_err = QPushButton(tr("Errors only"))
+        self.hist_only_err.setCheckable(True)
+        self.hist_only_err.toggled.connect(lambda _on: self._fill_history())
+        head.addWidget(self.hist_only_err)
+        head.addWidget(look.button(tr("Clear"), None, self.clear_history, tr("Clear the history")))
+        card.lay.addLayout(head)
+        t = QTableWidget(0, 4)
+        t.setHorizontalHeaderLabels([tr("Time"), tr("Event"), "PC", tr("Detail")])
+        t.verticalHeader().hide()
+        t.setShowGrid(False)
+        t.setAlternatingRowColors(True)
+        t.verticalHeader().setDefaultSectionSize(24)
+        t.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        t.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+        t.horizontalHeader().setDefaultAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
+        t.horizontalHeader().setStretchLastSection(True)
+        t.setColumnWidth(0, 100)
+        t.setColumnWidth(1, 120)
+        t.setColumnWidth(2, 60)
+        self.hist_table = t
+        card.lay.addWidget(t, 1)
+        self._fill_history()
+        return card
+
+    def log_event(self, event, pc=None, detail="", kind=""):
+        """One row of the history; kind: err, warn, ok or ""."""
+        now = time.time()
+        stamp = time.strftime("%H:%M:%S", time.localtime(now)) + f".{int(now * 1000) % 1000:03d}"
+        self.history.insert(0, (stamp, event, "" if pc is None else str(pc), detail, kind))
+        del self.history[HISTORY_MAX:]
+        self._fill_history()
+
+    def clear_history(self):
+        self.history = []
+        self._fill_history()
+
+    def _fill_history(self):
+        if not hasattr(self, "hist_table"):
+            return
+        rows = [h for h in self.history if h[4] == "err" or not self.hist_only_err.isChecked()]
+        colors = {"err": look.color("danger"), "warn": look.color("warning"), "ok": look.color("success")}
+        t = self.hist_table
+        t.setRowCount(len(rows))
+        for i, (stamp, event, pc, detail, kind) in enumerate(rows):
+            for c, text in enumerate((stamp, event, pc, detail)):
+                it = QTableWidgetItem(text)
+                if c in (0, 2):
+                    it.setFont(look.mono_font(-1))
+                if c == 1 and kind in colors:
+                    it.setForeground(colors[kind])
+                    f = it.font()
+                    f.setBold(True)
+                    it.setFont(f)
+                t.setItem(i, c, it)
+        n = sum(1 for h in self.history if h[4] == "err")
+        self.hist_errs.set(tr("{0} errors").format(n) if n else "", "err")
 
     def _columns_changed(self):
         self.reg_cols = [a.data() for a in self.col_menu.actions() if a.isChecked()]
@@ -1170,6 +1322,8 @@ class SeqWindow(QWidget):
         self._write([(S.CTRL, self.ctrl_bits)])
 
     def pulse(self, bit):
+        if bit == S.RESET:
+            self.log_event(tr("Reset"), None, tr("Core to IDLE, R0–R15 cleared"))
         ops = [(S.CTRL, self.ctrl_bits | bit)]
         if bit == S.RUN and self.last and self.last["status"].state in ("IDLE", "DONE", "ERROR"):
             ops.insert(0, (S.ENTRY, self.entry_spin.value()))
@@ -1226,10 +1380,12 @@ class SeqWindow(QWidget):
             self.imem_aw, self.dmem_aw, _, sid = S.caps(cap)
             self.entry_spin.setMaximum((1 << self.imem_aw) - 1)
             self.blocks.set_sizes(self.imem_aw, self.dmem_aw)
-            self._caps_text = tr("I-mem {0} · D-mem {1} words · v{2}.{3}").format(
+            self._caps_text = tr("Code memory {0} · data memory {1} words · v{2}.{3}").format(
                 1 << self.imem_aw, 1 << self.dmem_aw, (ident >> 8) & 0xFF, ident & 0xFF)
             self._update_title()
             self.dmem.setRowCount(min(1 << self.dmem_aw, MAX_DMEM_ROWS))
+            self.dmem_title.setText(tr("{0} words · 0x{1:08X}").format(
+                1 << self.dmem_aw, (self.base + S.DMEM_BASE) & 0xFFFFFFFF))
             for i in range(self.dmem.rowCount()):
                 self.dmem.setItem(i, 0, self._ro(str(i)))
                 self.dmem.setItem(i, 1, self._ro(f"0x{(self.base + S.DMEM_BASE + 4 * i) & 0xFFFFFFFF:08X}"))
@@ -1284,6 +1440,8 @@ class SeqWindow(QWidget):
             QMessageBox.critical(self, tr("Read error"), str(exc))
             return
         now = time.monotonic()
+        if not any(self.feeds[k].failures for k in keys):           # the first of a series
+            self.log_event(tr("Read failed"), None, str(exc), "warn")
         for k in keys:
             f = self.feeds[k]
             f.failures += 1
@@ -1375,6 +1533,15 @@ class SeqWindow(QWidget):
         err_code, err_pc, err_addr, irq, snap, tim, ctrl = v[1:8]
         regs = v[8:24]
         self.last = {"status": st, "regs": regs}
+        if st.state != self._last_state:
+            if self._last_state is not None or st.state == "ERROR":
+                if st.state == "ERROR":
+                    self.log_event(tr("Error"), err_pc, f"{S.err_text(err_code)} · ERR_ADDR 0x{err_addr:08X}", "err")
+                else:
+                    self.log_event(tr(st.state.capitalize()), st.pc if st.state in ("RUNNING", "PAUSED") else None,
+                                   "", "ok" if st.state == "DONE" else "")
+            self._last_state = st.state
+        self._update_run_btn()
         state_kind = {"RUNNING": "accent", "PAUSED": "warn", "DONE": "ok", "ERROR": "err"}.get(st.state, "")
         state = tr(st.state.capitalize())
         self.state_pill.set(state + (f" · PC {st.pc}" if st.state in ("RUNNING", "PAUSED", "ERROR") else ""), state_kind)
@@ -1409,20 +1576,21 @@ class SeqWindow(QWidget):
 
     def _highlight_block(self, st, err_pc):
         """The block of the instruction at the PC (when the program came from the block editor)."""
-        bid = None
+        bid, tag = None, ""
         text = self.editor.toPlainText()
         gen = next((g for g in (self._gen, self.blocks.prog) if g is not None and g.text == text), None)
         if gen is not None and self.prog is not None and st.state in ("RUNNING", "PAUSED", "ERROR"):
             pc = err_pc if st.state == "ERROR" else st.pc
             bid = gen.block_of_line(self.pc_line.get(pc, 0))
-        self.blocks.canvas.set_active(bid)
+            tag = ("ERR_PC " if st.state == "ERROR" else "PC ") + str(pc)
+        self.blocks.canvas.set_active(bid, tag, follow=self.follow.isChecked())
 
     # ================================================================ block editor
     def to_blocks(self):
         """The program editor's program -> the block editor (asm2blocks)."""
         text = self.editor.toPlainText()
         if not text.strip():
-            self.say(tr("The program editor is empty"))
+            self.say(tr("The Code view is empty"))
             return
         base_dir = os.path.dirname(self.path) if self.path else os.getcwd()
         stem = os.path.splitext(self.path)[0] if self.path else ""
@@ -1439,7 +1607,7 @@ class SeqWindow(QWidget):
         cur = self.editor.toPlainText()
         hand_made = self._gen is None or cur != self._gen.text
         if self.editor.document().isModified() and cur != text and hand_made:
-            if not look.confirm(self, tr(TITLE), tr("Replace the program editor's text with the program made from the blocks?"),
+            if not look.confirm(self, tr(TITLE), tr("Replace the text of the Code view with the code made from the blocks?"),
                                 tr("Replace")):
                 return
         self.path = self.blocks.program_path()
@@ -1470,22 +1638,24 @@ class SeqWindow(QWidget):
         self._io.append(b)
         self.dmem_live = look.Switch(tr("Live"))
         self.dmem_live.setChecked(self.feeds["dmem"].enabled)
-        self.dmem_live.setToolTip(tr("Read D-mem periodically while this tab is open (Live updates must be on)"))
+        self.dmem_live.setToolTip(tr("Read the data memory periodically while this view is open (Live updates must be on)"))
         self.dmem_live.toggled.connect(lambda on: self.set_feed("dmem", enabled=on))
         self.dmem_find = QLineEdit()
-        self.dmem_find.setPlaceholderText(tr("Index or value"))
+        self.dmem_find.setPlaceholderText(tr("Word or value"))
         self.dmem_find.setClearButtonEnabled(True)
         self.dmem_find.setMaximumWidth(220)
         self.dmem_find.textChanged.connect(lambda _t: self._filter_dmem())
         self.dmem_nz = QCheckBox(tr("Non-zero only"))
         self.dmem_nz.toggled.connect(lambda _on: self._filter_dmem())
-        b_csv = look.button(tr("Export CSV…"), "ghost", self.export_dmem)
-        b_clear = look.button(tr("Clear…"), None, self.clear_dmem_dialog, tr("Write a value into D-mem words"))
+        b_csv = look.button(tr("Export CSV…"), None, self.export_dmem)
+        b_clear = look.button(tr("Clear…"), "dangerText", self.clear_dmem_dialog, tr("Write a value into data memory words"))
         self._io.append(b_clear)
-        lay.addLayout(look.hline(b, self.dmem_live, 12, self.dmem_find, self.dmem_nz, "stretch", b_csv, b_clear,
-                                 stretch=False))
+        self.dmem_title = look.label("", "muted")
+        self.dmem_title.setFont(look.mono_font(-1))
+        lay.addLayout(look.hline(look.label(tr("Data memory"), "cardTitle"), self.dmem_title, 16, b, self.dmem_live, 12,
+                                 self.dmem_find, self.dmem_nz, "stretch", b_csv, b_clear, stretch=False))
         self.dmem = QTableWidget(0, 4)
-        self.dmem.setHorizontalHeaderLabels([tr("Index"), tr("Address"), tr("Hex"), tr("Decimal")])
+        self.dmem.setHorizontalHeaderLabels([tr("Word"), tr("Address"), tr("Hex"), tr("Decimal")])
         self.dmem.verticalHeader().hide()
         self.dmem.setFont(look.mono_font())
         self.dmem.setShowGrid(False)
@@ -1581,13 +1751,13 @@ class SeqWindow(QWidget):
                 self.client.batch(b, quiet=True)
 
         def ok(_r):
-            self.say(tr("D-mem cleared: {0} words from D[{1}]").format(count, first))
+            self.say(tr("Data memory cleared: {0} words from D[{1}]").format(count, first))
             self._dmem_prev = {}
             self.refresh()
-        self._call(job, ok, tr("Clear D-mem"))
+        self._call(job, ok, tr("Clear data memory"))
 
     def export_dmem(self):
-        path, _ = QFileDialog.getSaveFileName(self, tr("Export D-mem"), f"{self.ip_name.lower()}_dmem.csv",
+        path, _ = QFileDialog.getSaveFileName(self, tr("Export data memory"), f"{self.ip_name.lower()}_dmem.csv",
                                               tr("CSV file (*.csv)"))
         if not path:
             return
@@ -1600,7 +1770,7 @@ class SeqWindow(QWidget):
                     w.writerow([i, self.dmem.item(i, 1).text() if self.dmem.item(i, 1) else "",
                                 f"0x{v:08X}" if v is not None else "", v if v is not None else ""])
         except OSError as exc:
-            self.action_failed(tr("Export D-mem"), exc)
+            self.action_failed(tr("Export data memory"), exc)
             return
         self.say(tr("Saved {0}").format(path))
 
