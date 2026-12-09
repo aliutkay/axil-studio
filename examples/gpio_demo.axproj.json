@@ -6,6 +6,10 @@
     {
       "name": "GPIO",
       "desc": "ZipCPU axilgpio",
+      "sources": [
+        "@studio/hdl/v2005/common/skidbuffer.v",
+        "@studio/hdl/v2005/gpio/axilgpio.v"
+      ],
       "registers": [
         {
           "name": "LOAD",

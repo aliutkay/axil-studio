@@ -11,6 +11,28 @@ Geliştirme aşamaları: **early-alpha → alpha → beta → release**. AXIL St
 - Her sürüm için bu dosyaya bir bölüm eklenir ve `early-alpha-<hub sürümü>` etiketi atılır.
 - early-alpha boyunca eski dosya biçimleriyle geriye dönük uyumluluk yoktur; alpha'dan itibaren sağlanır.
 
+## early-alpha 0.1.53 — Tek export klasörü: HDL Generator
+- **HDL Generator** projenin tüm HDL'ini tek export klasöründe toplar (`core/export.py`): `ip/<IP>/` (IP'nin
+  kendi kaynakları, register haritasından slave, örneklerin üretici blokları), `ip/interconnect/`, `ip/cmd_seq/`,
+  birden çok grubun kullandığı dosyalar için `ip/common/`; `files.f` (derleme sırası) ve `export.json`. Her dosya
+  bir kez yazılır, aynı adlı farklı dosyalar export'u durdurur, değişmeyen dosya yeniden yazılmaz, artık üretilmeyen
+  dosya yalnızca elle değiştirilmediyse silinir. Doküman, testbench ve şablonlar export'a girmez. Ekran: solda
+  gruplu dosya listesi (tür, durum, ayar / kaynak), sağda önizleme; *Tümünü export et*, *Testbench çalıştır*,
+  *Hazır modülü sar…*.
+- **Slave Interface Wrapper kaldırıldı**: slave üretimi, testbench ve hazır modül sarma HDL Generator'da.
+  Register Map Editor ve IP Library'de *Wrapper'da aç* yerine *HDL'i göster*.
+- **Interconnect Configurator** yalnızca ayarlar ve blok diyagramı: Verilog önizleme, Spec sekmesi ve *Üret…*
+  HDL Generator'a taşındı (*HDL'i göster*).
+- **IP kaynak dosyaları**: `IPBlock.sources` (derleme sırasıyla; `@studio/...` ya da listeyi tutan dosyaya göre
+  yol), kütüphaneden projeye alınca ve proje başka yere kaydedilince yollar taşınır (`core/sources.py`). IP Library
+  → *Kaynak dosyalar…*. Üretici manifestlerinde `sources`. Yerleşik GPIO, UART PHY, hexbus, cmd_seq ve axilxbar
+  listeleri ile örnek kütüphane / projeler güncellendi.
+- Kayıtlı register spec'inin modül adı korunur (ör. ARINC429 IP'si → `arinc429_axil`).
+- Araç sırası: Register Map Editor, Address Map Editor, Interconnect Configurator, HDL Generator, Debug Bridge,
+  IP Library (Ctrl+1 … Ctrl+6).
+- Testler: export planı (tek kopya, `ip/common/`, sıra), çakışma, eksik kaynak, güvenli temizlik, yol taşıma,
+  export edilen tasarımın iverilog ile derlenmesi.
+
 ## early-alpha 0.1.46 — HDL Generator
 - Yeni araç **HDL Generator** (Ctrl+7): üreticisi olan her IP örneği ve elle eklenen bloklar (ör.
   hexbus) tek listede. Her blok IP'nin kendi **üretici uygulamasında** anlamlı değerlerle ayarlanır

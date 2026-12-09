@@ -2,7 +2,7 @@
 
 The register map has no address: an IP is placed (any number of times) in the Address Map
 Editor. Maps are kept as IP definitions in the project (with their full register spec so the
-Slave Interface Wrapper can generate HDL from them), in .regspec.json files or in IP libraries.
+HDL Generator can generate their slave), in .regspec.json files or in IP libraries.
 Every place in the studio that edits a register map opens this tool.
 """
 
@@ -40,7 +40,7 @@ C_NAME, C_BITS, C_KIND, C_TYPE, C_RESET, C_VALUES, C_PORT, C_DESC, C_ACT = range
 
 # ============================================================================ read-only register map tree
 def regmap_tree():
-    """Register / bit field overview (IP Library, Slave Interface Wrapper)."""
+    """Register / bit field overview (IP Library)."""
     tree = QTreeWidget()
     tree.setHeaderLabels([tr("Register / bit field"), tr("Offset / bits"), tr("Type"), tr("Data type"), tr("Description")])
     tree.setUniformRowHeights(True)
@@ -860,7 +860,7 @@ class RegMapEditorPage(ToolPage):
         bar.add(tr("Open IP…"), "library", self.choose_ip, tr("Open an IP of the project or of a library (IP Library)"))
         bar.add(tr("Import…"), "folder", self.open_spec, tr("Open a .regspec.json file"))
         bar.sep()
-        bar.add(tr("Open in Wrapper"), "wrapper", self.open_in_wrapper, tr("Generate the HDL in the Slave Interface Wrapper"))
+        bar.add(tr("Show HDL"), "generator", self.open_in_hdl_generator, tr("The slave of this IP in the HDL Generator"))
         bar.add("Spec", "file", self.show_spec, tr("Show the HDL spec of this register map (read-only); follows the edits"))
         bar.sep()
         bar.add(tr("Export to Excel…"), "file", self.export_xlsx, tr("Register map (.xlsx)"), regmap_xlsx.available())
@@ -1091,7 +1091,7 @@ class RegMapEditorPage(ToolPage):
         act(tr("Import ports (Verilog / VHDL)…"), self.import_ports, "Ctrl+I")
         m.addSeparator()
         act(tr("Export to Excel…"), self.export_xlsx)
-        act(tr("Open in Slave Interface Wrapper"), self.open_in_wrapper)
+        act(tr("Show HDL in the HDL Generator"), self.open_in_hdl_generator)
 
     # ================================================================ state
     def _start(self):
@@ -2217,9 +2217,14 @@ class RegMapEditorPage(ToolPage):
             return self.error(tr("Could not export"), exc)
         self.status(tr("Exported to Excel: {0} (base {1}; can be changed in the yellow cell of the Summary sheet)").format(path, f"0x{base:08X}"))
 
-    def open_in_wrapper(self):
-        w = self.open_tool("wrapper")
-        if self.origin and self.origin[0] == "project" and not self.dirty:
-            w.page.load_project_ip(self.origin[1])
-        else:
-            w.page.load_spec(copy.deepcopy(self.spec), tr("From the Register Map Editor, not saved to the project"))
+    def open_in_hdl_generator(self):
+        """The HDL Generator shows (and exports) the slaves of the IPs placed in the address map."""
+        if not (self.origin and self.origin[0] == "project" and self.ctx.project.get_ip(self.origin[1]) is not None):
+            return QMessageBox.information(self, self.title, tr(
+                "The HDL Generator makes the HDL of the project's IPs that are placed in the address map. "
+                "Save this register map to the project and place it with “Add to address map” first."))
+        if self.dirty:
+            self.status(tr("Not saved yet: the HDL Generator shows the register map saved in the project"))
+        w = self.open_tool("hdlgen")
+        if not w.page.show_group(self.origin[1]):
+            self.status(tr("{0} is not placed in the address map, so it is not exported").format(self.origin[1]))

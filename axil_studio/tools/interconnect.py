@@ -1,14 +1,14 @@
-"""Interconnect Configurator: the project's address map -> axilxbar crossbar wrappers.
+"""Interconnect Configurator: the crossbars of the project's address map.
 
 Every bus of the address map that needs one is a crossbar: the top bus and every subsystem with
 more than one slave or extra masters (a subsystem with a single slave connects straight to it).
 The slave ports come from the Address Map Editor (port j = entry j of that bus, with its base and
 window; a subsystem is one port with its whole window); this tool sets each crossbar itself:
 module name and masters (in a subsystem MASTER0 carries the requests from the upper bus, more can
-be added), the port style (all of them), shows the whole system's or one crossbar's block diagram
-and the Verilog, and generates one wrapper per crossbar. The top's settings are stored in the
-project file ("interconnect"), a subsystem's on the subsystem ("xbar"); addresses are only edited
-in the Address Map Editor.
+be added), the port style (all of them) and shows the whole system's or one crossbar's block
+diagram. The wrappers (one per crossbar) are made and exported by the HDL Generator. The top's
+settings are stored in the project file ("interconnect"), a subsystem's on the subsystem ("xbar");
+addresses are only edited in the Address Map Editor.
 """
 
 import os
@@ -18,12 +18,10 @@ from PySide6.QtCore import Qt
 from PySide6.QtGui import QAction, QColor
 from PySide6.QtWidgets import (QAbstractItemView, QComboBox, QFileDialog, QFormLayout,
                                QHBoxLayout, QHeaderView, QInputDialog, QLineEdit, QMessageBox,
-                               QPlainTextEdit, QScrollArea, QSplitter, QStackedWidget, QTableWidget,
+                               QScrollArea, QSplitter, QStackedWidget, QTableWidget,
                                QTableWidgetItem, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget)
 
-from axil_studio.core import cmdseq
 from axil_studio.core import addrmap as A
-from axil_studio.core import hdlspec as H
 from axil_studio.core import xbargen as X
 from axil_studio import ROOT, theme, ui
 from axil_studio.dialogs import size_text
@@ -41,8 +39,8 @@ class InterconnectPage(ToolPage):
     tool_id = "interconnect"
     title = "Interconnect Configurator"
     short_title = "Interconnect Configurator"
-    subtitle = tr("Configure the system's AXI4-Lite crossbars and generate their HDL.")
-    description = tr("Crossbar configuration for every bus of the address map: masters, module names and port style, with slave ports and address decoding that follow the address map, system and crossbar block diagrams (PDF, draw.io) and HDL wrappers for ZipCPU axilxbar.")
+    subtitle = tr("Configure the system's AXI4-Lite crossbars; the HDL Generator makes their HDL.")
+    description = tr("Crossbar configuration for every bus of the address map: masters, module names and port style, with slave ports and address decoding that follow the address map, system and crossbar block diagrams (PDF, draw.io); the HDL Generator writes the ZipCPU axilxbar wrappers.")
     icon_name = "interconnect"
     hub_text = tr("Configure crossbars")
 
@@ -51,8 +49,8 @@ class InterconnectPage(ToolPage):
         self.level_name = ""             # "" = the top interconnect, else a subsystem's name
         self._loading = False
 
-        self.gen_btn = self.header.add_right(ui.button(tr("Generate…"), "play", "primary", self.generate,
-                                                 tr("Generate the axilxbar wrappers and documents of every interconnect")))
+        self.gen_btn = self.header.add_right(ui.button(tr("Show HDL"), "generator", "primary", self.show_hdl,
+                                                 tr("The crossbar wrappers are made and exported by the HDL Generator")))
         bar = self.header       # the tool's commands sit in the top bar
         bar.add(tr("Edit address map…"), "addrmap", lambda: self.edit_address_map(),
                 tr("Slaves, subsystems, their addresses and order are edited in the Address Map Editor"))
@@ -209,34 +207,6 @@ class InterconnectPage(ToolPage):
         dt.addWidget(self.dia_stack, 1)
         self.tabs.addTab(dia_tab, tr("Block diagram"))
 
-        pv_tab = self.pv_tab = QWidget()
-        pv = QVBoxLayout(pv_tab)
-        pv.setContentsMargins(12, 12, 12, 12)
-        frow = QHBoxLayout()
-        frow.addWidget(ui.label(tr("File"), "muted"))
-        self.vfile_cb = QComboBox()
-        self.vfile_cb.setMinimumWidth(420)
-        self.vfile_cb.setToolTip(tr("File to preview: the wrappers of each interconnect, or ZipCPU axilxbar.v (used through its parameters only)"))
-        self.vfile_cb.currentIndexChanged.connect(lambda *_: self._refresh_preview())
-        frow.addWidget(self.vfile_cb)
-        frow.addStretch(1)
-        pv.addLayout(frow)
-        self.preview = QPlainTextEdit()
-        self.preview.setReadOnly(True)
-        self.preview.setProperty("mono", "true")
-        self.preview.setLineWrapMode(QPlainTextEdit.LineWrapMode.NoWrap)
-        pv.addWidget(self.preview)
-        self.tabs.addTab(pv_tab, tr("Verilog preview"))
-        self.spec_view = ui.SpecView(
-            tr("HDL spec (read-only): the wrapper Verilog is made from this alone. Only data that changes the code: master and slave counts, slave addresses and masks, HDL Designer wrapper, axilxbar parameters; no port names. Command line: python -m axil_studio.core.hdlspec <file> -o out"),
-            self.save_spec, tr("Save (.hdlspec.json)…"), tr("Write the shown HDL spec to a file"))
-        self.spec_scope = QComboBox()
-        self.spec_scope.addItem(tr("Selected interconnect"), "level")
-        self.spec_scope.addItem(tr("All interconnects"), "all")
-        self.spec_scope.currentIndexChanged.connect(lambda *_: self._refresh_preview())
-        self.spec_view.top.insertWidget(1, self.spec_scope)
-        self.tabs.addTab(self.spec_view, "Spec")
-        self.tabs.currentChanged.connect(lambda *_: self._refresh_preview())
 
         split.addWidget(right)
         split.setStretchFactor(1, 1)
@@ -255,9 +225,9 @@ class InterconnectPage(ToolPage):
                            (tr("Add master"), self.add_master), (None, None),
                            (tr("Slave ports"), lambda: self.tabs.show_page(self.sl_tab)),
                            (tr("Block diagram"), lambda: self.tabs.show_page(self.dia_tab)),
-                           (tr("Verilog preview"), lambda: self.tabs.show_page(self.pv_tab)), (None, None),
+                           (None, None),
                            (tr("Import (.xbar.json)…"), self.import_xbar), (tr("Export (.xbar.json)…"), self.export_xbar),
-                           (None, None), (tr("Generate…"), self.generate)):
+                           (None, None), (tr("Show HDL (HDL Generator)"), self.show_hdl)):
             if text is None:
                 m.addSeparator()
                 continue
@@ -531,7 +501,6 @@ class InterconnectPage(ToolPage):
             self.diagram.detail = self.sig_cb.currentData()
             kinds = ["bridge" if i.bridge else "ext" if i.external else "ip" for i in self.proj.level(b)]
             self.diagram.set_spec(spec, sel, bad, kinds)
-        self._refresh_preview()
 
     def export_diagram(self, fmt):
         d = self._dia()
@@ -554,90 +523,6 @@ class InterconnectPage(ToolPage):
         except (OSError, RuntimeError) as exc:
             return self.error(tr("Could not save"), exc)
         self.status(tr("Block diagram saved ({0}): {1}").format(self.sig_cb.currentText(), path))
-
-    def _files(self):
-        out = []
-        for b in A.xbar_levels(self.proj):
-            sp = self.spec(b)
-            out.append(((b.name if b else "", "main"), tr("{0}.v  —  wrapper with separate AXI ports").format(sp.module)))
-            if sp.packed:
-                out.append(((b.name if b else "", "pk"), tr("{0}_pk.v  —  HDL Designer wrapper (REQ/RSP)").format(sp.module)))
-        for b in self.proj.bridges():
-            if b.sequencer:
-                out.append(((b.name, "seqpk"), tr("{0}.v  —  HDL Designer block of {1} (cmd_seq, SELF_ID built in)").format(cmdseq.pk_name(b), b.name)))
-                out.append(((b.name, "seq"), tr("{0}  —  cmd_seq instance of {1} (template)").format(cmdseq.template_name(b), b.name)))
-        out.append((("", "core"), tr("axilxbar.v  —  ZipCPU, used through its parameters only (not changed)")))
-        return out
-
-    def spec_data(self, scope=None):
-        """What the Spec tab shows (core/hdlspec.py): the selected interconnect's HDL spec, or all."""
-        if (scope or self.spec_scope.currentData()) == "all":
-            return {"interconnects": [H.xbar_hdlspec(self.spec(b)) for b in A.xbar_levels(self.proj)]}
-        if not A.has_xbar(self.proj, self.level):
-            return {"crossbar": None, "note": self._direct_text(self.level)}
-        return H.xbar_hdlspec(self.spec())
-
-    def save_spec(self):
-        """The shown HDL spec(s) as <module>.hdlspec.json (all of them: one file each, in a folder)."""
-        start = os.path.dirname(self.ctx.path or ROOT)
-        try:
-            if self.spec_scope.currentData() == "all":
-                d = QFileDialog.getExistingDirectory(self, tr("Folder for the HDL specs"), start)
-                if not d:
-                    return
-                for x in self.spec_data("all")["interconnects"]:
-                    H.save(x, os.path.join(d, H.file_name(x)))
-                self.status(tr("{0} HDL specs saved: {1}").format(len(A.xbar_levels(self.proj)), d))
-                return
-            x = self.spec_data("level")
-            if x.get("crossbar", 1) is None:
-                return self.status(x["note"])
-            path, _ = QFileDialog.getSaveFileName(self, "HDL spec", os.path.join(start, H.file_name(x)),
-                                                  "HDL spec (*.hdlspec.json);;JSON (*.json)")
-            if not path:
-                return
-            H.save(x, path)
-        except OSError as exc:
-            return self.error(tr("Could not save"), exc)
-        self.status(tr("Saved: {0}").format(path))
-
-    def _refresh_preview(self):
-        if self.tabs.is_shown(self.spec_view):
-            self.spec_view.set_data(self.spec_data())
-        if not self.tabs.is_shown(self.pv_tab):
-            return
-        files = self._files()
-        cur = self.vfile_cb.currentData() or (self.level_name, "main")
-        cur = tuple(cur)
-        self.vfile_cb.blockSignals(True)
-        self.vfile_cb.clear()
-        for key, text in files:
-            self.vfile_cb.addItem(text, key)
-        i = next((k for k, (key, _) in enumerate(files) if key == cur), 0)
-        self.vfile_cb.setCurrentIndex(i)
-        self.vfile_cb.blockSignals(False)
-        lvl, which = files[i][0]
-        bridge = self.proj.get_instance(lvl) if lvl else None
-        spec = self.spec(bridge)
-        errs = spec.validate() if spec.slaves else [tr("This interconnect has no slaves")]
-        if which == "seq":
-            text = cmdseq.instance_template(bridge, self.proj)
-        elif which == "seqpk":
-            text = cmdseq.pk_wrapper(bridge)
-        elif which == "core":
-            try:
-                with open(os.path.join(ROOT, "hdl", "v2005", "interconnect", "axilxbar.v"), encoding="utf-8") as fh:
-                    text = fh.read()
-            except OSError as exc:
-                text = tr("// cannot read hdl/v2005/interconnect/axilxbar.v: {0}").format(exc)
-        elif errs:
-            text = tr("// The settings have errors, no Verilog can be generated:\n//") + "\n// ".join(errs)
-        else:                             # made from the HDL spec alone, as when generating
-            d = H.xbar_hdlspec(spec)
-            text = H.verilog(d, f"{spec.module}_pk.v" if which == "pk" else f"{spec.module}.v")
-        bar = self.preview.verticalScrollBar().value()
-        self.preview.setPlainText(text)
-        self.preview.verticalScrollBar().setValue(bar)
 
     def on_theme(self):
         self.issues.retint()
@@ -740,27 +625,6 @@ class InterconnectPage(ToolPage):
             return self.error(tr("Could not save"), exc)
         self.status(tr("Saved: {0}").format(path))
 
-    def generate(self):
-        errs = self.all_errors()
-        if errs:
-            QMessageBox.warning(self, self.title, tr("The interconnects or the address map have errors. Fix the errors shown in the status bar and try again."))
-            return
-        outdir = QFileDialog.getExistingDirectory(self, tr("Output folder"), os.path.dirname(self.ctx.path or ROOT))
-        if not outdir:
-            return
-        paths = []
-        try:
-            for b in A.xbar_levels(self.proj):
-                paths += X.write_xbar(self.spec(b), outdir)
-            paths += cmdseq.write_templates(self.proj, outdir)
-        except Exception as exc:  # noqa: BLE001
-            return self.error(tr("Generation failed"), exc)
-        hint = (tr("<module>.v: the MASTER<i>_AXI_* and SLAVE<j>_AXI_* ports connect to the masters' M_AXI_* and the slaves' S_AXI_* ports. A subsystem's SLAVE port on the upper crossbar connects to MASTER0 of its own crossbar, or straight to its slave when it has a single one."))
-        if any(b.sequencer for b in self.proj.bridges()):
-            hint += tr("\n<subsystem>_cmd_seq_inst.v: a command sequencer subsystem has cmd_seq between its upper SLAVE port and its MASTER0 (hdl/cmd_seq).")
-            hint += tr("\n<subsystem>_cmd_seq_pk.v: the HDL Designer block of each sequencer, its SELF_ID built in (one module per sequencer). The _inst.v files are templates: do not compile them.")
-        if self.style == "packed":
-            hint += tr("\n<module>_pk.v (HDL Designer) wraps <module>.v: MASTER<i>/SLAVE<j>_AXI_REQ/RSP per port.")
-        QMessageBox.information(self, tr("Generation complete"),
-                                f"{outdir}\n\n" + "\n".join(os.path.basename(p) for p in paths)
-                                + tr("\n\n{0}\n\naxilxbar is configured through its parameters only. Also add hdl/v2005/interconnect/axilxbar.v, hdl/v2005/interconnect/addrdecode.v and hdl/v2005/common/skidbuffer.v to the HDL project (Verilog-2005, no localparam).").format(hint))
+    def show_hdl(self):
+        """The crossbar wrappers in the HDL Generator (made and exported there)."""
+        self.open_tool("hdlgen").page.show_group("interconnect")

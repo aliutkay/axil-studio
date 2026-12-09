@@ -8,6 +8,10 @@
       "ip": {
         "name": "cmd_seq",
         "desc": "Programmable command sequencer: own registers (hdl/cmd_seq)",
+        "sources": [
+          "@studio/hdl/cmd_seq/rtl/cmd_seq_core.v",
+          "@studio/hdl/cmd_seq/rtl/cmd_seq.v"
+        ],
         "registers": [
           {
             "name": "ID",

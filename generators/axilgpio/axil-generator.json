@@ -10,5 +10,9 @@
   },
   "module": "axilgpio",
   "source": "../../hdl/v2005/gpio/axilgpio.v",
+  "sources": [
+    "@studio/hdl/v2005/common/skidbuffer.v",
+    "@studio/hdl/v2005/gpio/axilgpio.v"
+  ],
   "command": ["{python}", "gen.py"]
 }

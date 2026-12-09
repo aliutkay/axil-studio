@@ -21,7 +21,7 @@ için yeniden üret:
 python -m axil_studio.core.axilgen --pack hdl/v2005/hexbus/hexbus_axil_top.v --set CLK_FREQ_HZ=100_000_000 -o out
 ```
 
-(ya da Slave Interface Wrapper → *Hazır IP için HDL Designer wrapper'ı…*: parametreleri sorar).
+(ya da HDL Generator → *Hazır modülü sar…*: parametreleri sorar).
 
 Orijinallerden tek fark: `localparam` → `parameter` (değerler aynı). Mantığın değişmediği her
 modül için Yosys eşdeğerlik kontrolüyle ispatlandı (aşağıda).

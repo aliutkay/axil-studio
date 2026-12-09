@@ -6,6 +6,17 @@
     {
       "name": "axiluart_phy",
       "desc": "AXI4-Lite UART (ZipCPU axiluart_v2) with a configurable line interface: RS-232, RS-422, RS-485 2/4-wire, half duplex, echo, polarity.",
+      "sources": [
+        "@studio/hdl/v2005/common/skidbuffer.v",
+        "@studio/hdl/v2005/wbuart32/ufifo.v",
+        "@studio/hdl/v2005/wbuart32/rxuartlite.v",
+        "@studio/hdl/v2005/wbuart32/txuartlite.v",
+        "@studio/hdl/v2005/wbuart32/rxuart.v",
+        "@studio/hdl/v2005/uart_phy/txuart_v2.v",
+        "@studio/hdl/v2005/uart_phy/axiluart_v2.v",
+        "@studio/hdl/v2005/uart_phy/uart_phy_adapter.v",
+        "@studio/hdl/v2005/uart_phy/axiluart_phy.v"
+      ],
       "registers": [
         {
           "name": "SETUP",

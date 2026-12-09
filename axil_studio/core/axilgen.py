@@ -747,10 +747,13 @@ _ACCESS_KIND = {"RW": "RW", "RO": "RO", "WO": "PULSE"}
 
 def spec_from_ipblock(ip):
     """ModuleSpec of an IP: its stored spec when it has one, otherwise built from the register map
-    (fields without a kind take it from the register's access type)."""
+    (fields without a kind take it from the register's access type). The module is the stored
+    spec's own (an IP may name its slave differently, e.g. ARINC429 -> arinc429_axil), else the IP's
+    name; renaming an IP renames both."""
     if getattr(ip, "regspec", None):
         spec = ModuleSpec.from_dict(ip.regspec)
-        spec.module, spec.version = ip.name, ip.version or spec.version
+        spec.module = ip.regspec.get("module") or ip.name
+        spec.version = ip.version or spec.version
         spec.panel = spec.panel or getattr(ip, "panel", "")
         return spec
     regs = []

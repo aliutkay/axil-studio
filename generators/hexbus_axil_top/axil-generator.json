@@ -10,5 +10,19 @@
   },
   "module": "hexbus_axil_top",
   "source": "../../hdl/v2005/hexbus/hexbus_axil_top.v",
+  "sources": [
+    "@studio/hdl/v2005/wbuart32/rxuartlite.v",
+    "@studio/hdl/v2005/wbuart32/txuartlite.v",
+    "@studio/hdl/v2005/hexbus/hbdechex.v",
+    "@studio/hdl/v2005/hexbus/hbdeword.v",
+    "@studio/hdl/v2005/hexbus/hbexecaxi.v",
+    "@studio/hdl/v2005/hexbus/hbints.v",
+    "@studio/hdl/v2005/hexbus/hbidle.v",
+    "@studio/hdl/v2005/hexbus/hbpack.v",
+    "@studio/hdl/v2005/hexbus/hbgenhex.v",
+    "@studio/hdl/v2005/hexbus/hbnewline.v",
+    "@studio/hdl/v2005/hexbus/hbauto.v",
+    "@studio/hdl/v2005/hexbus/hexbus_axil_top.v"
+  ],
   "command": ["{python}", "gen.py"]
 }

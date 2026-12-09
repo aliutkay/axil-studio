@@ -11,7 +11,9 @@ The application lives in a folder with an `axil-generator.json` manifest:
      "module": "axiluart_phy", "source": "../../hdl/v2005/uart_phy/axiluart_phy.v",
      "command": ["{python}", "gen.py"]}
 
-`module` is the Verilog module the block wraps; `source` its file (relative to the manifest). The
+`module` is the Verilog module the block wraps; `source` its file (relative to the manifest);
+`sources` (optional) every HDL file the module needs, in compile order (relative to the manifest,
+or "@studio/..." for files shipped with AXIL Studio); without it `source` alone. The
 generators are looked for where the IP interfaces are (interfaces.search_folders: settings folders,
 library folders) and in <AXIL Studio>/generators.
 
@@ -61,6 +63,7 @@ class Generator:
     version: str = ""
     protocol: int = PROTOCOL
     shadowed: List[str] = field(default_factory=list)
+    sources: List[str] = field(default_factory=list)   # absolute paths: the module's HDL in compile order
 
     @staticmethod
     def _text(v, lang):
@@ -95,8 +98,11 @@ def load_manifest(path):
         raise GeneratorError(f"{path}: 'id', 'module', 'source' and 'command' (a list) are required")
     folder = os.path.dirname(os.path.abspath(path))
     src = source if os.path.isabs(source) else os.path.normpath(os.path.join(folder, source))
+    from axil_studio.core import sources as SRC
+    srcs = [SRC.resolve(x, folder) for x in d.get("sources", []) if str(x).strip()] or [src]
     return Generator(gid, d.get("title") or gid, module, src, [str(c) for c in cmd], folder,
-                     d.get("desc", ""), str(d.get("version", "")), int(d.get("protocol", PROTOCOL)))
+                     d.get("desc", ""), str(d.get("version", "")), int(d.get("protocol", PROTOCOL)),
+                     sources=srcs)
 
 
 def _manifests(folder, depth=2):
@@ -236,6 +242,24 @@ def write_block(gen, name, params, outdir, summary=""):
     with open(path, "w", encoding="utf-8", newline="\n") as fh:
         fh.write(text)
     return path
+
+
+def run_all(project, gens, names=None, lang="en"):
+    """Run every listed block's generator in batch mode with its stored settings and store the
+    result (the values the export builds in). Returns [errors]."""
+    errors = []
+    for name, gid, kind in rows(project):
+        if names is not None and name not in names:
+            continue
+        gen = gens.get(gid)
+        if gen is None:
+            errors.append(tr("{0}: generator '{1}' not found").format(name, gid))
+            continue
+        try:
+            store(project, name, gid, run_batch(gen, request(project, name, gen), lang=lang), free=(kind == "block"))
+        except (GeneratorError, OSError, ValueError) as exc:
+            errors.append(str(exc))
+    return errors
 
 
 def generate_all(project, gens, outdir, names=None, lang="en"):

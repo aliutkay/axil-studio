@@ -77,21 +77,36 @@ def test_register_map_editor_spec_window_follows_edits(ctx, monkeypatch):
     assert view.text.isReadOnly()
 
 
-# ------------------------------------------------------------------ Slave Interface Wrapper
-def test_wrapper_spec_view_and_generation(ctx, tmp_path, monkeypatch):
+# ------------------------------------------------------------------ HDL Generator export
+def _export(ctx, tmp_path, monkeypatch, name="gui"):
     from PySide6.QtWidgets import QFileDialog
-    from axil_studio.tools.wrapper import WrapperPage
-    page = WrapperPage(ctx)
-    page.load_project_ip("tst_reg", quiet=True)
-    page.tabs.show_page(page.spec_view)
-    shown = json.loads(page.spec_view.text.toPlainText())
-    assert shown == H.project_hdlspecs(ctx.project)["ips"][0]
-    monkeypatch.setattr(QFileDialog, "getExistingDirectory", staticmethod(lambda *a, **k: str(tmp_path / "gui")))
-    page.generate()
-    assert H.load(str(tmp_path / "gui" / "tst_reg.hdlspec.json")) == shown
-    H.generate(shown, str(tmp_path / "ref"), with_spec=False)    # Verilog from the shown HDL spec alone
-    for name in sorted(os.listdir(tmp_path / "ref")):
-        assert (tmp_path / "gui" / name).read_bytes() == (tmp_path / "ref" / name).read_bytes(), name
+    from axil_studio.tools.hdl_generator import HdlGeneratorPage
+    page = HdlGeneratorPage(ctx)
+    out = tmp_path / name
+    monkeypatch.setattr(QFileDialog, "getExistingDirectory", staticmethod(lambda *a, **k: str(out)))
+    res = page.export_all()
+    assert res is not None
+    page.shutdown()
+    return page, out
+
+
+def test_exported_slaves_are_made_from_the_hdl_spec_alone(ctx, tmp_path, monkeypatch):
+    page, out = _export(ctx, tmp_path, monkeypatch)
+    placed = {ctx.project.definition_of(i).name for i, _ in ctx.project.walk()
+              if not i.bridge and ctx.project.definition_of(i) is not None}
+    assert placed
+    for ip in ctx.project.ips:
+        if ip.name not in placed:
+            assert not (out / "ip" / ip.name).exists()
+            continue
+        d = H.ip_hdlspec(G.spec_from_ipblock(ip))
+        H.generate(d, str(tmp_path / "ref" / ip.name), with_spec=False)    # Verilog from the HDL spec alone
+        for n in H.verilog_names(d):
+            exported = out / "ip" / ip.name / n
+            if n.endswith(("_inst.v", "_tb.v")):
+                assert not exported.exists()                 # templates and testbenches stay out
+            else:
+                assert exported.read_bytes() == (tmp_path / "ref" / ip.name / n).read_bytes(), n
 
 
 # ------------------------------------------------------------------ Address Map Editor
@@ -130,30 +145,21 @@ def test_address_map_edits_reach_the_crossbar_specs(ctx, monkeypatch):
 
 
 # ------------------------------------------------------------------ Interconnect Configurator
-def test_interconnect_spec_view_and_generation_match_the_command_line(ctx, tmp_path, monkeypatch):
-    from PySide6.QtWidgets import QFileDialog
-    from axil_studio.tools.interconnect import InterconnectPage
-    page = InterconnectPage(ctx)
-    page.tabs.show_page(page.spec_view)
-    page.spec_scope.setCurrentIndex(page.spec_scope.findData("all"))
+def test_exported_crossbars_match_the_command_line(ctx, tmp_path, monkeypatch):
     path = tmp_path / "h.axproj.json"
     ctx.save(str(path))
     dump = json.loads(subprocess.run([sys.executable, "-m", "axil_studio.core.axilgen", "--dump-spec", str(path)],
                                      cwd=ROOT, capture_output=True, text=True, check=True).stdout)
-    assert json.loads(page.spec_view.text.toPlainText()) == {"interconnects": dump["interconnects"]}
-    assert "name" not in page.spec_view.text.toPlainText()                    # port names are not HDL data
-    page.select_level("SUB_0")
-    page.spec_scope.setCurrentIndex(page.spec_scope.findData("level"))
-    assert json.loads(page.spec_view.text.toPlainText()) == dump["interconnects"][1]
-    monkeypatch.setattr(QFileDialog, "getExistingDirectory", staticmethod(lambda *a, **k: str(tmp_path / "gui")))
-    (tmp_path / "gui").mkdir()
-    page.generate()
+    assert [H.xbar_hdlspec(s) for s in H.project_xbar_specs(ctx.project)] == dump["interconnects"]
+    page, out = _export(ctx, tmp_path, monkeypatch)
     subprocess.run([sys.executable, "-m", "axil_studio.core.axilgen", "--xbar", str(path), "-o",
                     str(tmp_path / "cli")], cwd=ROOT, check=True, capture_output=True)
-    names = sorted(os.listdir(tmp_path / "cli"))
-    assert sorted(os.listdir(tmp_path / "gui")) == names
+    names = sorted(n for n in os.listdir(tmp_path / "cli") if n.endswith(".v"))
+    xdir = out / "ip" / "interconnect"
+    assert sorted(n for n in os.listdir(xdir) if n not in ("axilxbar.v", "addrdecode.v")) == names
     for n in names:
-        assert (tmp_path / "gui" / n).read_bytes() == (tmp_path / "cli" / n).read_bytes(), n
+        assert (xdir / n).read_bytes() == (tmp_path / "cli" / n).read_bytes(), n
+    assert (out / "ip" / "common" / "skidbuffer.v").exists()          # axilxbar and the slaves share it
 
 
 def test_project_round_trip_through_the_tools(ctx, tmp_path):
@@ -166,15 +172,6 @@ def test_project_round_trip_through_the_tools(ctx, tmp_path):
     assert H.project_hdlspecs(Project.load(path)) == before
 
 
-def test_data_specs_load_in_the_wrapper(ctx):
-    from axil_studio.tools.wrapper import WrapperPage
-    page = WrapperPage(ctx)
-    for name in sorted(os.listdir(os.path.join(DATA, "ip"))):
-        spec = G.ModuleSpec.load(os.path.join(DATA, "ip", name))
-        page.load_spec(copy.deepcopy(spec), "test")
-        assert page.spec_data() == H.ip_hdlspec(spec)
-
-
 # ------------------------------------------------------------------ commands per tool
 def _commands(page):
     from PySide6.QtWidgets import QAbstractButton
@@ -184,16 +181,15 @@ def _commands(page):
 def test_excel_export_only_in_the_map_editors(ctx, tmp_path, monkeypatch):
     from PySide6.QtWidgets import QFileDialog
     from axil_studio.core import regmap_xlsx
-    from axil_studio.tools import address_map, interconnect, regmap, wrapper
+    from axil_studio.tools import address_map, hdl_generator, interconnect, regmap
     from axil_studio.i18n import tr
     xl = tr("Export to Excel…")
     rme = regmap.RegMapEditorPage(ctx)
     assert xl in _commands(rme) and tr("Add to address map") not in _commands(rme)
     assert xl in _commands(address_map.AddressMapPage(ctx))
-    assert xl not in _commands(wrapper.WrapperPage(ctx))
+    assert xl not in _commands(hdl_generator.HdlGeneratorPage(ctx))
     assert xl not in _commands(interconnect.InterconnectPage(ctx))
     spec = G.spec_from_ipblock(ctx.project.ips[0])
-    assert not any(n.endswith(".xlsx") for n in wrapper.output_files(spec))
     if regmap_xlsx.available():
         rme.spec = copy.deepcopy(spec)
         rme._load_spec()
@@ -209,8 +205,7 @@ def test_subsystem_with_one_slave_has_no_crossbar_in_the_configurator(ctx):
     page.view_cb.setCurrentIndex(page.view_cb.findData("level"))
     page.select_level("SUB_2")
     assert page._system_view() and not page.module_ed.isEnabled()
-    assert page.spec_data("level")["crossbar"] is None
-    assert [k for k, _ in page._files() if k[1] == "main"] == [("", "main"), ("SUB_0", "main"), ("SUB_1", "main")]
+    assert [x.module for x in H.project_xbar_specs(ctx.project)] == ["axil_xbar", "axil_xbar_SUB_0", "axil_xbar_SUB_1"]
     page.add_master()                                          # an extra master: now it needs one
     assert not page._system_view() and page.module_ed.isEnabled()
-    assert page.spec_data("level")["module"] == "axil_xbar_SUB_2"
+    assert H.project_xbar_specs(ctx.project)[-1].module == "axil_xbar_SUB_2"

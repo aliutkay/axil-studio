@@ -188,6 +188,7 @@ class IPBlock:
     ref: str = ""           # address-map view only: name of the IP definition (not saved)
     panel: str = ""         # IP interface id (axil_studio.interfaces), started from the Debug Bridge; "" = none
     hdl_gen: str = ""       # HDL generator id (core/generators.py): makes <instance>_pk.v from settings; "" = none
+    sources: List[str] = field(default_factory=list)   # the IP's own HDL files in compile order (core/sources.py)
 
     def get_register(self, name) -> Optional[Register]:
         return next((r for r in self.registers if r.name == name), None)
@@ -215,6 +216,8 @@ class IPBlock:
             d["panel"] = self.panel
         if self.hdl_gen:
             d["hdl_gen"] = self.hdl_gen
+        if self.sources:
+            d["sources"] = list(self.sources)
         return d
 
     @staticmethod
@@ -223,7 +226,7 @@ class IPBlock:
                        [Register.from_dict(r) for r in d.get("registers", [])], d.get("source", ""),
                        str(d.get("version", "")), d.get("regspec"),
                        panel=d.get("panel") or (d.get("regspec") or {}).get("panel", ""),
-                       hdl_gen=d.get("hdl_gen", ""))
+                       hdl_gen=d.get("hdl_gen", ""), sources=[str(x) for x in d.get("sources", [])])
 
 
 @dataclass

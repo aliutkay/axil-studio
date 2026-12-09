@@ -1,8 +1,8 @@
 """Project shared by every tool in the hub.
 
 The common file is the project (.axproj.json, model.Project). It holds
-  * IP definitions (register maps): Register Map Editor writes them, Slave Interface Wrapper
-    generates HDL from them, IP Library moves them to and from library files,
+  * IP definitions (register maps): Register Map Editor writes them, HDL Generator
+    generates and exports their HDL, IP Library moves them to and from library files,
   * the address map (IP instances with base addresses; one IP may be placed several times):
     Address Map Editor edits it, Interconnect Configurator builds the crossbar from it,
   * UART-to-AXI Debug Bridge reads and writes the registers of the instances on the board.
@@ -13,6 +13,7 @@ import os
 import re
 
 from axil_studio.core import addrmap
+from axil_studio.core import sources as SRC
 from axil_studio.history import History
 
 from PySide6.QtCore import QObject, QSettings, Signal
@@ -97,12 +98,19 @@ class ProjectContext(QObject):
         old_path, old_libs = self.project.path, list(self.project.libraries)
         if path:      # library paths are relative to the project file: re-base them on the new place
             libs = [self._abs(p) for p in self.project.libraries]
+            old_dir = os.path.dirname(old_path) if old_path else ""
+            old_sources = {ip.name: list(ip.sources) for ip in self.project.ips}
+            for ip in self.project.ips:     # IP source files too
+                ip.sources = SRC.rebase(ip.sources, old_dir, os.path.dirname(os.path.abspath(path)))
             self.project.path = path
             self.project.libraries = [self._rel(p) for p in libs]
         try:
             self.project.save(path)
         except Exception:
             self.project.path, self.project.libraries = old_path, old_libs    # still the old file
+            if path:
+                for ip in self.project.ips:
+                    ip.sources = old_sources.get(ip.name, ip.sources)
             raise
         self.dirty = False
         self.history.mark_saved()
@@ -206,6 +214,10 @@ class ProjectContext(QObject):
         return inst
 
     # ------------------------------------------------------------ IP libraries
+    def _project_dir(self):
+        """Folder of the project file ("" while it is not saved: paths stay absolute)."""
+        return os.path.dirname(os.path.abspath(self.project.path)) if self.project.path else ""
+
     def _abs(self, path):
         if os.path.isabs(path) or not self.path:
             return path
@@ -273,6 +285,7 @@ class ProjectContext(QObject):
         add_instance). Returns the definition's name in the project."""
         ip = entry.definition(name)
         ip.source = lib.name
+        ip.sources = SRC.rebase(ip.sources, os.path.dirname(lib.path or ""), self._project_dir())
         self.put_ip(ip, source)
         self.use_library(lib)
         return ip.name
@@ -281,6 +294,7 @@ class ProjectContext(QObject):
         """Put a project IP (and its register spec when known) into a library."""
         stored = copy.deepcopy(ip)
         stored.base, stored.regspec, stored.ref = 0, None, ""
+        stored.sources = SRC.rebase(stored.sources, self._project_dir(), os.path.dirname(lib.path or ""))
         keep = list(lib.entries)
         replaced = lib.put(LibEntry(stored, regspec if regspec is not None else copy.deepcopy(ip.regspec)))
         try:

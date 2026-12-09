@@ -7,9 +7,9 @@ görünüm, açık/koyu tema):
 | Araç | Ne yapar |
 |---|---|
 | **Register Map Editor** | AXI4-Lite IP'ler için register haritası tasarımı: registerlar, bit alanları, erişim türleri, reset değerleri ve değer kodlamaları; Verilog / VHDL'den port aktarma ve Excel'e aktarma |
-| **Slave Interface Wrapper** | Register haritasından AXI4-Lite slave üretimi: sentezlenebilir Verilog, kendini denetleyen testbench ve register dokümanı; hazır modüller için HDL Designer wrapper'ları |
 | **Address Map Editor** | Sistem adres haritası: bus hiyerarşisinde IP örnekleri, harici slave'ler ve alt sistemler; otomatik / sabit taban adres, pencere boyutlandırma, hizalama ve çakışma denetimi, Excel'e aktarma |
-| **Interconnect Configurator** | Adres haritasındaki her bus için crossbar yapılandırması (master'lar, modül adları, port stili), sistem ve crossbar blok diyagramları, ZipCPU axilxbar wrapper'ları |
+| **Interconnect Configurator** | Adres haritasındaki her bus için crossbar yapılandırması (master'lar, modül adları, port stili), sistem ve crossbar blok diyagramları |
+| **HDL Generator** | Projenin tüm HDL'i tek export klasöründe: IP'lerin kendi kaynakları, register haritalarından AXI4-Lite slave'ler, üreticiyle ayarlanan parametresiz HDL Designer blokları, axilxbar crossbar'ları ve komut sıralayıcı blokları; her dosyadan tek kopya, `files.f` derleme listesi |
 | **UART-to-AXI Debug Bridge** | UART hexbus köprüsü üzerinden donanımda register erişimi: çözümlenmiş register görünümleri, periyodik okuma, yerleşik simülatör; kendi arayüzü olan IP'ler için **IP arayüzü** (ör. axiluart_phy'nin UART arayüzü) |
 | **IP Library** | Proje ve paylaşılan IP kütüphaneleri için IP yönetimi: sürümlü IP'ler, adres haritasındaki örnekleri, projeler ile kütüphaneler arasında aktarım |
 
@@ -76,8 +76,8 @@ dosyaları açılırken IP'ler ve interconnect slave listesi otomatik olarak IP 
   seçilen yer sonraki Kaydet'lerde kullanılır. Kütüphaneden açılan IP'de Kaydet o kütüphaneye yazar. **İçe aktar…** bir
   `.regspec.json` açar. (Eski *Projeye kaydet* / *Kütüphaneye kaydet* / *Dosyaya kaydet* düğmeleri bunlarla değişti.)
 - **IP aç** IP Library'den bir IP açar.
-- **Wrapper'da aç**: HDL üretimi için Slave Interface Wrapper'ı açar. IP adres haritasına Address Map Editor'da
-  (ya da IP Library'de) yerleştirilir.
+- **HDL'i göster**: IP'nin slave'ini HDL Generator'da açar (önizleme, testbench, export). HDL Generator adres
+  haritasına yerleşmiş IP'leri üretir; IP adres haritasına Address Map Editor'da (ya da IP Library'de) yerleştirilir.
 - **Excel'e aktar…** register haritasını `.xlsx` olarak yazar (IP projede yerleşmişse ilk adresi, değilse 0 base
   olarak; Özet sayfasındaki sarı hücreden değiştirilebilir).
 - Sağda üstte seçili registerın kartı (bit haritası ve bit alanları), altında ayrı **Yerleştirilmemiş bit alanları**
@@ -105,9 +105,10 @@ dosyaları açılırken IP'ler ve interconnect slave listesi otomatik olarak IP 
   Yerleştirilmemiş alanlar IP ile birlikte saklanır (proje, `.regspec.json`, kütüphane) ama HDL'e girmez.
 - Kısayollar: Ctrl+R yeni register, Ctrl+F yeni alan, Ctrl+I port içe aktar, Enter düzenle, Delete sil.
 
-## Slave Interface Wrapper
+## Register haritasından AXI4-Lite slave
 
-AXI4-Lite slave'i register haritasından üretir. Üretilen `<ip>.v`, ZipCPU wb2axip `hdl/easyaxil.v` dosyasının
+HDL Generator, adres haritasına yerleşmiş ve register haritası AXIL Studio'da tasarlanmış her IP için AXI4-Lite
+slave'i üretir (kendi HDL'ini getiren, yani yalnızca kaynak dosyası ya da üreticisi olan IP'ler için üretmez). Üretilen `<ip>.v`, ZipCPU wb2axip `hdl/easyaxil.v` dosyasının
 kendisidir; yalnızca easyaxil'in kullanıcıya bıraktığı yerler değişir:
 
 - modül adı, `C_AXI_ADDR_WIDTH` varsayılanı ve IP tarafı portları,
@@ -119,10 +120,10 @@ kendisidir; yalnızca easyaxil'in kullanıcıya bıraktığı yerler değişir:
 AXI el sıkışması (skidbuffer'lı ve skidbuffer'sız iki dal, `OPT_SKIDBUFFER`, `OPT_LOWPOWER`) olduğu gibi kalır;
 `OPT_SKIDBUFFER=1` için `hdl/v2005/common/skidbuffer.v` gerekir. Üretilen dosyayı `hdl/easyaxil.v` ile karşılaştırarak farklar
 görülebilir. `FORMAL` bölümü yalnızca formal doğrulama araçlarında (SymbiYosys) derlenir; sentez ve simülasyon
-onu görmez. **IP seç** (IP Library) ya da
-**Dosyadan aç** (`.regspec.json`) ile kaynak seçilir; sağda register haritası özeti ile Verilog ve
-doküman önizlemesi vardır (C header adres haritasından üretilir: Address Map Editor → *C header…*). Register haritasını değiştirmek için **Register haritasını düzenle** (ya da özette
-bir registera çift tık) Register Map Editor'u açar; değişiklikler Wrapper'a anında yansır.
+onu görmez. Proje dışındaki bir `.regspec.json` önce Register Map Editor'da açılıp projeye IP olarak kaydedilir ve
+adres haritasına yerleştirilir. HDL Generator'da dosya seçilince önizlenir; **Testbench çalıştır** seçili slave'in
+kendini denetleyen testbench'ini iverilog ile geçici bir klasörde çalıştırır (C header adres haritasından üretilir:
+Address Map Editor → *C header…*).
 
 ```
 python -m axil_studio.core.axilgen my_ip.regspec.json -o out --project bench.axproj.json   # komut satırı
@@ -130,10 +131,8 @@ python -m axil_studio.core.axilgen my_ip.regspec.json -o out --base 0x40002000  
 python -m axil_studio.core.axilgen --dump-spec my_ip.regspec.json --base 0x40002000      # girdiyi göster, yazma
 ```
 
-VHDL dosyası üretilmez (ZipCPU kaynaklarının da VHDL karşılığı yok). **Verilog önizleme** sekmesinde *Dosya*
-listesinden hangi dosyanın gösterileceği seçilir: IP (`<ip>.v`), HDL Designer wrapper'ı (`<ip>_pk.v`), örnekleme
-şablonları ve testbench. Interconnect Configurator'da da aynı liste vardır: `<ad>.v`, `<ad>_pk.v` ve başvuru için
-ZipCPU `axilxbar.v` (salt okunur).
+VHDL dosyası üretilmez (ZipCPU kaynaklarının da VHDL karşılığı yok). Komut satırı `axilgen` örnekleme şablonlarını,
+testbench'i ve dokümanı da yazar; export'a yalnızca tasarımın HDL'i girer.
 
 **Alan tipleri**
 
@@ -147,18 +146,18 @@ ZipCPU `axilxbar.v` (salt okunur).
 
 Register seçenekleri: `o_<reg>_wr` / `o_<reg>_rd` strobe'ları (FIFO push/pop için).
 
-**HDL Designer için paketli AXI wrapper'ı** (kutu işaretliyse): IP her zaman normal `S_AXI_*` portlu `<ip>.v` olarak üretilir; üstüne `<ip>_pk.v` HDL Designer bloğu (`SLAVE_AXI_REQ/RSP`, içinde normal IP) ve onun `_pk_inst.v` örnekleme şablonu eklenir. Hazır IP'ler için aynı blok **Hazır IP için HDL Designer wrapper'ı…** ile üretilir.
+**HDL Designer için paketli AXI wrapper'ı** (register spec'inde açıksa): IP her zaman normal `S_AXI_*` portlu `<ip>.v` olarak üretilir; üstüne `<ip>_pk.v` HDL Designer bloğu (`SLAVE_AXI_REQ/RSP`, içinde normal IP) eklenir. Hazır modüller için aynı blok HDL Generator'da **Hazır modülü sar…** ile üretilir.
 
-**Üretilen dosyalar:** `<ip>.v` (normal S_AXI_* portlu IP), `<ip>_pk.v` + `_pk_inst.v` (HDL Designer wrapper'ı, isteğe bağlı), `<ip>_tb.v` (kendini kontrol eden testbench),
-`<ip>_inst.v`, `<ip>_regs.md`, `<ip>.hdlspec.json` (Verilog dosyalarının tek girdisi),
-`<ip>.regspec.json` (register haritasının tamamı, yeniden açmak için). Excel register haritası Register Map Editor'dan
+**Export'a girenler:** `ip/<IP>/<ip>.v` (normal S_AXI_* portlu IP) ve `ip/<IP>/<ip>_pk.v` (HDL Designer wrapper'ı).
+Komut satırı `axilgen` ayrıca `<ip>_tb.v`, `<ip>_inst.v`, `<ip>_pk_inst.v`, `<ip>_regs.md`, `<ip>.hdlspec.json`
+(Verilog dosyalarının tek girdisi) ve `<ip>.regspec.json` (register haritasının tamamı) yazar. Excel register haritası Register Map Editor'dan
 (ya da tüm harita için Address Map Editor'dan) aktarılır; komut satırı `axilgen` ayrıca `<ip>_regmap.xlsx` yazar.
 
-**Spec sekmesi** (salt okunur): IP'nin **HDL spec**'ini gösterir, yani Verilog'u üreten koda giden verinin tamamını
+**Spec** (Register Map Editor, salt okunur): IP'nin **HDL spec**'ini gösterir, yani Verilog'u üreten koda giden verinin tamamını
 ve yalnızca onu: modül adı, HDL Designer wrapper'ı, registerlar (ad, offset, strobe'lar) ve bit alanları (ad, konum,
 genişlik, tür, reset, irq, sync). Açıklamalar, değer anlamları, gösterim biçimleri, sürüm ve adres koda etki etmediği
 için içinde yoktur (bunlar doküman, Excel ve adres haritasının C header'ına gider). **Kopyala** ve **Kaydet (.hdlspec.json)** vardır.
-Register Map Editor'da üst bardaki **Spec** aynı görünümü ayrı bir pencerede açar, düzenledikçe güncellenir.
+Register Map Editor'da üst bardaki **Spec** bu görünümü ayrı bir pencerede açar, düzenledikçe güncellenir.
 Bkz. [İki parçalı yapı ve testler](#iki-parçalı-yapı-ve-testler).
 
 **Açıklamalar ve değer anlamları:** IP, register ve alan açıklamaları çok satırlı yazılabilir.
@@ -172,7 +171,7 @@ RW/W1C için ikisi de. HDL ve C yorumlarına açıklamanın yalnızca ilk satır
 - *Bit Görünümü*: 32 bitlik yerleşim, tipe göre renkli
 
 **Notlar**
-- Adres çözümü yalnızca alt bitlerle yapılır; interconnect'in tam adresi bağlanabilir. Register haritasında ve Wrapper'da base adres yoktur; adresler yalnızca Address Map Editor'da verilir (Wrapper'ın testbench çıktısı ile Excel IP'nin adres haritasındaki ilk adresini kullanır, yerleşmemişse 0; komut satırında `--base` ile verilir, varsayılan 0). Eski `.regspec.json` dosyalarındaki `base` okunurken yok sayılır. Excel'de Özet sayfasındaki sarı hücre değişince tüm adresler formülle güncellenir.
+- Adres çözümü yalnızca alt bitlerle yapılır; interconnect'in tam adresi bağlanabilir. Register haritasında base adres yoktur; adresler yalnızca Address Map Editor'da verilir (Excel IP'nin adres haritasındaki ilk adresini kullanır, yerleşmemişse 0; komut satırında `--base` ile verilir, varsayılan 0). Eski `.regspec.json` dosyalarındaki `base` okunurken yok sayılır. Excel'de Özet sayfasındaki sarı hücre değişince tüm adresler formülle güncellenir.
 - `i_reset` ve `o_irq` port adları ayrılmıştır (easyaxil'in iç reset sinyali ve kesme çıkışı); bunları üretecek register / alan adları doğrulamada reddedilir (ör. `RESET` registerında `RESET` RO alanı).
 - Libero: `C_AXI_ADDR_WIDTH` parametresini interconnect slave adres genişliğine eşitle; BIF tipi AXI4, slave slotu AXI4-Lite.
 - Tüm registerlar `S_AXI_ARESETN` ile resetlenir (PolarFire `initial` bloğunu yok sayar).
@@ -236,7 +235,7 @@ RW/W1C için ikisi de. HDL ve C yorumlarına açıklamanın yalnızca ilk satır
   offset'leri, bit alanlarının shift / mask tanımları ve IP sürümü; her örnek için `<ÖRNEK>_BASE`, `<ÖRNEK>_SIZE` ve
   register adresleri (`UART0_PHY_CTRL = UART0_BASE + AXILUART_PHY_PHY_CTRL_OFFSET`); harici slave'ler ve alt sistemler
   için taban ve pencere. Register haritasının kendi adresi olmadığı için (bir IP birden çok yerde olabilir) header
-  Wrapper'da değil burada üretilir. Komut satırı: `python -m axil_studio.core.cheader proje.axproj.json -o map.h`.
+  HDL Generator'da değil burada üretilir. Komut satırı: `python -m axil_studio.core.cheader proje.axproj.json -o map.h`.
 - **Assembler include…** aynı adları cmd_seq assembler'ı için `.equ` satırları olarak yazar (`<proje>_map.inc`;
   register adresleri mutlak, bit alanları `_SHIFT` / `_MASK`). Programda `.include "<proje>_map.inc"`. Komut
   sıralayıcı arayüzü bu adları dosyaya gerek kalmadan doğrudan projeden alır.
@@ -251,9 +250,9 @@ RW/W1C için ikisi de. HDL ve C yorumlarına açıklamanın yalnızca ilk satır
   gelen isteklerdir; ek master'lar (ör. yerel DMA) eklenebilir ve yalnızca o crossbar'ın slave'lerine erişir (tek
   slave'li alt sisteme master eklemek ona crossbar kazandırır). **Wrapper** stili tüm interconnect'ler için ortaktır.
 - **Komut sıralayıcı alt sistemlerde** MASTER0'ı cmd_seq bloğu sürer (üst bus'tan gelen istekler cmd_seq'ten
-  geçer). Üretilen dosyalara her biri için parametreleri doldurulmuş bir cmd_seq instance şablonu eklenir
-  (`<alt sistem>_cmd_seq_inst.v`: `SELF_ID`, `IMEM_AW`, `DMEM_AW`, zaman aşımları; S_AXI üst bus'taki SLAVE portuna,
-  M_AXI alt sistemin MASTER0'ına ya da tek slave'ine). RTL `hdl/cmd_seq/rtl`, HDL Designer için `hdl/cmd_seq_pk.v`.
+  geçer). HDL Generator her biri için ayarları gömülü `<alt sistem>_cmd_seq_pk.v` bloğunu ve cmd_seq RTL'ini
+  (`hdl/cmd_seq/rtl`) `ip/cmd_seq/` altına export eder (S_AXI üst bus'taki SLAVE portuna, M_AXI alt sistemin
+  MASTER0'ına ya da tek slave'ine bağlanır).
 - Slave portları adres haritasından gelir (salt okunur liste; satıra çift tık Address Map Editor'u açar, alt sistem
   satırına çift tık o alt sistemi seçer). Master'larda satırdaki kalem adı değiştirir, çöp kutusu siler;
   ada çift tık da olur.
@@ -269,11 +268,10 @@ RW/W1C için ikisi de. HDL ve C yorumlarına açıklamanın yalnızca ilk satır
   ve gösterimle, açık renklerde ve beyaz zeminde kaydeder; draw.io dosyasında her blok, yazı ve bağlantı ayrı,
   düzenlenebilir bir şekildir. Fare tekerleği imleç etrafında yakınlaştırır, boş alanı sürüklemek kaydırır,
   trackpad'de iki parmakla sıkıştırma da çalışır.
-- **Spec** sekmesi (salt okunur) seçili interconnect'in ya da hepsinin **HDL spec**'ini gösterir: wrapper Verilog'una giden verinin tamamı ve yalnızca o: modül adı, master sayısı, her slave'in adresi ve maskesi, HDL Designer wrapper'ı, axilxbar parametreleri (`OPT_LOWPOWER`, `OPT_LINGER`, `LGMAXBURST`). Port adları koda etki etmediği için yoktur. **Kopyala**, **Kaydet (.hdlspec.json)** (hepsi seçiliyse her biri ayrı dosya).
-- **Verilog önizleme** sekmesi her interconnect'in üretilecek wrapper'larını gösterir. **Wrapper** seçimi:
-  *Yalnızca ayrık AXI portları* (`<ad>.v`) ya da *Ayrık portlar + HDL Designer* (`<ad>.v` ve onu saran `<ad>_pk.v`).
-- **Üret…** her crossbar için ayrı dosyalar yazar (`axil_xbar.v`, `axil_xbar_SUB_0.v` …, `.md`, `.hdlspec.json`);
-  tek slave'li alt sistemler ve sistem bağlantısı için dosya üretilmez.
+- **HDL'i göster** crossbar wrapper'larını HDL Generator'da açar: her crossbar için `<ad>.v` ve (*Ayrık portlar +
+  HDL Designer* stilinde) onu saran `<ad>_pk.v`, ZipCPU `axilxbar.v` / `addrdecode.v` ile birlikte
+  `ip/interconnect/` altına export edilir. Tek slave'li alt sistemler için dosya üretilmez. HDL spec'i komut satırında:
+  `python -m axil_studio.core.axilgen --dump-spec <proje>`.
 - Üst interconnect'in ayarları proje dosyasında (`.axproj.json` içindeki `interconnect`), bir alt sistemin crossbar
   ayarları alt sistemin kaydında (`xbar`) saklanır. **İçe aktar** `.xbar.json` dosyasından seçili interconnect'in modül
   adını, stilini ve master'larını alır (slave'ler ve adresler adres haritasından gelir); **Dışa aktar** seçili
@@ -338,7 +336,7 @@ Paketli bus her zaman 32 bit adres ve veri taşır; daha dar adresli çekirdekle
 
 - Xbar'ın `_pk` wrapper'ında portlar `MASTER<i>_AXI_REQ/RSP` ve `SLAVE<j>_AXI_REQ/RSP` olur; parametresi yoktur.
 - Paketli IP'lerin üst modülü `SLAVE_AXI_REQ/RSP` portludur.
-- Hazır modüller için: Slave Interface Wrapper'da **Hazır IP için HDL Designer wrapper'ı…** ya da `python -m axil_studio.core.axilgen --pack axilgpio.v -o out`.
+- Hazır modüller için: HDL Generator'da **Hazır modülü sar…** ya da `python -m axil_studio.core.axilgen --pack axilgpio.v -o out`.
   ANSI başlıklı her modülde çalışır; `S_AXI_*` grubu `SLAVE_AXI_REQ/RSP`, `M_AXI_*` grubu `MASTER_AXI_REQ/RSP` olur, diğer portlar aynen geçer.
 - **`_pk` bloklarında parametre (generic) yoktur.** VHDL üst blok Verilog parametrelerini `integer` generic'e çevirir;
   32 bitlik adres ve maskeler (ör. `32'hFFFF_F000`) taşar. Bu yüzden değerler bloğun içine sayı olarak yazılır: port
@@ -461,18 +459,49 @@ Komut sıralayıcı alt sistemlerin arayüzü (`interfaces/cmd_seq/`). Başlıkt
 - **D-mem:** tüm D-mem penceresi (SNAP_EN açıksa yayınlanan bank); değere çift tıklayıp yazılır.
 
 ## HDL Generator
+
+Projede kullanılan tüm HDL tek **export klasöründe** toplanır; her dosya bir kez yazılır:
+
+```
+<export>/
+  ip/
+    common/          birden çok grubun kullandığı dosyalar (skidbuffer.v …), tek kopya
+    <IP>/            IP'nin kendi kaynakları, register haritasından üretilen slave (<ip>.v, <ip>_pk.v) ve
+                     örneklerinin üretici blokları (<örnek>_pk.v)
+    <blok>/          elle eklenen blok (ör. hexbus Debug Bridge) ve kaynakları
+    interconnect/    axilxbar.v, addrdecode.v ve crossbar wrapper'ları
+    cmd_seq/         cmd_seq RTL ve her sıralayıcı alt sistemin bloğu
+  files.f            tüm dosyalar, derleme sırasıyla
+  export.json        yazılanların kaydı (yol, tür, grup, SHA-256)
+```
+
+- **Tek kopya:** bir IP'nin kaynakları örnek sayısından bağımsız bir kez kopyalanır; iki grubun kullandığı dosya
+  `ip/common/` altına gider. Aynı adlı iki farklı dosya export'u durdurur (modüller çakışırdı).
+- **Güvenli yazma:** içeriği değişmeyen dosya yeniden yazılmaz (HDL Designer / Vivado gereksiz yeniden derlemez).
+  Artık üretilmeyen dosya yalnızca önceki `export.json`'da kayıtlıysa ve o zamandan beri elle değiştirilmediyse
+  silinir; klasöre elle konan dosyalara dokunulmaz. Doküman, testbench ve örnekleme şablonları export'a girmez.
+- **IP kaynakları:** her IP kendi HDL dosyalarını derleme sırasıyla `sources` alanında listeler (IP Library →
+  *Kaynak dosyalar…*). Yol, listeyi tutan dosyaya (kütüphane ya da proje) göredir; AXIL Studio ile gelen dosyalar
+  `@studio/hdl/...` yazılır. IP kütüphaneden projeye alınınca ya da proje başka yere kaydedilince yollar taşınır.
+  Yerleşik IP'ler (GPIO, UART PHY, cmd_seq) ve üreticiler (`axil-generator.json` → `sources`) listelerini getirir.
+- **Liste:** sol tarafta export klasörünün grupları ve dosyaları (tür, export durumu: yeni / değişti / güncel,
+  üretici ayarı ya da kaynak yolu), sağda seçili dosyanın önizlemesi. Hata ve uyarılar listenin altında.
+- **Tümünü export et:** her üreticiyi projede saklanan ayarlarla penceresiz yeniden çalıştırır, sonra klasörü yazar.
+  Export klasörü projede saklanır (proje dosyasına göre).
+- **Testbench çalıştır:** seçili slave'in testbench'i (iverilog). **Hazır modülü sar…:** hazır bir AXI4-Lite modülü
+  için parametresiz `<modül>_pk.v` HDL Designer bloğu.
+
+### Üreticiler
+
 Bazı IP'lerin kendi **üretici uygulaması** var: anlamlı değerleri sorar (saat, baud, hat tipi, pin
 sayısı …), IP'nin parametre değerlerini hesaplar. Studio da **`<örnek>_pk.v`** yazar: paketli AXI
 portları, **parametre yok**, değerler port genişliklerinde ve IP'nin örneklenmesinde gömülü, örnek
 başına ayrı modül (UART1 → `uart1_pk`, UART2 → `uart2_pk`; ikisi farklı baud'da olabilir). VHDL üst
 blok generic görmez, 32 bitlik değerler taşmaz.
 
-- **Liste:** HDL Generator aracı (Araçlar menüsü, Ctrl+7) üreticisi olan her adres haritası örneğini
-  ve elle eklenen blokları (adres haritasında olmayan bir bus master, ör. hexbus) gösterir.
 - **Yapılandır…:** IP'nin üretici penceresini açar. Hesaplanan değerler yazarken güncellenir (baud
   böleni, gerçek baud ve hata %, DE çevrimleri …); hata varsa Tamam kapalıdır.
-- **Hepsini üret:** her üreticiyi projede saklanan ayarlarla penceresiz yeniden çalıştırır ve
-  blokları çıktı klasörüne yazar. Saat değişince tek tuş.
+- **Blok ekle…:** adres haritasında olmayan bir bus master (ör. hexbus) için blok.
 - Address Map Editor'da örneğe sağ tık → *HDL bloğunu yapılandır*.
 
 | Üretici | Ayarlar | Parametreler |
@@ -487,7 +516,8 @@ IP, üreticisini kütüphane kaydında belirtir (`"hdl_gen": "axiluart_phy"`). Y
 ## IP Library
 
 - **Bu projedeki IP'ler**: projedeki tüm IP tanımları; altlarında adres haritasındaki örnekleri ve adresleri.
-  Projedeki IP için: *Adres haritasına ekle*, *Register Map Editor'da aç*, *Wrapper'da aç*, *Kütüphaneye kaydet…*,
+  Projedeki IP için: *Adres haritasına ekle*, *Register Map Editor'da aç*, *HDL'i göster*, *Kaynak dosyalar…*
+  (IP'nin kendi HDL dosyaları, derleme sırasıyla; HDL Generator export'a kopyalar), *Kütüphaneye kaydet…*,
   *Projeden kaldır* (örnekleri de çıkar). Bir örneğe çift tık Address Map Editor'u açar.
 - **Kütüphaneler**: IP kütüphaneleri `.axlib.json` dosyalarıdır; aynı anda birden fazla kütüphane açılabilir,
   açık kütüphaneler projeler arasında açık kalır. Her değişiklik dosyaya hemen yazılır. Kütüphanedeki IP

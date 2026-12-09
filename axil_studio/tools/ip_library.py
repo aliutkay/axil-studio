@@ -15,11 +15,13 @@ import os
 
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QAction, QColor
-from PySide6.QtWidgets import (QDialog, QDialogButtonBox, QFileDialog, QHBoxLayout, QHeaderView, QInputDialog,
-                               QLineEdit, QMessageBox, QSplitter, QTabWidget, QTreeWidget, QTreeWidgetItem,
-                               QVBoxLayout, QWidget)
+from PySide6.QtWidgets import (QAbstractItemView, QDialog, QDialogButtonBox, QFileDialog, QHBoxLayout,
+                               QHeaderView, QInputDialog, QLabel, QLineEdit, QListWidget, QListWidgetItem,
+                               QMessageBox, QSplitter, QTabWidget, QTreeWidget, QTreeWidgetItem, QVBoxLayout,
+                               QWidget)
 
 from axil_studio.core import axilgen as G
+from axil_studio.core import sources as SRC
 from axil_studio import ROOT, theme, ui
 from axil_studio.tools.base import ToolPage
 from axil_studio.tools.regmap import fill_regmap_tree, regmap_tree
@@ -114,14 +116,16 @@ class IPLibraryPage(ToolPage):
         self.import_btn = ui.button(tr("Bring into project"), "arrow", None, self.import_to_project,
                                     tr("Copy the library IP into the project's IPs (without an address)"))
         self.regmap_btn = ui.button(tr("Open in Register Map Editor"), "regmap", None, self.open_in_regmap)
-        self.wrapper_btn = ui.button(tr("Open in Wrapper"), "wrapper", None, self.open_in_wrapper,
-                                     tr("Generate the HDL in the Slave Interface Wrapper"))
+        self.wrapper_btn = ui.button(tr("Show HDL"), "generator", None, self.open_in_hdl_generator,
+                                     tr("This IP's files in the HDL Generator (sources, slave, blocks)"))
+        self.src_btn = ui.button(tr("Source files…"), "file", None, self.edit_sources,
+                                 tr("The IP's own HDL files, in compile order: the HDL Generator copies them to the export folder"))
         self.addr_btn = ui.button(tr("Open in Address Map Editor"), "addrmap", None, self.open_in_addrmap)
         self.store_btn = ui.button(tr("Store in library…"), "save", None, self.store_project_ip,
                                    tr("Store this project IP in a library"))
         self.rename_btn = ui.button(tr("Rename…"), None, "ghost", self.rename_entry)
         self.del_btn = ui.button(tr("Delete"), None, "ghost", self.delete_selected)
-        self.buttons = (self.map_btn, self.import_btn, self.regmap_btn, self.wrapper_btn, self.addr_btn,
+        self.buttons = (self.map_btn, self.import_btn, self.regmap_btn, self.wrapper_btn, self.src_btn, self.addr_btn,
                         self.store_btn, self.rename_btn, self.del_btn)
         for b in self.buttons:
             brow.addWidget(b)
@@ -276,7 +280,7 @@ class IPLibraryPage(ToolPage):
         kind = key[0] if key else None
         visible = {
             "lib": (self.map_btn, self.import_btn, self.regmap_btn, self.rename_btn, self.del_btn),
-            "proj": (self.map_btn, self.regmap_btn, self.wrapper_btn, self.store_btn, self.del_btn),
+            "proj": (self.map_btn, self.regmap_btn, self.wrapper_btn, self.src_btn, self.store_btn, self.del_btn),
             "inst": (self.addr_btn, self.regmap_btn),
         }.get(kind, ())
         for b in self.buttons:
@@ -302,12 +306,14 @@ class IPLibraryPage(ToolPage):
             self.d_sub.setText(tr("Library: {0}").format(lib.name) + (f" · {e.updated}" if e.updated else "")
                                + (tr(" · other versions: {0}").format(', '.join(others)) if others else "")
                                + (tr(" · has a register spec") if e.regspec else "")
+                               + (tr(" · {0} source files").format(len(ip.sources)) if ip.sources else "")
                                + (tr(" · in the project (version {0}, {1}× in the address map)").format(used.version or '—', len(self.ctx.project.instances_of(used.name))) if used else ""))
         elif kind == "proj":
             ip = key[1]
             insts = self.ctx.project.instances_of(ip.name)
             self.d_title.setText(f"{ip.name}" + (tr("   ·   version {0}").format(ip.version) if ip.version else ""))
             self.d_sub.setText(tr("In the project") + (tr(" · source: {0}").format(ip.source) if ip.source else "")
+                               + (tr(" · {0} source files").format(len(ip.sources)) if ip.sources else "")
                                + (tr(" · in the address map:").rstrip() + " " + ", ".join(f"{i.name} @ {hex32(i.base)}" for i in insts)
                                   if insts else tr(" · not in the address map")))
         else:
@@ -585,9 +591,24 @@ class IPLibraryPage(ToolPage):
             w = self.open_tool("regmap")
             w.page.load_spec(spec, tr("{1} from the library {0}").format(lib.name, e.version), lib.name)
 
-    def open_in_wrapper(self):
+    def open_in_hdl_generator(self):
         if self._sel and self._sel[0] == "proj":
-            self.open_tool("wrapper").page.load_project_ip(self._sel[1].name)
+            name = self._sel[1].name
+            if not self.open_tool("hdlgen").page.show_group(name):
+                self.status(tr("{0} is not placed in the address map, so it is not exported").format(name))
+
+    def edit_sources(self):
+        if not self._sel or self._sel[0] != "proj":
+            return
+        ip = self._sel[1]
+        base = os.path.dirname(os.path.abspath(self.ctx.path)) if self.ctx.path else ""
+        new = SourcesDialog.ask(self, ip.name, ip.sources, base)
+        if new is None or new == ip.sources:
+            return
+        ip.sources = new
+        self.ctx.mark_modified(self.tool_id)
+        self._show(self._sel)
+        self.status(tr("{0}: {1} source files").format(ip.name, len(new)))
 
     def open_in_addrmap(self):
         if self._sel and self._sel[0] == "inst":
@@ -1015,3 +1036,75 @@ class SaveAsDialog:
                  ("library", tr("Library"), LibraryPane(ctx, name, version, prefer_lib)),
                  ("file", tr("File (.regspec.json)"), FilePane(path))]
         return _PaneDialog(parent, tr("Save as: {0}").format(name), panes, SaveAsDialog.ORDER.index(select)).ask()
+
+
+# ============================================================================ source files dialog
+class SourcesDialog(QDialog):
+    """The IP's own HDL files in compile order (IPBlock.sources): add, remove, reorder."""
+
+    def __init__(self, parent, name, sources, base_dir):
+        super().__init__(parent)
+        self.base_dir = base_dir
+        self.setWindowTitle(tr("{0}: source files").format(name))
+        self.resize(720, 420)
+        lay = QVBoxLayout(self)
+        note = QLabel(tr("The IP's own HDL that does not change with the project, in compile order. The HDL "
+                         "Generator copies these files to ip/{0}/ of the export folder (a file several IPs use "
+                         "goes to ip/common/ once). Paths are kept relative to the project file.").format(name))
+        note.setWordWrap(True)
+        lay.addWidget(note)
+        row = QHBoxLayout()
+        self.list = QListWidget()
+        self.list.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
+        self.list.setDragDropMode(QAbstractItemView.DragDropMode.InternalMove)
+        for s in sources:
+            self._add_item(s)
+        row.addWidget(self.list, 1)
+        col = QVBoxLayout()
+        for text, slot in ((tr("Add files…"), self.add_files), (tr("Remove"), self.remove),
+                           (tr("Up"), lambda: self.move(-1)), (tr("Down"), lambda: self.move(1))):
+            col.addWidget(ui.button(text, None, None, slot))
+        col.addStretch(1)
+        row.addLayout(col)
+        lay.addLayout(row, 1)
+        bb = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
+        bb.accepted.connect(self.accept)
+        bb.rejected.connect(self.reject)
+        lay.addWidget(bb)
+
+    def _add_item(self, entry):
+        it = QListWidgetItem(entry)
+        path = SRC.resolve(entry, self.base_dir)
+        it.setToolTip(path)
+        if not os.path.isfile(path):
+            it.setForeground(QColor(theme.manager().tokens["danger"]))
+            it.setToolTip(tr("Not found: {0}").format(path))
+        self.list.addItem(it)
+
+    def sources(self):
+        return [self.list.item(i).text() for i in range(self.list.count())]
+
+    def add_files(self):
+        paths, _ = QFileDialog.getOpenFileNames(self, tr("HDL files"), self.base_dir,
+                                                tr("HDL (*.v *.sv *.vh *.svh *.vhd *.vhdl);;All files (*)"))
+        have = {os.path.normcase(SRC.resolve(s, self.base_dir)) for s in self.sources()}
+        for p in paths:
+            if os.path.normcase(os.path.normpath(p)) not in have:
+                self._add_item(SRC.relative(p, self.base_dir))
+
+    def remove(self):
+        for it in self.list.selectedItems():
+            self.list.takeItem(self.list.row(it))
+
+    def move(self, step):
+        r = self.list.currentRow()
+        if r < 0 or not 0 <= r + step < self.list.count():
+            return
+        it = self.list.takeItem(r)
+        self.list.insertItem(r + step, it)
+        self.list.setCurrentRow(r + step)
+
+    @staticmethod
+    def ask(parent, name, sources, base_dir):
+        dlg = SourcesDialog(parent, name, sources, base_dir)
+        return dlg.sources() if dlg.exec() == QDialog.DialogCode.Accepted else None

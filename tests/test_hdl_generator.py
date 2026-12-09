@@ -123,8 +123,11 @@ def test_tool_page(qapp, no_dialogs, monkeypatch, tmp_path):
     ctx = ProjectContext(qapp)
     ctx.project = Project.load(RS485)
     page = HdlGeneratorPage(ctx)
-    names = [page.tree.topLevelItem(i).text(0) for i in range(page.tree.topLevelItemCount())]
-    assert names == ["GPIO", "UART1", "UART2"] and page.tree.topLevelItem(1).text(1) == "uart1_pk.v"
+    groups = [page.tree.topLevelItem(i).text(0) for i in range(page.tree.topLevelItemCount())]
+    assert groups == ["ip/common/", "ip/axilgpio/", "ip/axiluart_phy/", "ip/interconnect/", "ip/cmd_seq/"]
+    uart = page.tree.topLevelItem(2)
+    files = [uart.child(k).text(0) for k in range(uart.childCount())]
+    assert files[-2:] == ["uart1_pk.v", "uart2_pk.v"] and "axiluart_phy.v" in files
     # configure: the generator's window is replaced by its batch run with chosen settings
     gens = page.gens
 
@@ -142,12 +145,22 @@ def test_tool_page(qapp, no_dialogs, monkeypatch, tmp_path):
     monkeypatch.setattr("axil_studio.tools.hdl_generator.QInputDialog.getText", lambda *a, **k: ("DBG", True))
     page.add_block()
     assert page.select("DBG") and page.rm_btn.isEnabled()
+    assert page.select("UART2") and "uart2_pk" in page.preview.toPlainText()     # the selected file is shown
     monkeypatch.setattr("axil_studio.tools.hdl_generator.QFileDialog.getExistingDirectory", lambda *a, **k: str(tmp_path))
-    paths, errors = page.generate_all()
-    assert not errors and len(paths) == 4 and (tmp_path / "uart2_pk.v").exists()
-    assert "230400" in (tmp_path / "uart2_pk.v").read_text()
+    res = page.export_all()
+    assert res is not None and not res["kept"]
+    assert "230400" in (tmp_path / "ip" / "axiluart_phy" / "uart2_pk.v").read_text()
+    assert (tmp_path / "ip" / "DBG" / "dbg_pk.v").exists() and (tmp_path / "ip" / "DBG" / "hbexecaxi.v").exists()
+    # rxuartlite / txuartlite: the UART PHY and the hexbus block both use them, one copy
+    assert (tmp_path / "ip" / "common" / "rxuartlite.v").exists()
+    assert not (tmp_path / "ip" / "DBG" / "rxuartlite.v").exists()
+    listed = (tmp_path / "files.f").read_text().split()
+    assert listed[0] == "ip/common/skidbuffer.v" and "ip/DBG/dbg_pk.v" in listed
+    assert page.select("DBG")
     page.remove_block()
     assert not page.select("DBG")
+    res = page.export_all()                       # the block's files go, the shared ones move back
+    assert "ip/DBG/dbg_pk.v" in res["removed"] and not (tmp_path / "ip" / "DBG").exists()
     page.shutdown()
 
 

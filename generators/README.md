@@ -7,10 +7,11 @@ them, and AXIL Studio writes **`<instance>_pk.v`**: the IP with packed AXI ports
 instance of the IP, one module per instance. Several instances can have different settings, and a
 VHDL top never sees a generic (a 32-bit value would overflow its integer).
 
-In AXIL Studio: **HDL Generator** tool (Tools menu, Ctrl+7). It lists every address-map instance
+In AXIL Studio: **HDL Generator** tool (Tools menu, Ctrl+4). Its list holds every address-map instance
 whose IP names a generator, plus blocks added by hand (a bus master such as the hexbus Debug Bridge).
 - *Configure…*: opens the IP's generator window. The values are computed while you type.
-- *Generate all*: runs every generator again without a window, with the settings kept in the project.
+- *Export all*: runs every generator again without a window, with the settings kept in the project,
+  and writes the export folder: the blocks with the module's `sources` (see below), one copy each.
 
 The Address Map Editor's context menu has *Configure HDL block* for such instances.
 
@@ -34,11 +35,14 @@ A folder with `axil-generator.json` and a script. AXIL Studio finds it in the IP
 {"format": "axil-generator", "protocol": 1, "id": "my_ip", "version": "1.0.0",
  "title": {"en": "My IP generator", "tr": "IP üreteci"}, "desc": "...",
  "module": "my_ip", "source": "rtl/my_ip.v",
+ "sources": ["@studio/hdl/v2005/common/skidbuffer.v", "rtl/my_core.v", "rtl/my_ip.v"],
  "command": ["{python}", "gen.py"]}
 ```
 
 `module` is the Verilog module to wrap (ANSI header, `S_AXI_*` and / or `M_AXI_*` ports); `source`
-is its file, relative to the manifest. The script uses `generators/sdk/axil_gen.py` (on PYTHONPATH
+is its file, relative to the manifest. `sources` (optional) lists every file the module needs, in
+compile order (relative to the manifest, `@studio/...` for files shipped with AXIL Studio); the HDL
+Generator exports them with the blocks. Without it, `source` alone. The script uses `generators/sdk/axil_gen.py` (on PYTHONPATH
 when AXIL Studio starts it):
 
 ```python
