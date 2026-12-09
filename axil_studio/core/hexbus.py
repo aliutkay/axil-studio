@@ -80,6 +80,7 @@ class HexbusLink:
         self._periodic_cb = None
         self._periodic_err_cb = None
         self._periodic_addr = 0
+        self.scan = None
         # hbauto in the bridge: None = not known yet, True / False after the first burst.
         # A bridge built before hbauto answers `R<count>` with one word and ignores `S`.
         self.hbauto = None
@@ -571,6 +572,7 @@ class HexbusLink:
             self._cur_addr = None
             if not self.quiet:
                 self.log_cb("TX", f"PERIODIC x{len(addr_list)} every {period} clks")
+            self.scan = (list(addr_list), period)       # the scan list (valid while periodic_active)
             self._txn("P", addr_list[0], list(addr_list), len(addr_list))
             try:
                 self.ser.write(payload.encode("ascii"))

@@ -161,3 +161,67 @@ def test_board_state_on_the_connection_bar(qapp, sim_page):
     page.link.close()
     page._update_controls()
     assert page._board == "closed" and page.conn_info.text() == ""
+
+
+def test_traffic_window_filters_and_detail(qapp, sim_page):
+    page = sim_page
+    page.clear_traffic()
+    page.select_key(("project", "UART1", "SETUP"))
+    page.value_ed.setText("0x400001B2")
+    page.write_reg()
+    assert _wait_bus(qapp, page)
+    w = page.open_traffic()
+    _pump_until(qapp, lambda: w.tree.topLevelItemCount() > 0, 2)
+    texts = [w.tree.topLevelItem(i).text(4) for i in range(w.tree.topLevelItemCount())]
+    assert any(t.startswith("WR") for t in texts) and any(t.startswith("RD") for t in texts)
+    # only writes
+    for k in ("R", "Rn", "SCAN", "LINK"):
+        w.toggles[k].setChecked(False)
+    rows = [w.tree.topLevelItem(i) for i in range(w.tree.topLevelItemCount())]
+    assert rows and all(r.text(4).startswith("WR") for r in rows)
+    # the detail of the write: request, bit fields, raw hexbus lines
+    w.tree.setCurrentItem(rows[-1])
+    assert w.d_req.text().startswith("───▶ W 0x60002000") and w.d_fields.topLevelItemCount() > 0
+    assert w.d_raw.toPlainText()
+    # new transactions arrive while open; pause holds them
+    w.pause_btn.setChecked(True)
+    n = w.tree.topLevelItemCount()
+    page.write_reg()
+    assert _wait_bus(qapp, page)
+    _pump_until(qapp, lambda: w._held > 0, 2)
+    assert w.tree.topLevelItemCount() == n
+    w.pause_btn.setChecked(False)
+    assert w.tree.topLevelItemCount() > n
+    w.close()
+
+
+def test_connection_panel_and_link_clients(qapp, sim_page):
+    page = sim_page
+    assert _pump_until(qapp, lambda: page._board == "ok", 3)
+    page.read_reg() if page.reg else None
+    p = page.open_connection()
+    assert "Board responding" in p.title.text()
+    keys = [p.kv.itemAtPosition(r, 0).widget().text() for r in range(p.kv.rowCount())
+            if p.kv.itemAtPosition(r, 0)]
+    assert "RTT min / avg / max" in keys and "Bus errors" in keys
+    p.hide()
+    c = _in_thread(qapp, lambda: axil_client.AxilClient(page.service.port, _session(page, "UART1")))
+    _in_thread(qapp, lambda: c.write(0x10, 0x55))
+    w = page.open_clients()
+    _pump_until(qapp, lambda: any("UART1" in w.tree.topLevelItem(i).text(0)
+                                  for i in range(w.tree.topLevelItemCount())) or (w.refresh() and False), 3)
+    names = [w.tree.topLevelItem(i).text(0) for i in range(w.tree.topLevelItemCount())]
+    assert names[:2] == ["Register panel", "Live watch"] and any("UART1" in n for n in names)
+    # a lock shows in the arbitration list
+    lk = _in_thread(qapp, lambda: c.lock())
+    _pump_until(qapp, lambda: bool(page.arbiter.locks), 2)
+    w.refresh()
+    assert w.locks.topLevelItem(0).text(1) == "exclusive" or w.locks.topLevelItem(0).text(1) == "link"
+    _in_thread(qapp, lambda: c.unlock(lk))
+    c.close()
+    w.close()
+    page.link.close()
+    page._update_controls()
+    p = page.open_connection()
+    assert "Not connected" in p.title.text()
+    p.hide()

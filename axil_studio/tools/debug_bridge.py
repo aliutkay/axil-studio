@@ -21,7 +21,7 @@ import datetime
 import os
 import time
 
-from PySide6.QtCore import QRectF, QSize, Qt, QTimer, Signal
+from PySide6.QtCore import QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import (QAction, QBrush, QColor, QFont, QFontMetrics, QKeySequence, QPainter, QPalette, QPen)
 from PySide6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QComboBox, QFileDialog, QFrame,
                                QGridLayout, QHBoxLayout, QHeaderView, QInputDialog, QLabel, QLineEdit, QMenu,
@@ -52,6 +52,7 @@ HISTORY_SHOWN = 500          # newest samples listed in the history view
 ROLE = Qt.ItemDataRole.UserRole
 T_TIME, T_SRC, T_OP, T_TARGET, T_ADDR, T_REG, T_DATA, T_RTT, T_ST = range(9)
 TRAFFIC_ROWS = 3000
+TXN_LOG = 20000              # transactions kept for the traffic window (all of them, quiet ones too)
 HEALTH_MS = 1000             # board state refresh
 SEARCH_MAX = 200
 PING_IDLE_S = 3.0            # ping the bridge after this long without an answer (link idle)
@@ -383,6 +384,9 @@ class DebugBridgePage(ToolPage):
         cb.addWidget(self.conn_info)
         self.conn_pill.set("● " + tr("Not connected"), "off")
         row.addWidget(self.conn_box)
+        self.conn_box.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.conn_box.setToolTip(tr("Connection details"))
+        self.conn_box.installEventFilter(self)
         self.header.lay.insertWidget(self.header.lay.indexOf(self.header.cmds_w), conn)
         self.lock_pill = _ClickPill("", "warn")
         self.lock_pill.clicked.connect(self._lock_menu)
@@ -642,6 +646,8 @@ class DebugBridgePage(ToolPage):
         self.bg_chk.setToolTip(tr("Also list the quiet reads: live watch, periodic reads of the IP interfaces"))
         log_card.add_action(self.bg_chk)
         log_card.add_action(ui.button(tr("Clear"), None, "ghost", self.clear_traffic))
+        log_card.add_action(ui.button(tr("Expand"), "external", "ghost", self.open_traffic,
+                                      tr("Traffic window: filters, pause, export, the detail of a transaction")))
         self.ttabs = QTabWidget()
         self.ttabs.setDocumentMode(True)
         self.traffic = QTreeWidget()
@@ -669,6 +675,13 @@ class DebugBridgePage(ToolPage):
         log_card.lay.addWidget(self.ttabs, 1)
         self._txn_buf = []
         self._txn_count = 0
+        self.txn_log = collections.deque(maxlen=TXN_LOG)   # every transaction, for the traffic window
+        self._txn_seq = 0
+        self._last_txn_t = None
+        self._raw_pending = []            # hexbus log lines since the last transaction
+        self.views = {}                   # open windows: traffic / connection / clients
+        self._port_lost = None            # (time, error) when the port went away
+        self.reset_counters()
         self._txn_sig.connect(self._txn_in)
         self.link.txn_cb = self._txn_sig.emit
         self._txn_timer = QTimer(self)
@@ -694,6 +707,14 @@ class DebugBridgePage(ToolPage):
             lb = QLabel("")
             self.st[k] = lb
             sl.addWidget(lb)
+            if k in ("load", "watch", "clients"):
+                lb.setCursor(Qt.CursorShape.PointingHandCursor)
+                lb.setToolTip(tr("Link clients"))
+                lb.installEventFilter(self)
+            elif k in ("port", "proto", "board", "bytes"):
+                lb.setCursor(Qt.CursorShape.PointingHandCursor)
+                lb.setToolTip(tr("Connection details"))
+                lb.installEventFilter(self)
         sl.addStretch(1)
         self.body.addWidget(self.status_strip)
         self._load_mark = None          # (monotonic, tx+rx bytes) of the last link load sample
@@ -733,6 +754,9 @@ class DebugBridgePage(ToolPage):
         m.addSeparator()
         m.addAction(tr("IP interface folders…"), self.interface_folders)
         m.addSeparator()
+        m.addAction(tr("Traffic window…"), self.open_traffic)
+        m.addAction(tr("Connection details…"), self.open_connection)
+        m.addAction(tr("Link clients…"), self.open_clients)
         m.addAction(tr("Clear traffic"), self.clear_traffic)
 
     # ================================================================ connection
@@ -783,6 +807,9 @@ class DebugBridgePage(ToolPage):
         self.baud_cb.setEnabled(not on)
         self.refresh_btn.setEnabled(not on)
         if on and self._board == "closed":
+            self.cstats["since"] = time.time()
+            self._port_lost = None
+            self.reset_counters()
             self._set_board("checking")
             self.health_timer.start()
             self._ping()
@@ -2778,7 +2805,18 @@ class DebugBridgePage(ToolPage):
         self.search_ed.selectAll()
 
     def eventFilter(self, obj, ev):
-        if obj is self.search_ed and ev.type() == ev.Type.KeyPress and self.results.isVisible():
+        if ev.type() == ev.Type.MouseButtonRelease and ev.button() == Qt.MouseButton.LeftButton:
+            if obj is getattr(self, "conn_box", None):
+                self.open_connection()
+                return True
+            st = getattr(self, "st", {})
+            if obj in (st.get("load"), st.get("watch"), st.get("clients")):
+                self.open_clients()
+                return True
+            if obj in (st.get("port"), st.get("proto"), st.get("board"), st.get("bytes")):
+                self.open_connection(obj)
+                return True
+        if obj is getattr(self, "search_ed", None) and ev.type() == ev.Type.KeyPress and self.results.isVisible():
             k = ev.key()
             if k in (Qt.Key.Key_Down, Qt.Key.Key_Up):
                 row = self.results.indexOfTopLevelItem(self.results.currentItem())
@@ -2790,6 +2828,36 @@ class DebugBridgePage(ToolPage):
                 return True
         return super().eventFilter(obj, ev)
 
+    # ================================================================ detail windows
+    def _view(self, name, cls):
+        from axil_studio.tools import debug_bridge_views as V
+        w = self.views.get(name)
+        if w is None:
+            w = getattr(V, cls)(self)
+            self.views[name] = w
+            w.destroyed.connect(lambda *_: self.views.pop(name, None))
+        return w
+
+    def open_traffic(self):
+        w = self._view("traffic", "TrafficWindow")
+        w.show()
+        w.raise_()
+        w.activateWindow()
+        return w
+
+    def open_clients(self):
+        w = self._view("clients", "ClientsWindow")
+        w.refresh()
+        w.show()
+        w.raise_()
+        w.activateWindow()
+        return w
+
+    def open_connection(self, under=None):
+        w = self._view("connection", "ConnectionPanel")
+        w.popup_under(under or self.conn_box)
+        return w
+
     # ================================================================ traffic
     def _where(self, addr):
         """(group, ip, path) of the block that holds `addr` (the innermost one), or None."""
@@ -2799,12 +2867,104 @@ class DebugBridgePage(ToolPage):
                 return group, ip, path
         return None
 
+    def reset_counters(self):
+        """Connection statistics (the connection panel)."""
+        self.cstats = {"rtts": collections.deque(maxlen=500), "timeouts": 0, "bus_errors": 0,
+                       "last_err": None, "last_tx": None, "rx_hist": collections.deque(maxlen=61),
+                       "bytes0": (getattr(self.link, "tx_bytes", 0) or 0, getattr(self.link, "rx_bytes", 0) or 0),
+                       "since": self.cstats["since"] if hasattr(self, "cstats") else None}
+
     def _txn_in(self, t):
+        if "seq" not in t:
+            self._txn_seq += 1
+            t["seq"] = self._txn_seq
+            t["raw"], self._raw_pending = self._raw_pending, []
+            t["dt"] = t["time"] - self._last_txn_t if self._last_txn_t else None
+            self._last_txn_t = t["time"]
+            self.describe_txn(t)
+            st = self.cstats
+            if t.get("rtt") is not None:
+                st["rtts"].append(t["rtt"])
+            err = t.get("err")
+            if err and t["op"] not in ("ERR", "WARN", "INFO"):
+                if "imeout" in err or "zaman" in err.lower():
+                    st["timeouts"] += 1
+                else:
+                    st["bus_errors"] += 1
+                    hit = self._where(t["addr"]) if t.get("addr") is not None else None
+                    st["last_err"] = (t["time"], err, self._reg_label(t["addr"], hit))
+            if t["op"] not in ("ERR", "WARN", "INFO"):
+                st["last_tx"] = t
+            self.txn_log.append(t)
+            for v in self.views.values():
+                if hasattr(v, "txn_added"):
+                    v.txn_added(t)
         if t["quiet"] and not self.bg_chk.isChecked():
             return
         self._txn_buf.append(t)
         if not self._txn_timer.isActive():
             self._txn_timer.start()
+
+    def _reg_label(self, addr, hit=None):
+        """BLOCK.REG of an address (or the address)."""
+        if addr is None:
+            return ""
+        hit = hit or self._where(addr)
+        if hit:
+            _g, ip, _p = hit
+            reg = next((r for r in ip.registers if ip.address(r) == addr), None)
+            return f"{ip.name}.{reg.name}" if reg else f"{ip.name}+0x{addr - ip.base:X}"
+        return hex32(addr)
+
+    def describe_txn(self, x):
+        """Texts of one transaction: dict(op, target, key, reg, decoded, addr, data, rtt, st), worked
+        out once (a write is described against the value known when it happened)."""
+        if "d" in x:
+            return x["d"]
+        x["d"] = self._describe(x)
+        return x["d"]
+
+    def _describe(self, x):
+        op, addr, data, n = x["op"], x["addr"], x["data"], x["n"]
+        ops = {"R": "RD ←", "W": "WR →", "RB": f"RD ← ×{n}", "WB": f"WR → ×{n}", "P": f"SCAN ×{n}",
+               "T": "PING", "INFO": "INFO", "WARN": "WARN", "ERR": "ERR"}
+        target = reg_name = decoded = data_text = addr_text = ""
+        key = None
+        if addr is not None:
+            addr_text = hex32(addr)
+            hit = self._where(addr)
+            if hit:
+                group, ip, path = hit
+                target = " / ".join(path)
+                reg = next((r for r in ip.registers if ip.address(r) == addr), None)
+                if reg is not None:
+                    key = (group, ip.name, reg.name)
+                    reg_name = reg.name
+                    if op == "W" and reg.fields:
+                        wt = self._write_text(reg, addr, data)
+                        decoded = wt.split(": ", 1)[1] if ": " in wt else ""
+                    elif op == "R" and reg.fields and data is not None:
+                        decoded = self._decode(reg, data)
+                    if op in ("RB", "WB") and n > 1:
+                        reg_name += " …"
+                else:
+                    reg_name = f"+0x{addr - ip.base:X}"
+            else:
+                target = tr("(no block)")
+        if op in ("R", "W") and data is not None:
+            data_text = hex32(data)
+        elif op in ("RB", "WB") and data:
+            data_text = " ".join(hex32(v) for v in data[:2]) + (" …" if len(data) > 2 else "")
+        elif op == "P" and data:
+            data_text = ", ".join(hex32(a) for a in data[:2]) + (" …" if len(data) > 2 else "")
+        elif op in ("INFO", "WARN", "ERR"):
+            decoded = str(data)
+        rtt = f"{x['rtt'] * 1000:.0f} ms" if x.get("rtt") is not None else ""
+        err = x.get("err") or op == "ERR"
+        timeout = bool(x.get("err")) and ("imeout" in x["err"] or "zaman" in x["err"].lower())
+        st = ("TO" if timeout else "ERR") if err else ("!" if op == "WARN" else ("" if op == "INFO" else "✓"))
+        return {"op": ops.get(op, op), "target": target, "key": key, "reg": reg_name, "decoded": decoded,
+                "addr": addr_text, "data": data_text, "rtt": rtt, "st": st}
 
     def _flush_traffic(self):
         buf, self._txn_buf = self._txn_buf, []
@@ -2825,41 +2985,13 @@ class DebugBridgePage(ToolPage):
         self._update_traffic_info()
 
     def _traffic_item(self, x, t, mono):
-        op, addr, data, n = x["op"], x["addr"], x["data"], x["n"]
-        ops = {"R": "RD ←", "W": "WR →", "RB": f"RD ← ×{n}", "WB": f"WR → ×{n}", "P": f"SCAN ×{n}",
-               "T": "PING", "INFO": "INFO", "WARN": "WARN", "ERR": "ERR"}
-        target = reg_text = data_text = addr_text = ""
-        key = None
-        if addr is not None:
-            addr_text = hex32(addr)
-            hit = self._where(addr)
-            if hit:
-                group, ip, path = hit
-                target = " / ".join(path)
-                reg = next((r for r in ip.registers if ip.address(r) == addr), None)
-                if reg is not None:
-                    key = (group, ip.name, reg.name)
-                    reg_text = reg.name
-                    if op == "W" and reg.fields:
-                        reg_text = self._write_text(reg, addr, data)
-                    elif op == "R" and reg.fields and data is not None:
-                        reg_text = f"{reg.name}  {self._decode(reg, data)}"
-                    if op in ("RB", "WB") and n > 1:
-                        reg_text += " …"
-                else:
-                    reg_text = f"+0x{addr - ip.base:X}"
-            else:
-                target = tr("(no block)")
-        if op in ("R", "W") and data is not None:
-            data_text = hex32(data)
-        elif op in ("RB", "WB") and data:
-            data_text = " ".join(hex32(v) for v in data[:2]) + (" …" if len(data) > 2 else "")
-        elif op == "P" and data:
-            data_text = ", ".join(hex32(a) for a in data[:2]) + (" …" if len(data) > 2 else "")
-        elif op in ("INFO", "WARN", "ERR"):
-            reg_text = str(data)
-        rtt = f"{x['rtt'] * 1000:.0f} ms" if x.get("rtt") is not None else ""
-        st = "ERR" if x.get("err") or op == "ERR" else ("!" if op == "WARN" else ("" if op == "INFO" else "✓"))
+        op = x["op"]
+        d = self.describe_txn(x)
+        key = d["key"]
+        reg_text = d["reg"] if not d["decoded"] else (f"{d['reg']}: {d['decoded']}" if op == "W" else
+                                                      (f"{d['reg']}  {d['decoded']}" if d["reg"] else d["decoded"]))
+        target, addr_text, data_text, rtt, st = d["target"], d["addr"], d["data"], d["rtt"], d["st"]
+        ops = {op: d["op"]}
         it = QTreeWidgetItem([time.strftime("%H:%M:%S", time.localtime(x["time"])) + f".{int(x['time'] * 1000) % 1000:03d}",
                               x.get("src") or "", ops.get(op, op), target, addr_text, reg_text, data_text, rtt, st])
         for c in (T_TIME, T_TARGET, T_ADDR, T_REG, T_DATA, T_RTT):
@@ -2917,6 +3049,7 @@ class DebugBridgePage(ToolPage):
         self.traffic.clear()
         self.log.clear()
         self._txn_count = 0
+        self.txn_log.clear()
         self._update_traffic_info()
 
     def _update_traffic_info(self):
@@ -2980,7 +3113,6 @@ class DebugBridgePage(ToolPage):
         clients of the IP interfaces."""
         link, st = self.link, self.st
         on = link.connected
-        tok = theme.manager().tokens
         st["port"].setText(f"{self.port_cb.currentText() or '—'} {self.baud_cb.currentText()} 8N1")
         hb = getattr(link, "hbauto", None)
         st["proto"].setText("hexbus+hbauto" if hb else "hexbus")
@@ -3007,7 +3139,7 @@ class DebugBridgePage(ToolPage):
             self._load_mark = (now, tx + rx)
         st["load"].setText(tr("Link load {0} %").format(f"{self._load:.0f}") if on else tr("Link load —"))
         st["watch"].setText(tr("Watch {0} regs @ {1} ms").format(len(self.watch), self.period_sp.value())
-                            if self._polling else tr("Watch: off"))
+                            if self.poll_timer.isActive() else tr("Watch: off"))
         clients = self._clients()
         st["clients"].setText(tr("Clients: {0}").format(", ".join(clients)) if clients else tr("Clients: none"))
         st["clients"].setVisible(True)
@@ -3020,6 +3152,7 @@ class DebugBridgePage(ToolPage):
                 self._update_controls()
             return
         now = time.monotonic()
+        self.cstats["rx_hist"].append((now, getattr(link, "rx_bytes", 0) or 0))
         seen = self._last_seen()
         fail = getattr(link, "last_fail", None)
         if fail is not None and (seen is None or fail > seen):
@@ -3065,11 +3198,15 @@ class DebugBridgePage(ToolPage):
     def _append_log(self, direction, text):
         if direction == "IDLE":
             return
+        if direction in ("TX", "RX"):
+            self._raw_pending.append(f"{direction} {text}")
+            del self._raw_pending[:-40]
         self.log.appendPlainText(f"{time.strftime('%H:%M:%S')}  {direction:<4} {text}")
         if direction in ("WARN", "ERR"):         # notices in the transaction list too, in their place
             self._txn_in({"time": time.time(), "src": "Studio", "op": direction, "addr": None, "data": text,
                           "n": 1, "rtt": None, "err": text if direction == "ERR" else None, "quiet": False})
         if direction == "ERR" and getattr(self.link, "ser", None) is not None and not self.link.connected:
+            self._port_lost = (time.time(), text)
             self._update_controls()             # the port went away: show it as disconnected
 
     def on_theme(self):
@@ -3085,6 +3222,8 @@ class DebugBridgePage(ToolPage):
             self._fill_fields()
 
     def shutdown(self):
+        for w in list(self.views.values()):
+            w.close()
         if self.service is not None:
             self.service.shutdown()
         self.poll_timer.stop()
