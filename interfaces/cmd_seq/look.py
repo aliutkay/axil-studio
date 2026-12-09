@@ -117,6 +117,11 @@ QFrame#StatusBar QLabel[state="ok"] {{ font-weight: 600; }}
 QFrame#StatusBar QLabel[state="warn"], QFrame#StatusBar QLabel[state="err"] {{ color: #FFD27A; font-weight: 600; }}
 QFrame#StatusBar QLabel[state="accent"] {{ font-weight: 700; }}
 QFrame#PanelHead {{ background: {t['surface']}; border-bottom: 1px solid {t['border']}; }}
+QFrame#PanelFoot {{ background: {t['surface']}; border-top: 1px solid {t['border']}; }}
+QFrame#Panel {{ background: {t['surface']}; }}
+QFrame#Side {{ background: {t['surface2']}; }}
+QFrame#Floating {{ background: {t['surface']}; border: 1px solid {t['border']}; border-radius: 6px; }}
+QSplitter#Flat::handle {{ background: {t['border']}; }}
 QLabel[role="section"] {{ color: {t['muted']}; font-size: 10px; font-weight: 700; letter-spacing: 1px; }}
 QLineEdit, QPlainTextEdit {{ background: {t['input']}; border: 1px solid {t['border']};
     border-radius: 6px; padding: 3px 6px; selection-background-color: {t['selection']}; selection-color: {t['text']}; }}
@@ -143,7 +148,8 @@ QPushButton[variant="danger"] {{ background: {t['danger']}; color: white; border
 QListWidget#Rail {{ background: transparent; alternate-background-color: transparent; border: none; outline: 0; }}
 QListWidget#Rail::item {{ background: transparent; border-radius: 6px; padding-left: 4px; }}
 QListWidget#Rail::item:hover {{ background: {t['hover']}; }}
-QListWidget#Rail::item:selected {{ background: {t['accent_soft']}; color: {t['accent']}; }}
+QListWidget#Rail::item:selected {{ background: {t['accent_soft']}; color: {t['accent']}; font-weight: 600;
+    border-left: 2px solid {t['accent']}; border-top-left-radius: 0; border-bottom-left-radius: 0; }}
 QFrame#Banner {{ background: #FFF4E5; border: 1px solid {t['warning']}; border-radius: 8px; }}
 QFrame#Banner[state="err"] {{ background: #FDECEC; border-color: {t['danger']}; }}
 QFrame#Banner QLabel {{ color: #1A1A1A; }}

@@ -14,13 +14,14 @@ import os
 import re
 
 import asm2blocks as C
+import asm_editor
 import blocks as B
 import look
 import seq_core as S
 import seqasm as A
 import valfmt as V
 from look import tr
-from PySide6.QtCore import QMimeData, QPointF, QRectF, QSize, Qt, QTimer, Signal
+from PySide6.QtCore import QEvent, QMimeData, QPointF, QRectF, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import (
     QBrush,
     QColor,
@@ -41,10 +42,13 @@ from PySide6.QtWidgets import (
     QComboBox,
     QCompleter,
     QFileDialog,
+    QFrame,
     QGraphicsItem,
+    QGraphicsRectItem,
     QGraphicsScene,
     QGraphicsSimpleTextItem,
     QGraphicsView,
+    QGridLayout,
     QHBoxLayout,
     QLabel,
     QLineEdit,
@@ -425,6 +429,7 @@ def stack_pixmap(blocks, font, scale=1.0):
 # ================================================================ canvas
 class Canvas(QGraphicsView):
     changed = Signal()
+    zoomed = Signal(float)
 
     def __init__(self, owner):
         super().__init__()
@@ -655,6 +660,19 @@ class Canvas(QGraphicsView):
         s = self.transform().m11() * f
         if 0.3 <= s <= 3:
             self.scale(f, f)
+            self.zoomed.emit(s)
+
+    def set_zoom(self, s):
+        self.zoom(max(0.3, min(3.0, s)) / self.transform().m11())
+
+    def fit(self):
+        """Every block in view (never larger than 100 %)."""
+        r = self.scene_.itemsBoundingRect().adjusted(-30, -30, 30, 30)
+        if r.isEmpty():
+            return
+        vp = self.viewport().rect()
+        self.set_zoom(min(1.0, vp.width() / r.width(), vp.height() / r.height()))
+        self.centerOn(r.center())
 
     def keyPressEvent(self, e):
         if self._editor:
@@ -1135,21 +1153,20 @@ class Palette(QGraphicsView):
                 self.scene_.addItem(t)
                 y += 30
             folded = False
+            indent = 14
             for item in items:
                 if isinstance(item, tuple):
                     sub = item[0] == "sub"
                     if sub:
                         name = item[3] if len(item) > 3 else item[1]
                         folded = (cat, name) in self.folded
-                        h = QGraphicsSimpleTextItem(("▸  " if folded else "▾  ") + item[1])
-                        f = QFont(self.font_)
-                        f.setBold(True)
-                        h.setFont(f)
-                        h.setBrush(look.color("text"))
+                        h = self._group_row(item, name, folded, y)
                         if len(item) > 2 and item[2]:
                             h.setToolTip(item[2])
-                        h.setCursor(Qt.CursorShape.PointingHandCursor)
                         self.groups.append((h, (cat, name)))
+                        y += 30
+                        indent = 30
+                        continue
                     else:
                         folded = False
                         h = QGraphicsSimpleTextItem(tr(item[1]))
@@ -1162,7 +1179,7 @@ class Palette(QGraphicsView):
                     continue
                 g = layout.measure(item)
                 it = BlockItem(item, g, self.font_)
-                it.setPos(14, y)
+                it.setPos(indent, y)
                 self.scene_.addItem(it)
                 self.items_.append(it)
                 y += g.h + 14
@@ -1175,6 +1192,47 @@ class Palette(QGraphicsView):
             y += 30
         r = self.scene_.itemsBoundingRect()
         self.scene_.setSceneRect(QRectF(0, 0, r.right() + 20, y + 300))
+
+    def _group_row(self, item, name, folded, y):
+        """A register row: chevron, name, offset and access (coloured) on the right; a click
+        folds its blocks."""
+        right = max(240, self.viewport().width() - 14)
+        row = QGraphicsRectItem(0, y, right + 14, 28)
+        row.setPen(QPen(Qt.PenStyle.NoPen))
+        row.setBrush(QColor(0, 0, 0, 1))                 # clickable everywhere
+        row.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.scene_.addItem(row)
+        muted = look.color("muted")
+        mono = look.mono_font(-1)
+        chev = QGraphicsSimpleTextItem("▸" if folded else "▾", row)
+        chev.setBrush(muted)
+        chev.setPos(12, y + 6)
+        bold = QFont(mono)
+        bold.setBold(True)
+        t = QGraphicsSimpleTextItem(name, row)
+        t.setFont(bold)
+        t.setBrush(look.color("text"))
+        t.setPos(28, y + 6)
+        if len(item) > 5:
+            acc = QGraphicsSimpleTextItem(item[5], row)
+            f = QFont(mono)
+            f.setBold(True)
+            acc.setFont(f)
+            acc.setBrush(QColor(ACCESS_COLORS.get(item[5], "#667085")))
+            aw = QFontMetricsF(f).horizontalAdvance(item[5])
+            acc.setPos(right - aw, y + 6)
+            off = QGraphicsSimpleTextItem(item[4], row)
+            off.setFont(mono)
+            off.setBrush(muted)
+            off.setPos(right - 34 - QFontMetricsF(mono).horizontalAdvance(item[4]), y + 6)
+        return row
+
+    def resizeEvent(self, e):
+        super().resizeEvent(e)
+        if self.groups and abs(e.size().width() - e.oldSize().width()) > 2:
+            v = self.verticalScrollBar().value()
+            self.fill(self.pal, self.empty, self.titles)
+            self.verticalScrollBar().setValue(v)
 
     def fold(self, key, folded=None):
         folded = key not in self.folded if folded is None else folded
@@ -1196,7 +1254,7 @@ class Palette(QGraphicsView):
     def mousePressEvent(self, e):
         under = self.items(e.position().toPoint())
         for h, key in self.groups:
-            if h in under:
+            if h in under or any(i.parentItem() is h for i in under):
                 self.fold(key)
                 return
         it = next((i for i in under if isinstance(i, BlockItem)), None)
@@ -1233,6 +1291,7 @@ class Palette(QGraphicsView):
 
 
 COUNT_ROLE = Qt.ItemDataRole.UserRole + 1
+ACCESS_COLORS = {"RW": "#2E6FD8", "RO": "#667085", "WO": "#B54708", "W1C": "#B42318", "RW1C": "#B42318"}
 
 
 def count_blocks(items):
@@ -1251,6 +1310,108 @@ class CountDelegate(QStyledItemDelegate):
             painter.drawText(QRectF(opt.rect).adjusted(0, 0, -8, 0),
                              Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignRight, n)
             painter.restore()
+
+
+def search_icon():
+    pix = QPixmap(16, 16)
+    pix.fill(Qt.GlobalColor.transparent)
+    p = QPainter(pix)
+    p.setRenderHint(QPainter.RenderHint.Antialiasing)
+    p.setPen(QPen(look.color("muted"), 1.6))
+    p.drawEllipse(QRectF(2.5, 2.5, 8, 8))
+    p.drawLine(QPointF(9.5, 9.5), QPointF(13.5, 13.5))
+    p.end()
+    return QIcon(pix)
+
+
+class CountTab(QPushButton):
+    """An underlined tab with a count badge (the kinds of blocks of the Project category)."""
+
+    def __init__(self, text):
+        super().__init__(text)
+        self.title = text
+        self.count = ""
+        self.setCheckable(True)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setFlat(True)
+
+    def set_count(self, n):
+        self.count = str(n)
+        self.updateGeometry()
+        self.update()
+
+    def _fonts(self):
+        f = QFont(self.font())
+        f.setBold(self.isChecked())
+        small = QFont(self.font())
+        small.setPointSizeF(self.font().pointSizeF() * 0.85)
+        return f, small
+
+    def sizeHint(self):
+        f, small = self._fonts()
+        w = QFontMetricsF(f).horizontalAdvance(self.title) + 2
+        if self.count:
+            w += 6 + QFontMetricsF(small).horizontalAdvance(self.count) + 10
+        return QSize(int(w) + 2, 30)
+
+    def minimumSizeHint(self):
+        return self.sizeHint()
+
+    def paintEvent(self, _e):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        f, small = self._fonts()
+        on = self.isChecked()
+        accent, muted = look.color("accent"), look.color("muted")
+        p.setFont(f)
+        p.setPen(accent if on else (look.color("text") if self.underMouse() else muted))
+        tw = QFontMetricsF(f).horizontalAdvance(self.title)
+        h = self.height() - 2
+        p.drawText(QRectF(0, 0, tw + 2, h), Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft, self.title)
+        if self.count:
+            cw = QFontMetricsF(small).horizontalAdvance(self.count) + 10
+            r = QRectF(tw + 8, h / 2 - 8, cw, 16)
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(look.color("accent_soft") if on else look.color("surface2"))
+            p.drawRoundedRect(r, 8, 8)
+            p.setFont(small)
+            p.setPen(accent if on else muted)
+            p.drawText(r, Qt.AlignmentFlag.AlignCenter, self.count)
+        if on:
+            p.fillRect(QRectF(0, self.height() - 2, self.width(), 2), accent)
+        p.end()
+
+
+class ZoomBox(QFrame):
+    """− 100 % + Fit, floating at the bottom right of the canvas."""
+
+    def __init__(self, canvas):
+        super().__init__(canvas)
+        self.canvas = canvas
+        self.setObjectName("Floating")
+        lay = QHBoxLayout(self)
+        lay.setContentsMargins(3, 3, 3, 3)
+        lay.setSpacing(2)
+        self.pct = QLabel("100%")
+        self.pct.setFont(look.mono_font(-2))
+        self.pct.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.pct.setFixedWidth(44)
+        lay.addWidget(icon_button("−", lambda: canvas.zoom(1 / 1.2), tr("Zoom out")))
+        lay.addWidget(self.pct)
+        lay.addWidget(icon_button("+", lambda: canvas.zoom(1.2), tr("Zoom in")))
+        fit = icon_button(tr("Fit"), canvas.fit, tr("Show every block"))
+        fit.setStyleSheet("font-size: 12px")
+        lay.addWidget(fit)
+        canvas.zoomed.connect(lambda s: self.pct.setText(f"{round(s * 100)}%"))
+        canvas.viewport().installEventFilter(self)
+        self.adjustSize()
+
+    def eventFilter(self, obj, ev):
+        if ev.type() == QEvent.Type.Resize:
+            self.adjustSize()
+            vp = self.canvas.viewport()
+            self.move(vp.width() - self.width() - 12, vp.height() - self.height() - 12)
+        return False
 
 
 def menu_button(text, menu):
@@ -1311,7 +1472,7 @@ def dot_icon(color):
     p.setRenderHint(QPainter.RenderHint.Antialiasing)
     p.setBrush(QColor(color))
     p.setPen(QPen(QColor(color).darker(125), 1))
-    p.drawEllipse(2, 2, 12, 12)
+    p.drawRoundedRect(QRectF(4, 4, 9, 9), 2, 2)
     p.end()
     return QIcon(pix)
 
@@ -1338,14 +1499,17 @@ class BlocksTab(QWidget):
         self.mode = "all"                  # its kind of blocks (blocks.MODES)
 
         lay = QVBoxLayout(self)
-        lay.setContentsMargins(12, 12, 12, 12)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(0)
         self.io_buttons = []
         self.btn_send = look.button(tr("Send to Code") + "  →", None, lambda: self.to_program.emit(False),
                                     tr("Open these blocks as text in the Code view and assemble them"))
         self.btn_run = look.button(tr("Load & Run").replace("&", "&&"), "primary", lambda: self.to_program.emit(True),
                                    tr("Write the code into the device and start it"))
         self.io_buttons.append(self.btn_run)
-        self.file_lbl = look.label("", "muted")
+        self.file_lbl = QLabel("")
+        self.file_lbl.setFont(look.mono_font(-1))
+        self.file_lbl.setProperty("role", "muted")
         self.canvas = Canvas(self)
         file_menu = QMenu(self)
         file_menu.addAction(tr("New"), self.new)
@@ -1356,15 +1520,15 @@ class BlocksTab(QWidget):
         edit_menu = QMenu(self)
         SK = QKeySequence.StandardKey
         for entry in ((tr("Undo"), self.undo, SK.Undo), (tr("Redo"), self.redo, SK.Redo), None,
-                                 (tr("Cut"), self.canvas.cut, SK.Cut), (tr("Copy"), self.canvas.copy, SK.Copy),
-                                 (tr("Paste"), self.canvas.paste, SK.Paste),
-                                 (tr("Duplicate"), self.canvas.duplicate, "Ctrl+D"),
-                                 (tr("Disable / enable"), self.canvas.toggle_disabled, "Ctrl+/"),
-                                 (tr("Delete"), self.canvas.delete_selection, SK.Delete), None,
-                                 (tr("Select all"), lambda: self.canvas.select_many(b.id for b in self.canvas.ws.blocks()),
-                                  SK.SelectAll),
-                                 (tr("Copy as assembly"), self.canvas.copy_assembly, None),
-                                 (tr("Clean up blocks"), self.canvas.clean_up, None)):
+                      (tr("Cut"), self.canvas.cut, SK.Cut), (tr("Copy"), self.canvas.copy, SK.Copy),
+                      (tr("Paste"), self.canvas.paste, SK.Paste),
+                      (tr("Duplicate"), self.canvas.duplicate, "Ctrl+D"),
+                      (tr("Disable / enable"), self.canvas.toggle_disabled, "Ctrl+/"),
+                      (tr("Delete"), self.canvas.delete_selection, SK.Delete), None,
+                      (tr("Select all"), lambda: self.canvas.select_many(b.id for b in self.canvas.ws.blocks()),
+                       SK.SelectAll),
+                      (tr("Copy as assembly"), self.canvas.copy_assembly, None),
+                      (tr("Clean up blocks"), self.canvas.clean_up, None)):
             if entry is None:
                 edit_menu.addSeparator()
                 continue
@@ -1373,58 +1537,74 @@ class BlocksTab(QWidget):
             if keys is not None:
                 a.setShortcut(QKeySequence(keys))
                 a.setShortcutContext(Qt.ShortcutContext.WidgetShortcut)
-        lay.addLayout(look.hline(
-            menu_button(tr("File"), file_menu), menu_button(tr("Edit"), edit_menu), 4,
-            icon_button("↶", self.undo, tr("Undo (Ctrl+Z)")), icon_button("↷", self.redo, tr("Redo (Ctrl+Shift+Z)")),
-            "stretch", self.file_lbl, 8, self.btn_send, self.btn_run, stretch=False))
 
         split = QSplitter(Qt.Orientation.Horizontal)
+        split.setHandleWidth(1)
+        split.setObjectName("Flat")
+        # ---- category rail
+        rail = QFrame()
+        rail.setObjectName("Panel")
+        rl0 = QVBoxLayout(rail)
+        rl0.setContentsMargins(6, 10, 6, 6)
+        rl0.setSpacing(4)
+        cap = look.label(tr("Categories").upper(), "section")
+        cap.setContentsMargins(8, 0, 0, 4)
+        rl0.addWidget(cap)
         self.cats = QListWidget()
         self.cats.setObjectName("Rail")
-        self.cats.setFixedWidth(150)
         self.cats.setSpacing(1)
+        self.cats.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        rl0.addWidget(self.cats, 1)
+        rail.setFixedWidth(150)
         self.palette = Palette(self.canvas)
+        self.palette.setFrameShape(QFrame.Shape.NoFrame)
         self.palette.setMinimumWidth(250)
         self._fill_categories()
         self.cats.itemClicked.connect(self._category_clicked)
-        split.addWidget(self.cats)
+        split.addWidget(rail)
 
+        # ---- palette: search; for Project the IP and the kind of block
         self.cat = "project"               # the category the palette shows
-        side = QWidget()
+        side = QFrame()
+        side.setObjectName("Side")
         sl = QVBoxLayout(side)
         sl.setContentsMargins(0, 0, 0, 0)
-        sl.setSpacing(6)
+        sl.setSpacing(0)
+        head = QFrame()
+        head.setObjectName("PanelHead")
+        hl = QVBoxLayout(head)
+        hl.setContentsMargins(10, 10, 10, 10)
         self.search = QLineEdit()
         self.search.setPlaceholderText(tr("Search all blocks, registers, fields"))
         self.search.setClearButtonEnabled(True)
+        self.search.addAction(search_icon(), QLineEdit.ActionPosition.LeadingPosition)
+        self.search.setToolTip("Ctrl+F")
         self._search_timer = QTimer(self)
         self._search_timer.setSingleShot(True)
         self._search_timer.setInterval(150)
         self._search_timer.timeout.connect(self.refill)
         self.search.textChanged.connect(lambda _t: self._search_timer.start())
-        sl.addWidget(self.search)
-        # IP and kind of block: only for the Project category
-        self.proj_box = QWidget()
+        hl.addWidget(self.search)
+        sl.addWidget(head)
+        self.proj_box = QFrame()
+        self.proj_box.setObjectName("PanelHead")
         pl = QVBoxLayout(self.proj_box)
-        pl.setContentsMargins(0, 2, 0, 0)
-        pl.setSpacing(4)
+        pl.setContentsMargins(10, 8, 10, 0)
+        pl.setSpacing(6)
         self.ip_box = QComboBox()
         self.ip_box.setToolTip(tr("IP whose register blocks are shown"))
         self.ip_box.activated.connect(lambda _i: self.show_ip(self.ip_box.currentData()))
+        self.ip_box.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         self.ip_base = look.label("", "muted")
         self.ip_base.setFont(look.mono_font(-1))
         pl.addLayout(look.hline(look.label(tr("IP"), "section"), self.ip_box, self.ip_base, stretch=False))
-        self.ip_box.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         tabs = QHBoxLayout()
-        tabs.setSpacing(0)
+        tabs.setSpacing(14)
         self.mode_group = QButtonGroup(self)
         self.mode_btns = {}
         for mode, text in B.MODE_TITLES:
-            b = QPushButton(tr(text))
-            b.setCheckable(True)
+            b = CountTab(tr(text))
             b.setChecked(mode == "all")
-            b.setProperty("tab", mode)
-            b.setCursor(Qt.CursorShape.PointingHandCursor)
             b.clicked.connect(lambda _c=False, m=mode: self.set_mode(m))
             self.mode_group.addButton(b)
             self.mode_btns[mode] = b
@@ -1434,25 +1614,81 @@ class BlocksTab(QWidget):
         sl.addWidget(self.proj_box)
         sl.addWidget(self.palette, 1)
         split.addWidget(side)
-        split.addWidget(self.canvas)
-        right = QWidget()
+
+        # ---- canvas with its bar and zoom
+        mid = QFrame()
+        ml = QVBoxLayout(mid)
+        ml.setContentsMargins(0, 0, 0, 0)
+        ml.setSpacing(0)
+        bar = QFrame()
+        bar.setObjectName("PanelHead")
+        bl = QHBoxLayout(bar)
+        bl.setContentsMargins(8, 5, 8, 5)
+        bl.setSpacing(6)
+        for w in (menu_button(tr("File"), file_menu), menu_button(tr("Edit"), edit_menu)):
+            bl.addWidget(w)
+        bl.addSpacing(6)
+        bl.addWidget(self.file_lbl)
+        bl.addStretch(1)
+        bl.addWidget(icon_button("↶", self.undo, tr("Undo (Ctrl+Z)")))
+        bl.addWidget(icon_button("↷", self.redo, tr("Redo (Ctrl+Shift+Z)")))
+        vline = QFrame()
+        vline.setFrameShape(QFrame.Shape.VLine)
+        vline.setStyleSheet(f"color: {look.tokens().get('border', '#D3DAE6')}")
+        bl.addWidget(vline)
+        bl.addWidget(self.btn_send)
+        bl.addWidget(self.btn_run)
+        ml.addWidget(bar)
+        self.canvas.setFrameShape(QFrame.Shape.NoFrame)
+        ml.addWidget(self.canvas, 1)
+        self.zoom_box = ZoomBox(self.canvas)
+        split.addWidget(mid)
+
+        # ---- code preview
+        right = QFrame()
+        right.setObjectName("Panel")
         rl = QVBoxLayout(right)
         rl.setContentsMargins(0, 0, 0, 0)
-        rl.addWidget(look.label(tr("Code preview"), "cardTitle"))
-        self.code = QPlainTextEdit()
+        rl.setSpacing(0)
+        ph = QFrame()
+        ph.setObjectName("PanelHead")
+        phl = QHBoxLayout(ph)
+        phl.setContentsMargins(12, 8, 12, 8)
+        phl.addWidget(look.label(tr("Code preview").upper(), "section"))
+        phl.addStretch(1)
+        self.problems_lbl = QLabel("")
+        phl.addWidget(self.problems_lbl)
+        rl.addWidget(ph)
+        self.code = asm_editor.CodeEditor()
         self.code.setReadOnly(True)
         self.code.setFont(look.mono_font(-1))
-        self.code.setLineWrapMode(QPlainTextEdit.LineWrapMode.NoWrap)
+        self.code.setFrameShape(QFrame.Shape.NoFrame)
         rl.addWidget(self.code, 1)
-        self.status = look.label("", "muted", wrap=True)
-        rl.addWidget(self.status)
         self.err_list = QListWidget()
         self.err_list.setMaximumHeight(110)
         self.err_list.itemClicked.connect(lambda it: self.canvas.select(it.data(Qt.ItemDataRole.UserRole), True))
         rl.addWidget(self.err_list)
+        foot = QFrame()
+        foot.setObjectName("PanelFoot")
+        g = QGridLayout(foot)
+        g.setContentsMargins(12, 8, 12, 8)
+        g.setHorizontalSpacing(14)
+        g.setVerticalSpacing(3)
+        self.stats = {}
+        for i, (key, text) in enumerate((("n", tr("Instructions")), ("sum", tr("Checksum")), ("tmp", tr("Temporaries")))):
+            g.addWidget(look.label(text, "muted"), i, 0)
+            v = QLabel("—")
+            v.setFont(look.mono_font(-1))
+            g.addWidget(v, i, 1)
+            self.stats[key] = v
+        g.setColumnStretch(1, 1)
+        self.status = look.label("", "muted", wrap=True)          # a message of the last action
+        self.status.hide()
+        rl.addWidget(foot)
         split.addWidget(right)
         split.setStretchFactor(2, 1)
-        split.setSizes([150, 330, 600, 300])
+        split.setCollapsible(2, False)
+        split.setSizes([150, 330, 640, 300])
         lay.addWidget(split, 1)
         self.toast = QLabel(self.canvas.viewport())
         self.toast.setObjectName("Toast")
@@ -1517,7 +1753,7 @@ class BlocksTab(QWidget):
             it.setData(COUNT_ROLE, str(count_blocks(B.category_blocks(cat, self.pmap, self.inst, None, "all"))))
         for mode, text in B.MODE_TITLES:
             n = count_blocks(B.project_blocks(self.pmap, self.inst, None, mode))
-            self.mode_btns[mode].setText(f"{tr(text)}  {n}")
+            self.mode_btns[mode].set_count(n)
 
     def _category_clicked(self, it):
         self.show_category(it.data(Qt.ItemDataRole.UserRole)[1])
@@ -1788,11 +2024,18 @@ class BlocksTab(QWidget):
             try:
                 prog, _entry, _lines = S.assemble(self.prog.text, self.imem_aw, self.dmem_aw, self.syms)
                 self.asm_ok = True
-                self.status.setText(tr("{0} of {2} instructions · checksum 0x{1:08X}").format(
-                    len(prog), A.imem_sum(prog), 1 << self.imem_aw))
+                self.stats["n"].setText(f"{len(prog)} / {1 << self.imem_aw}")
+                self.stats["sum"].setText(f"0x{A.imem_sum(prog):08X}")
             except A.AsmError as exc:
                 m = re.match(r"line (\d+)", str(exc))
                 errs = [(self.prog.block_of_line(int(m.group(1))) if m else None, str(exc))]
+        m = re.search(r"temporaries: ([^\n]+)", self.prog.text)
+        self.stats["tmp"].setText(m.group(1).strip() if m else "—")
+        if errs:
+            self.stats["n"].setText("—")
+            self.stats["sum"].setText("—")
+        self.problems_lbl.setText(("✖ " + tr("{0} problem(s)").format(len(errs))) if errs else "● " + tr("No problems"))
+        self.problems_lbl.setStyleSheet(f"color: {look.tokens().get('danger' if errs else 'success')}")
         if errs:
             self.status.setText("✖ " + tr("{0} problem(s)").format(len(errs)))
         self.err_list.clear()
@@ -1807,7 +2050,8 @@ class BlocksTab(QWidget):
     # ---- files
     def _file_text(self):
         name = os.path.basename(self.path) if self.path else tr("(not saved)")
-        self.file_lbl.setText(name + (" *" if self.modified else ""))
+        self.file_lbl.setText(name + (" <span style='color:#F79009'>●</span>" if self.modified else ""))
+        self.file_lbl.setToolTip(self.path)
 
     def confirm_discard(self):
         return not self.modified or look.confirm(self, tr("Blocks"), tr("Discard the unsaved changes?"), tr("Discard"))

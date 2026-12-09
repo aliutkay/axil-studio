@@ -473,7 +473,7 @@ def test_tab_data_types_ip_list_and_conversion(qapp, tab, monkeypatch):
     tab.set_mode("read")
     proj = [i.block for i in tab.palette.items_]
     assert {b.kind for b in proj} == {"p_read", "p_readd", "p_getf"}
-    assert tab.mode_btns["read"].text().endswith(str(len(proj))) and tab.proj_box.isVisibleTo(tab)
+    assert tab.mode_btns["read"].count == str(len(proj)) and tab.proj_box.isVisibleTo(tab)
     tab.set_mode("all")
     # another category: only its blocks, no IP picker
     tab.show_category("control")

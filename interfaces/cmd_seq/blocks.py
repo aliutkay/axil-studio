@@ -1200,7 +1200,7 @@ def project_blocks(pmap, inst_name=None, reg=None, mode="all"):
     register its write / read blocks, for each bit field its set / read / wait / if blocks; the
     values preset to the reset values in the register map's data types. `reg`: only that
     register; `mode`: all, write, read or fields (MODES).
-    Items: Block, ("header", text) or ("sub", text, tooltip, register name)."""
+    Items: Block, ("header", text) or ("sub", text, tooltip, register name, offset, access)."""
     insts = [i for i in (pmap.instances if pmap else []) if i.registers]
     inst = next((i for i in insts if i.name == inst_name), insts[0] if insts else None)
     if inst is None:
@@ -1233,7 +1233,8 @@ def project_blocks(pmap, inst_name=None, reg=None, mode="all"):
                 group.append(Block("p_iff", {"field": key, "fval": one}))
         group = [b for b in group if kinds is None or b.kind in kinds]
         if group:
-            items.append(("sub", f"{r.name}   +0x{r.offset:02X}   {r.access}", r.desc, r.name))
+            items.append(("sub", f"{r.name}   +0x{r.offset:02X}   {r.access}", r.desc, r.name,
+                          f"+0x{r.offset:02X}", r.access))
             items += group
     return items
 
