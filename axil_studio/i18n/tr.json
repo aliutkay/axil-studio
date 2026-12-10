@@ -1468,5 +1468,10 @@
  "Interconnect settings…": "Interconnect ayarları…",
  "Select a slave (register map) or a crossbar file to see its HDL spec.": "HDL spec'ini görmek için bir slave (register haritası) ya da crossbar dosyası seç.",
  "Set up the selected IP's block in its own generator application (clock, baud rate, pins …); double-click a block does the same": "Seçili IP'nin bloğunu kendi üretici uygulamasında ayarla (saat, baud hızı, pinler …); bloğa çift tıklamak da aynısını yapar",
- "Not saved yet": "Henüz kaydedilmedi"
+ "Not saved yet": "Henüz kaydedilmedi",
+ "{0}: the register structure is locked. Descriptions, data types and value meanings can still be edited.": "{0}: register yapısı kilitli. Açıklamalar, veri tipleri ve değer anlamları yine de düzenlenebilir.",
+ "{0}: the register structure cannot be changed": "{0}: register yapısı değiştirilemez",
+ "The HDL of this IP is ready-made: only descriptions, data types and value meanings can be changed here.": "Bu IP'nin HDL'i hazır: burada yalnızca açıklamalar, veri tipleri ve değer anlamları değiştirilebilir.",
+ "The HDL of {0} is made by the generator “{1}”": "{0} HDL'ini “{1}” generator'ı üretiyor",
+ "{0} brings its own HDL files": "{0} kendi HDL dosyalarıyla geliyor"
 }

@@ -846,6 +846,8 @@ class RegMapEditorPage(ToolPage):
         self.outdir = None
         self.dirty = False
         self._loading = False
+        self.fixed_hdl = ""         # the open project IP brings its own HDL: why its structure is locked
+        self._struct = []           # widgets that change the register structure (off while locked)
 
         # ---- header: where the map lives + main action
         self.origin_pill = self.header.add_right(ui.Pill(""))
@@ -864,6 +866,10 @@ class RegMapEditorPage(ToolPage):
         bar.add("Spec", "file", self.show_spec, tr("Show the HDL spec of this register map (read-only); follows the edits"))
         bar.sep()
         bar.add(tr("Export to Excel…"), "file", self.export_xlsx, tr("Register map (.xlsx)"), regmap_xlsx.available())
+
+        self.lock_banner = ui.label("", "notice", wrap=True)
+        self.lock_banner.hide()
+        self.body.addWidget(self.lock_banner)
 
         split = QSplitter(Qt.Orientation.Horizontal)
         split.setChildrenCollapsible(False)
@@ -909,7 +915,9 @@ class RegMapEditorPage(ToolPage):
         rhead = QHBoxLayout()
         rhead.addWidget(ui.label(tr("REGISTERS"), "section"))
         rhead.addStretch(1)
-        rhead.addWidget(small_button("Register", self.add_reg, tr("New register (Ctrl+R)"), None, "plus"))
+        self.add_reg_btn = small_button("Register", self.add_reg, tr("New register (Ctrl+R)"), None, "plus")
+        rhead.addWidget(self.add_reg_btn)
+        self._struct.append(self.add_reg_btn)
         rl.addLayout(rhead)
         self.search_ed = QLineEdit()
         self.search_ed.setPlaceholderText(tr("Search: register or bit field name / description"))
@@ -937,9 +945,11 @@ class RegMapEditorPage(ToolPage):
         rl.addWidget(self.reg_tree, 1)
         rbar = QHBoxLayout()
         rbar.setSpacing(4)
-        rbar.addWidget(small_button("↑", lambda: self.move_reg(-1), tr("Move up (changes the offsets)")))
-        rbar.addWidget(small_button("↓", lambda: self.move_reg(1), tr("Move down (changes the offsets)")))
-        rbar.addWidget(small_button(tr("Renumber"), self.repack, tr("Set the offsets from 0x00 in steps of 4")))
+        for b in (small_button("↑", lambda: self.move_reg(-1), tr("Move up (changes the offsets)")),
+                  small_button("↓", lambda: self.move_reg(1), tr("Move down (changes the offsets)")),
+                  small_button(tr("Renumber"), self.repack, tr("Set the offsets from 0x00 in steps of 4"))):
+            rbar.addWidget(b)
+            self._struct.append(b)
         rbar.addStretch(1)
         rl.addLayout(rbar)
         regcard = ui.Card(margins=16, spacing=10)
@@ -961,6 +971,7 @@ class RegMapEditorPage(ToolPage):
         th.addLayout(col, 1)
         self.add_field_btn = small_button(tr("Bit field"), lambda: self.add_field(), tr("New bit field (Ctrl+F)"), None, "plus")
         th.addWidget(self.add_field_btn, 0, Qt.AlignmentFlag.AlignTop)
+        self._struct.append(self.add_field_btn)
         fl.addLayout(th)
         self.bitmap = BitMap()
         self.bitmap.fieldClicked.connect(self._select_field)
@@ -1013,9 +1024,10 @@ class RegMapEditorPage(ToolPage):
         hint.setToolTip(self.unp_title.toolTip())
         uhead.addWidget(hint)
         uhead.addSpacing(8)
-        uhead.addWidget(small_button(tr("Import ports…"), self.import_ports,
-                                     tr("Make bit fields from the IP core's Verilog / VHDL port list (Ctrl+I)"),
-                                     None, "plus"))
+        imp = small_button(tr("Import ports…"), self.import_ports,
+                           tr("Make bit fields from the IP core's Verilog / VHDL port list (Ctrl+I)"), None, "plus")
+        uhead.addWidget(imp)
+        self._struct.append(imp)
         ul.addLayout(uhead)
         self.unplaced = UnplacedTree()
         self.unplaced.deleteRequested.connect(self.delete_unplaced)
@@ -1033,7 +1045,9 @@ class RegMapEditorPage(ToolPage):
         ubar.addWidget(self.place_btn)
         ubar.addWidget(self.place_new_btn)
         ubar.addStretch(1)
-        ubar.addWidget(small_button(tr("Delete all"), self.clear_unplaced))
+        clr = small_button(tr("Delete all"), self.clear_unplaced)
+        ubar.addWidget(clr)
+        self._struct.append(clr)
         ul.addLayout(ubar)
         self.unplaced.itemSelectionChanged.connect(self._update_place_buttons)
         right = QSplitter(Qt.Orientation.Vertical)
@@ -1180,10 +1194,46 @@ class RegMapEditorPage(ToolPage):
         self.panel_cb.setCurrentText(self.spec.panel or "")
         self._show_desc()
         self._loading = False
+        self._update_lock()
         self._show_origin()
         self._refresh_regs()
         self._refresh_unplaced()
         self._validate()
+
+    def _fixed_ip(self):
+        """The open project IP when it brings its own HDL (generator / fixed sources), else None."""
+        from axil_studio.core.export import _has_slave
+        if not (self.origin and self.origin[0] == "project"):
+            return None
+        ip = self.ctx.project.get_ip(self.origin[1])
+        return ip if ip is not None and not _has_slave(ip) else None
+
+    def _update_lock(self):
+        """An IP whose HDL is ready-made keeps its register structure: only descriptions, data types
+        and value meanings can be changed (they go into the documentation and the interfaces)."""
+        ip = self._fixed_ip()
+        if ip is None:
+            self.fixed_hdl = ""
+        elif ip.hdl_gen:
+            self.fixed_hdl = tr("The HDL of {0} is made by the generator “{1}”").format(ip.name, ip.hdl_gen)
+        else:
+            self.fixed_hdl = tr("{0} brings its own HDL files").format(ip.name)
+        locked = bool(self.fixed_hdl)
+        self.lock_banner.setText(tr("{0}: the register structure is locked. Descriptions, data types and value "
+                                    "meanings can still be edited.").format(self.fixed_hdl))
+        self.lock_banner.setVisible(locked)
+        for w in self._struct:
+            w.setEnabled(not locked)
+        self.name_ed.setReadOnly(locked)
+        self.version_ed.setReadOnly(locked)
+        self._update_place_buttons()
+
+    def _locked(self):
+        """True (with a status message) when the register structure may not change."""
+        if self.fixed_hdl:
+            self.status(tr("{0}: the register structure cannot be changed").format(self.fixed_hdl))
+            return True
+        return False
 
     def _fill_panel_ids(self):
         """The interface ids found on this computer (the field stays free text)."""
@@ -1341,16 +1391,19 @@ class RegMapEditorPage(ToolPage):
 
     def _reg_menu(self, pos):
         m = QMenu(self)
-        m.addAction(tr("New register"), self.add_reg)
+        free = not self.fixed_hdl
+        m.addAction(tr("New register"), self.add_reg).setEnabled(free)
         if self._sel_reg():
             m.addAction(tr("Edit"), self.edit_reg)
-            m.addAction(tr("Duplicate"), self.dup_reg)
-            m.addAction(tr("New bit field"), lambda: self.add_field())
+            m.addAction(tr("Duplicate"), self.dup_reg).setEnabled(free)
+            m.addAction(tr("New bit field"), lambda: self.add_field()).setEnabled(free)
             m.addSeparator()
-            m.addAction(tr("Delete"), self.del_reg)
+            m.addAction(tr("Delete"), self.del_reg).setEnabled(free)
         m.exec(self.reg_tree.viewport().mapToGlobal(pos))
 
     def add_reg(self):
+        if self._locked():
+            return
         off = max((r.offset for r in self.spec.registers), default=-4) + 4
         new = RegDialog.ask(self, G.RegSpec(f"REG{off // 4}", off), tr("New register"))
         if not new or self._name_taken({r.name for r in self.spec.registers}, new.name):
@@ -1365,7 +1418,7 @@ class RegMapEditorPage(ToolPage):
         r = self._sel_reg()
         if not r:
             return
-        new = RegDialog.ask(self, r, f"Register: {r.name}")
+        new = RegDialog.ask(self, r, f"Register: {r.name}", doc_only=bool(self.fixed_hdl))
         if not new or self._name_taken({x.name for x in self.spec.registers}, new.name, r.name):
             return
         self.spec.registers[self.spec.registers.index(r)] = new
@@ -1373,6 +1426,8 @@ class RegMapEditorPage(ToolPage):
         self._mark()
 
     def dup_reg(self):
+        if self._locked():
+            return
         r = self._sel_reg()
         if not r:
             return
@@ -1388,6 +1443,8 @@ class RegMapEditorPage(ToolPage):
         self._mark()
 
     def del_reg(self):
+        if self._locked():
+            return
         r = self._sel_reg()
         if r and ui.confirm(self, tr("Delete register"), tr("Register {0} and its {1} bit fields will be deleted.").format(r.name, len(r.fields))):
             self.spec.registers.remove(r)
@@ -1395,6 +1452,8 @@ class RegMapEditorPage(ToolPage):
             self._mark()
 
     def move_reg(self, delta):
+        if self._locked():
+            return
         r = self._sel_reg()
         regs = self.spec.regs
         if not r:
@@ -1407,6 +1466,8 @@ class RegMapEditorPage(ToolPage):
             self._mark()
 
     def repack(self):
+        if self._locked():
+            return
         for i, r in enumerate(self.spec.regs):
             r.offset = 4 * i
         self._refresh_regs()
@@ -1456,7 +1517,7 @@ class RegMapEditorPage(ToolPage):
         self.fields.reg_name = r.name if r else ""
         if expanded is None:
             expanded = self._expanded_names()
-        self.add_field_btn.setEnabled(r is not None)
+        self.add_field_btn.setEnabled(r is not None and not self.fixed_hdl)
         self.fields.blockSignals(True)
         self.fields.clear()
         if not r:
@@ -1555,13 +1616,14 @@ class RegMapEditorPage(ToolPage):
         it = self.fields.itemAt(pos)
         k = self._key(it)
         m = QMenu(self)
+        free = not self.fixed_hdl
         if k:
             m.addAction(tr("Add value meaning"), lambda: self.add_value(k[1]))
             m.addAction(tr("Edit bit field"), self.edit_field)
-            m.addAction(tr("Delete bit field"), self.del_field)
-            m.addAction(tr("Move back to unplaced"), self.unplace_field)
+            m.addAction(tr("Delete bit field"), self.del_field).setEnabled(free)
+            m.addAction(tr("Move back to unplaced"), self.unplace_field).setEnabled(free)
             m.addSeparator()
-        m.addAction(tr("New bit field"), lambda: self.add_field())
+        m.addAction(tr("New bit field"), lambda: self.add_field()).setEnabled(free)
         m.exec(self.fields.viewport().mapToGlobal(pos))
 
     # ================================================================ field edits
@@ -1570,6 +1632,8 @@ class RegMapEditorPage(ToolPage):
         return r, next((f for f in (r.fields if r else []) if f.name == name), None)
 
     def add_field(self, lsb=None):
+        if self._locked():
+            return
         r = self._sel_reg()
         if not r:
             return
@@ -1591,7 +1655,7 @@ class RegMapEditorPage(ToolPage):
         r, f = self._sel_field()
         if not f:
             return
-        new = FieldDialog.ask(self, f, f"{r.name}.{f.name}")
+        new = FieldDialog.ask(self, f, f"{r.name}.{f.name}", doc_only=bool(self.fixed_hdl))
         if not new or self._name_taken({x.name for x in r.fields}, new.name, f.name):
             return
         expanded = self._expanded_names()
@@ -1603,6 +1667,8 @@ class RegMapEditorPage(ToolPage):
         self._mark()
 
     def del_field(self):
+        if self._locked():
+            return
         r, f = self._sel_field()
         if f and ui.confirm(self, tr("Delete bit field"), tr("Bit field {0}.{1} will be deleted.").format(r.name, f.name)):
             r.fields.remove(f)
@@ -1694,6 +1760,8 @@ class RegMapEditorPage(ToolPage):
         m.exec(self.unplaced.viewport().mapToGlobal(pos))
 
     def import_ports(self):
+        if self._locked():
+            return
         new = PortImportDialog.ask(self)
         if not new:
             return
@@ -1704,6 +1772,8 @@ class RegMapEditorPage(ToolPage):
         self.status(tr("{0} bit fields added to unplaced; drag them onto the bit map or the registers").format(len(new)))
 
     def delete_unplaced(self):
+        if self._locked():
+            return
         idx = self._sel_unplaced()
         if not idx:
             return
@@ -1713,6 +1783,8 @@ class RegMapEditorPage(ToolPage):
         self._mark()
 
     def edit_unplaced(self):
+        if self._locked():
+            return
         idx = self._sel_unplaced()
         if len(idx) != 1:
             return
@@ -1730,6 +1802,8 @@ class RegMapEditorPage(ToolPage):
         self._mark()
 
     def clear_unplaced(self):
+        if self._locked():
+            return
         if self.spec.unplaced and ui.confirm(self, tr("Delete unplaced"),
                                              tr("{0} unplaced bit fields will be deleted.").format(len(self.spec.unplaced))):
             self.spec.unplaced = []
@@ -1737,6 +1811,8 @@ class RegMapEditorPage(ToolPage):
             self._mark()
 
     def retype_unplaced(self):
+        if self._locked():
+            return
         idx = self._sel_unplaced()
         if not idx:
             return
@@ -1767,10 +1843,12 @@ class RegMapEditorPage(ToolPage):
         else:
             self.place_btn.setText(tr("Place in bit field"))
             self.place_new_btn.setText(tr("Place in new register"))
-        self.place_btn.setEnabled(bool(n and r))
-        self.place_new_btn.setEnabled(bool(n))
+        self.place_btn.setEnabled(bool(n and r) and not self.fixed_hdl)
+        self.place_new_btn.setEnabled(bool(n) and not self.fixed_hdl)
 
     def place_selected(self, new_register=False):
+        if self._locked():
+            return
         idx = self._sel_unplaced()
         if not idx:
             return
@@ -1837,6 +1915,8 @@ class RegMapEditorPage(ToolPage):
         """Move unplaced fields into `reg` (None: new registers, see _place_new), side by side from
         bit `lsb` when it is given and free, otherwise at the first free bits. Names are kept unique
         in the register (NAME_2 …)."""
+        if self._locked():
+            return
         fields = [self.spec.unplaced[i] for i in sorted(set(indexes)) if 0 <= i < len(self.spec.unplaced)]
         if not fields:
             return
@@ -1892,6 +1972,8 @@ class RegMapEditorPage(ToolPage):
 
     def unplace_field(self, reg_name=None, field_name=None):
         """Take a placed field (the selected one, or reg_name.field_name) back to the unplaced list."""
+        if self._locked():
+            return
         if field_name is None:
             r, f = self._sel_field()
         else:
@@ -1915,6 +1997,8 @@ class RegMapEditorPage(ToolPage):
 
     def _move_to_register(self, from_reg, name, to_reg):
         """A placed field dropped on another register (None: below the registers -> a new one)."""
+        if self._locked():
+            return
         src = next((r for r in self.spec.registers if r.name == from_reg), None)
         f = next((x for x in (src.fields if src else []) if x.name == name), None)
         if f is None:
@@ -1935,6 +2019,8 @@ class RegMapEditorPage(ToolPage):
 
     def _move_field(self, name, lsb):
         """A placed field dragged on the bit map to a free position."""
+        if self._locked():
+            return
         r, f = self._field(name)
         if not f:
             return
@@ -2146,8 +2232,11 @@ class RegMapEditorPage(ToolPage):
                 return False
         self._set_name(name)
         prev = self.ctx.project.get_ip(old or name)
-        ip = G.to_ipblock(copy.deepcopy(self.spec), 0, with_spec=True)
-        ip.source = prev.source if prev else self.source_lib
+        if self.fixed_hdl and prev is not None and prev.name == name:
+            ip = self._docs_into(prev)          # ready-made HDL: only the documentation changes
+        else:
+            ip = G.to_ipblock(copy.deepcopy(self.spec), 0, with_spec=True)
+            ip.source = prev.source if prev else self.source_lib
         replaced = self.ctx.put_ip(ip, self.tool_id, old_name=old)
         self.origin = ("project", name)
         self._set_clean()
@@ -2155,6 +2244,27 @@ class RegMapEditorPage(ToolPage):
         self.status(tr("{0} {1} in the project").format(name, tr("updated") if replaced else tr("added"))
                     + (f" ({old} → {name})" if old and old != name else ""))
         return True
+
+    def _docs_into(self, prev):
+        """A copy of the project IP `prev` with this map's descriptions, data types and value meanings
+        (its registers, generator, sources and the rest stay as they are)."""
+        from axil_studio.core.model import EnumValue
+        ip = copy.deepcopy(prev)
+        ip.desc = self.spec.desc
+        ip.panel = self.spec.panel
+        regs = {r.name: r for r in self.spec.regs}
+        for r in ip.registers:
+            sr = regs.get(r.name)
+            if sr is None:
+                continue
+            r.desc = sr.desc
+            fields = {f.name: f for f in sr.fields}
+            for f in r.fields:
+                sf = fields.get(f.name)
+                if sf is not None:
+                    f.desc, f.fmt = sf.desc, sf.fmt
+                    f.values = [EnumValue(e.value, e.read, e.write) for e in sf.values]
+        return ip
 
     def save_to_project(self):
         """Into the project, asking for the name (used where a project IP is required)."""

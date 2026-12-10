@@ -415,6 +415,43 @@ def gen_pack_wrapper(info, wrapper=None, values=None):
     return "\n".join(L)
 
 
+def gen_fixed_wrapper(info, wrapper, values=None):
+    """<wrapper>: the module with its own ports (S_AXI_* / M_AXI_* unchanged), no parameters; the
+    values are built in as in gen_pack_wrapper. For tools that connect plain AXI4-Lite ports
+    (Libero, Vivado ...) where <module>_pk is for HDL Designer."""
+    mod = info["name"]
+    pv = param_values(info, values)
+    env = {p: v for _, p, _, v in pv}
+    L = ["////////////////////////////////////////////////////////////////////////////////",
+         f"// Module: {wrapper}",
+         "//",
+         f"// {mod} with its own AXI4-Lite ports and no parameters: the values are fixed here",
+         "// (the same as in the HDL Designer block <name>_pk):"]
+    for kind, p, w, v in pv:
+        if kind == "parameter":
+            L.append(f"//   {p} = {_literal(w, v)}" + (f"  ({v})" if w and v > 9 else ""))
+    if not any(k == "parameter" for k, _, _, _ in pv):
+        L.append("//   (the module has none)")
+    L += ["////////////////////////////////////////////////////////////////////////////////",
+          "", "`default_nettype none", "", f"module {wrapper} ("]
+    ports = []
+    for d, rng, pname in info["ports"]:
+        r = _range(rng, env)
+        ports.append(f"    {d:<6} wire {r + ' ' if r else ''}{pname}")
+    L.append(",\n".join(ports))
+    L += [");", ""]
+    inst_params = [(p, _literal(w, v)) for k, p, w, v in pv if k == "parameter"]
+    if inst_params:
+        L.append(f"    {mod} #(")
+        L.append(",\n".join(f"        .{p}({v})" for p, v in inst_params))
+        L.append("    ) u_core (")
+    else:
+        L.append(f"    {mod} u_core (")
+    L.append(",\n".join(f"        .{p}({p})" for _, _, p in info["ports"]))
+    L += ["    );", "", "endmodule", "", "`default_nettype wire", ""]
+    return "\n".join(L)
+
+
 def pack_file(path, module=None, wrapper=None, values=None):
     with open(path, encoding="utf-8", errors="replace") as fh:
         text = fh.read()

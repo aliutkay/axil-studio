@@ -118,6 +118,8 @@ QLabel[role="cardTitle"] {{ font-size: 14px; font-weight: 600; }}
 QLabel[role="barTitle"] {{ font-size: 14px; font-weight: 600; }}
 QLabel[role="barContext"] {{ color: {muted}; font-size: 11px; }}
 QLabel[role="mono"] {{ font-family: "{mono}"; }}
+QLabel[role="notice"] {{ background: {busy_bg}; color: {busy_t}; border: 1px solid {busy_b}; border-radius: 5px;
+    padding: 7px 10px; }}
 QLabel[role="pill"] {{ border-radius: 9px; padding: 2px 9px; font-size: 11px; font-weight: 600;
     background: {surface2}; color: {muted}; border: 1px solid {border}; }}
 QLabel[role="pill"][state="ok"] {{ background: transparent; color: {success}; border-color: {success}; }}

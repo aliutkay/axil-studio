@@ -174,6 +174,9 @@ def plan(project, gens=None, project_dir=""):
             p.warnings.append(tr("{0}: not configured yet, the generator's defaults are used").format(name))
         add_text(grp, "block", name, GN.module_name(name) + ".v",
                  lambda gen=gen, name=name, e=e: GN.block_text(gen, name, e.get("params") or {}, e.get("summary", "")))
+        add_text(grp, "block", name, GN.axi_module_name(name) + ".v",
+                 lambda gen=gen, name=name, e=e: GN.axi_block_text(gen, name, e.get("params") or {},
+                                                                    e.get("summary", "")))
 
     # ---- interconnects
     specs = [s for s in H.project_xbar_specs(project) if s.slaves]

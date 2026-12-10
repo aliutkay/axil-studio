@@ -236,6 +236,22 @@ def block_text(gen, name, params, summary=""):
     return text.replace("// HDL Designer block:", note + "// HDL Designer block:", 1)
 
 
+def axi_module_name(name):
+    """The plain-AXI block of an instance / block: <name>_axi (lower case)."""
+    return f"{name.lower()}_axi"
+
+
+def axi_block_text(gen, name, params, summary=""):
+    """<name>_axi.v: the module with its own AXI ports and the parameter values built in (for
+    Libero, Vivado ...; <name>_pk.v is the HDL Designer block)."""
+    from . import axilpack
+    with open(gen.source, encoding="utf-8", errors="replace") as fh:
+        info = axilpack.parse_module(fh.read(), gen.module)
+    text = axilpack.gen_fixed_wrapper(info, axi_module_name(name), params)
+    note = f"// HDL Generator ({gen.id}): block of {name}" + (f": {summary}" if summary else "") + "\n"
+    return note + text
+
+
 def write_block(gen, name, params, outdir, summary=""):
     path = os.path.join(outdir, module_name(name) + ".v")
     text = block_text(gen, name, params, summary)

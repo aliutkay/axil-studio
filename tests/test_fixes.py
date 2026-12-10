@@ -1289,3 +1289,52 @@ def test_hexbus_bus_error_names_the_address():
     finally:
         link.close()
     assert "0x00000040" in msg and ("read" in msg or "okuma" in msg), msg
+
+
+def test_regmap_locks_structure_of_ip_with_ready_made_hdl(qapp, no_dialogs):
+    """An IP whose HDL is ready-made (generator / sources) keeps its registers; descriptions, data
+    types and value meanings can change, and saving keeps its generator and sources."""
+    import os
+    from axil_studio.core.model import Project
+    from axil_studio.dialogs import FieldDialog, RegDialog
+    from axil_studio.project import ProjectContext
+    from axil_studio.tools.regmap import RegMapEditorPage
+
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    ctx = ProjectContext()
+    ctx.project = Project.load(os.path.join(root, "examples", "gpio_demo.axproj.json"))
+    gpio = ctx.project.get_ip("GPIO")
+    sources, gen = list(gpio.sources), gpio.hdl_gen
+    page = RegMapEditorPage(ctx)
+    page.edit_project_ip("GPIO", "LOAD", "OUT0")
+    assert page.fixed_hdl and not page.lock_banner.isHidden()
+    assert not page.add_reg_btn.isEnabled() and not page.add_field_btn.isEnabled() and page.name_ed.isReadOnly()
+    n = len(page.spec.registers)
+    page.add_reg()
+    page.del_reg()
+    page.repack()
+    assert len(page.spec.registers) == n and not page.dirty
+
+    r = page._sel_reg()
+    d = RegDialog(page, r, "x", doc_only=True)
+    assert not d.name.isEnabled() and not d.off.isEnabled() and d.desc.isEnabled()
+    d.desc.setPlainText("Load the outputs")
+    page.spec.registers[page.spec.registers.index(r)] = d.apply()
+    _r, f = page._sel_field()
+    fd = FieldDialog(page, f, "y", doc_only=True)
+    assert not fd.width_ed.isEnabled() and not fd.kind.isEnabled() and fd.fmt.isEnabled()
+    fd.desc.setPlainText("Output 0")
+    r.fields[r.fields.index(f)] = fd.apply()
+    page._mark()
+    assert page.save()
+    ip = ctx.project.get_ip("GPIO")
+    assert ip.hdl_gen == gen and ip.sources == sources and not ip.regspec
+    load = next(x for x in ip.registers if x.name == "LOAD")
+    assert load.desc == "Load the outputs" and load.fields[0].desc == "Output 0"
+    page.close()
+
+    ctx.project.get_ip("GPIO").sources, ctx.project.get_ip("GPIO").hdl_gen = [], ""
+    page = RegMapEditorPage(ctx)
+    page.edit_project_ip("GPIO")
+    assert not page.fixed_hdl and page.lock_banner.isHidden() and page.add_reg_btn.isEnabled()
+    page.close()

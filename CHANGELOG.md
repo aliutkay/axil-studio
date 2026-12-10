@@ -11,6 +11,17 @@ Geliştirme aşamaları: **early-alpha → alpha → beta → release**. AXIL St
 - Her sürüm için bu dosyaya bir bölüm eklenir ve `early-alpha-<hub sürümü>` etiketi atılır.
 - early-alpha boyunca eski dosya biçimleriyle geriye dönük uyumluluk yoktur; alpha'dan itibaren sağlanır.
 
+## early-alpha 0.1.56 — Hazır HDL'li IP'lerde register kilidi; düz AXI wrapper
+- **Register Map Editor**: HDL'i hazır olan bir IP (generator'ı ya da kendi kaynak dosyaları var, ör. GPIO,
+  UART PHY) açıldığında register yapısı kilitlenir: register / bit alanı ekleme, silme, taşıma, ad, ofset,
+  genişlik ve tip değiştirilemez. Açıklamalar, veri tipleri ve değer anlamları düzenlenebilir; üstte nedenini
+  söyleyen bir bant çıkar.
+- Düzeltme: böyle bir IP Register Map Editor'da kaydedilince generator ve kaynak dosya bilgisi siliniyor,
+  export çakışan bir slave üretiyordu. Artık yalnızca belgeleme bilgisi güncellenir.
+- **HDL export / HDL Generator**: generator bloklarında `<örnek>_pk.v` yanında `<örnek>_axi.v` de üretilir:
+  ayrık AXI-Lite portlu, parametreleri içine gömülü düz wrapper (Libero, Vivado gibi araçlarda doğrudan
+  kullanılabilir).
+
 ## early-alpha 0.1.55 — Üst bar; HDL Generator'da IP ayarları
 - **Üst bar** her araçta aynı: araç adının altında üzerinde çalışılan proje, sabit yükseklik, sade (gri) komut
   ikonları; açılır kutularda ayrı ok kutusu yerine düz ok. Debug Bridge'in bağlantı kutusu bara oturur.

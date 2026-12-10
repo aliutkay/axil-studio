@@ -134,10 +134,18 @@ class FormDialog(QDialog):
         return d.result_value if d.exec() == QDialog.DialogCode.Accepted else None
 
 
+def lock_note():
+    return ui.label(tr("The HDL of this IP is ready-made: only descriptions, data types and value meanings can be "
+                       "changed here."), "muted", wrap=True)
+
+
 # ============================================================================ register
 class RegDialog(FormDialog):
-    def __init__(self, parent, reg: G.RegSpec, title):
+    """doc_only: the IP's HDL is ready-made (generator / fixed sources), so only the description can change."""
+
+    def __init__(self, parent, reg: G.RegSpec, title, doc_only=False):
         self.reg = reg
+        self.doc_only = doc_only
         super().__init__(parent, title)
 
     def build(self):
@@ -151,10 +159,19 @@ class RegDialog(FormDialog):
         self.rd.setChecked(r.rd_strobe)
         self.extra.addWidget(self.wr)
         self.extra.addWidget(self.rd)
+        if self.doc_only:
+            for w in (self.name, self.off, self.wr, self.rd):
+                w.setEnabled(False)
+            self.extra.addWidget(lock_note())
+            self.desc.setFocus()
+            return
         self.name.selectAll()
         self.name.setFocus()
 
     def apply(self):
+        if self.doc_only:
+            r = self.reg
+            return G.RegSpec(r.name, r.offset, self.desc.toPlainText().strip(), r.wr_strobe, r.rd_strobe, r.fields)
         name = self.name.text().strip()
         if not name:
             raise ValueError(tr("Name cannot be empty"))
@@ -329,8 +346,11 @@ class ValuesEditor(QWidget):
 
 # ============================================================================ field
 class FieldDialog(FormDialog):
-    def __init__(self, parent, f: G.FieldSpec, title):
+    """doc_only: the IP's HDL is ready-made, so only the description, data type and value meanings can change."""
+
+    def __init__(self, parent, f: G.FieldSpec, title, doc_only=False):
         self.f = f
+        self.doc_only = doc_only
         super().__init__(parent, title, 600)
 
     def build(self):
@@ -381,6 +401,12 @@ class FieldDialog(FormDialog):
         self.fmt.frac.valueChanged.connect(self._fmt_changed)
         self._kind_changed()
         self._bits_changed()
+        if self.doc_only:
+            for w in (self.name, self.lsb, self.width_ed, self.kind, self.reset, self.irq, self.sync):
+                w.setEnabled(False)
+            self.form.addRow("", lock_note())
+            self.desc.setFocus()
+            return
         self.name.selectAll()
         self.name.setFocus()
 
@@ -446,6 +472,14 @@ class FieldDialog(FormDialog):
         if base in ("ufix", "sfix") and frac >= width:
             raise ValueError(tr("Fraction bits ({0}) must be fewer than the field width ({1})").format(frac, width))
         kind = self.kind.currentData()
+        if self.doc_only:
+            f = self.f
+            values = self.values.get()
+            bad = [f"0x{e.value:X}" for e in values if e.value >> width]
+            if bad:
+                raise ValueError(tr("Value(s) {0} in the value table do not fit in {1} bits").format(', '.join(bad), width))
+            return G.FieldSpec(f.name, f.lsb, f.width, f.kind, f.reset, self.desc.toPlainText().strip(),
+                               f.irq, f.sync, values, fmt)
         if kind in ("RW", "CONST"):
             try:
                 reset = N.parse_value(self.reset.text(), width, fmt)

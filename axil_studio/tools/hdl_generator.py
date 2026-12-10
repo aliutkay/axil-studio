@@ -273,7 +273,7 @@ class HdlGeneratorPage(ToolPage):
         g = self._sel_group()
         if g is None or g == E.COMMON:
             return []
-        return [it.owner for it in self._plan.items if it.kind == "block" and it.group == g]
+        return list(dict.fromkeys(it.owner for it in self._plan.items if it.kind == "block" and it.group == g))
 
     def slave_ip(self):
         """The project IP whose slave (made from its register map) the selection belongs to."""

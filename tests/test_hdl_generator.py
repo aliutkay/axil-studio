@@ -127,7 +127,7 @@ def test_tool_page(qapp, no_dialogs, monkeypatch, tmp_path):
     assert groups == ["ip/common/", "ip/axilgpio/", "ip/axiluart_phy/", "ip/interconnect/", "ip/cmd_seq/"]
     uart = page.tree.topLevelItem(2)
     files = [uart.child(k).text(0) for k in range(uart.childCount())]
-    assert files[-2:] == ["uart1_pk.v", "uart2_pk.v"] and "axiluart_phy.v" in files
+    assert files[-4:] == ["uart1_pk.v", "uart1_axi.v", "uart2_pk.v", "uart2_axi.v"] and "axiluart_phy.v" in files
     # configure: the generator's window is replaced by its batch run with chosen settings
     gens = page.gens
 
