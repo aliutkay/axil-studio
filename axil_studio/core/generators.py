@@ -8,7 +8,7 @@ The application lives in a folder with an `axil-generator.json` manifest:
 
     {"format": "axil-generator", "protocol": 1, "id": "axiluart_phy", "version": "1.0.0",
      "title": {"en": "UART PHY generator", "tr": "UART PHY üreteci"}, "desc": "...",
-     "module": "axiluart_phy", "source": "../../hdl/v2005/uart_phy/axiluart_phy.v",
+     "module": "axiluart_phy", "source": "../hdl/axiluart_phy.v",
      "command": ["{python}", "gen.py"]}
 
 `module` is the Verilog module the block wraps; `source` its file (relative to the manifest);
@@ -129,8 +129,13 @@ def discover(settings_folders=(), library_paths=()):
     folders.append(BUILTIN_DIR)
     found: Dict[str, Generator] = {}
     errors = []
+    seen = set()
     for folder in folders:
         for path in _manifests(folder):
+            key = os.path.normcase(os.path.abspath(path))
+            if key in seen:
+                continue
+            seen.add(key)
             try:
                 g = load_manifest(path)
             except (OSError, ValueError, TypeError) as exc:

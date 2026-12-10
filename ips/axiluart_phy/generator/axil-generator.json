@@ -9,17 +9,17 @@
     "tr": "axiluart_phy: saat, baud, çerçeve, hat tipi (RS-232 / RS-422 / RS-485), DE zamanlaması, FIFO ve pinler -> INITIAL_SETUP, DEF_CTRL, DEF_TIMING, LGFLEN, HAS_*"
   },
   "module": "axiluart_phy",
-  "source": "../../hdl/v2005/uart_phy/axiluart_phy.v",
+  "source": "../hdl/axiluart_phy.v",
   "sources": [
     "@studio/hdl/v2005/common/skidbuffer.v",
     "@studio/hdl/v2005/wbuart32/ufifo.v",
     "@studio/hdl/v2005/wbuart32/rxuartlite.v",
     "@studio/hdl/v2005/wbuart32/txuartlite.v",
     "@studio/hdl/v2005/wbuart32/rxuart.v",
-    "@studio/hdl/v2005/uart_phy/txuart_v2.v",
-    "@studio/hdl/v2005/uart_phy/axiluart_v2.v",
-    "@studio/hdl/v2005/uart_phy/uart_phy_adapter.v",
-    "@studio/hdl/v2005/uart_phy/axiluart_phy.v"
+    "../hdl/txuart_v2.v",
+    "../hdl/axiluart_v2.v",
+    "../hdl/uart_phy_adapter.v",
+    "../hdl/axiluart_phy.v"
   ],
   "command": ["{python}", "gen.py"]
 }

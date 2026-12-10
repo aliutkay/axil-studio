@@ -3,30 +3,32 @@
 ZipCPU `axiluart` (patched as `axiluart_v2`) behind a line interface adapter: DE / /RE sequencing
 for RS-422 / RS-485 transceivers, half duplex, echo, polarity and TX / RX enable.
 
-In AXIL Studio the IP is in the `examples/uart_phy/uart_phy.axlib.json` library. Its register map
-names the **UART interface** (`"panel": "axiluart_phy"`, the application in `interfaces/axiluart_phy`):
+This folder is an AXIL Studio **IP package** (`ips/axiluart_phy`, see `ips/README.md`): the library
+`axiluart_phy.axlib.json`, the RTL in `hdl/`, the HDL generator in `generator/`, the interface in
+`interface/`, testbenches in `tests/tb`, example project and line presets in `examples/`. Its register map
+names the **UART interface** (`"panel": "axiluart_phy"`, the application in `interface/`):
 select the IP in the UART-to-AXI Debug Bridge and open it for line settings, a terminal and hardware
 validation.
 
 ## Files
-The RTL is in `hdl/v2005/uart_phy` (Verilog-2005, no `localparam`); this folder has the testbenches,
-the patches and this description.
+Paths are relative to the package folder. The RTL is Verilog-2005, without `localparam`.
 
 | Path | Content |
 |---|---|
-| `../v2005/uart_phy/axiluart_phy.v` | Top level: AXI4-Lite split (UART 0x00–0x0C, PHY 0x10–0x18) |
-| `../v2005/uart_phy/uart_phy_adapter.v` | DE / RE sequencing, duplex, echo, polarity, TX/RX enable |
-| `../v2005/uart_phy/axiluart_v2.v` | Module `axiluart_v2`: ZipCPU axiluart with `patches/axiluart_v2.patch` applied |
-| `../v2005/uart_phy/txuart_v2.v` | Module `txuart_v2`: ZipCPU txuart with corrected parity polarity (`patches/txuart_v2.patch`) |
-| `../v2005/uart_phy/axiluart_phy_pk.v` | HDL Designer wrapper with packed `SLAVE_AXI_REQ/RSP` ports |
-| `tb/tb_axiluart_phy.v` | Self-checking testbench (Icarus Verilog) |
-| `tb/tb_formats_loopback.v` | Gapless 100-byte TX→RX bursts in 5E1, 6O2, 7N1, 8N2, 8E1, 7O1 |
-| `tb/tb_tx_parity.v` | Decodes the TX waveform and checks the parity bit against the standard |
-| `tb/tb_adapter_defaults.v` | PHY_CTRL after reset follows the HAS_* generics and can be written back (adapter only) |
-| `../../examples/uart_phy/*.axcfg.json` | Line presets (RS-232, RS-422, RS-485 2/4-wire) for the Debug Bridge config list |
+| `hdl/axiluart_phy.v` | Top level: AXI4-Lite split (UART 0x00–0x0C, PHY 0x10–0x18) |
+| `hdl/uart_phy_adapter.v` | DE / RE sequencing, duplex, echo, polarity, TX/RX enable |
+| `hdl/axiluart_v2.v` | Module `axiluart_v2`: ZipCPU axiluart with `hdl/patches/axiluart_v2.patch` applied |
+| `hdl/txuart_v2.v` | Module `txuart_v2`: ZipCPU txuart with corrected parity polarity (`hdl/patches/txuart_v2.patch`) |
+| `hdl/axiluart_phy_pk.v` | HDL Designer wrapper with packed `SLAVE_AXI_REQ/RSP` ports |
+| `tests/tb/tb_axiluart_phy.v` | Self-checking testbench (Icarus Verilog) |
+| `tests/tb/tb_formats_loopback.v` | Gapless 100-byte TX→RX bursts in 5E1, 6O2, 7N1, 8N2, 8E1, 7O1 |
+| `tests/tb/tb_tx_parity.v` | Decodes the TX waveform and checks the parity bit against the standard |
+| `tests/tb/tb_adapter_defaults.v` | PHY_CTRL after reset follows the HAS_* generics and can be written back (adapter only) |
+| `examples/*.axcfg.json` | Line presets (RS-232, RS-422, RS-485 2/4-wire) for the Debug Bridge config list |
 
-Also required, from ZipCPU/wbuart32 (in the repository, no `localparam`): `../v2005/wbuart32/rxuart.v`,
-`../v2005/wbuart32/ufifo.v` and `../v2005/common/skidbuffer.v` (`txuart.v` is replaced by `txuart_v2.v`).
+Also required, from ZipCPU/wbuart32 (shipped with AXIL Studio, no `localparam`, shared with the hexbus
+Debug Bridge): `@studio/hdl/v2005/wbuart32/rxuart.v`, `ufifo.v`, `rxuartlite.v`, `txuartlite.v` and
+`@studio/hdl/v2005/common/skidbuffer.v` (`txuart.v` is replaced by `txuart_v2.v`).
 The patches give the `hdl/v2005` files from wbuart32 commit `f43a6b8` (`patch -p1`-style `a/` `b/` names).
 
 ## 4-wire link from two IPs
@@ -75,8 +77,9 @@ only with HALF. The value read after reset can therefore always be written back 
 
 ## Simulation
 ```
-iverilog -g2012 -o sim tb/tb_axiluart_phy.v ../v2005/uart_phy/{axiluart_phy,axiluart_v2,txuart_v2,uart_phy_adapter}.v \
-    ../v2005/wbuart32/{rxuart,ufifo}.v ../v2005/common/skidbuffer.v
+# in ips/axiluart_phy; V = <AXIL Studio>/hdl/v2005
+iverilog -g2012 -o sim tests/tb/tb_axiluart_phy.v hdl/{axiluart_phy,axiluart_v2,txuart_v2,uart_phy_adapter}.v \
+    $V/wbuart32/{rxuart,ufifo}.v $V/common/skidbuffer.v
 vvp sim
 ```
 

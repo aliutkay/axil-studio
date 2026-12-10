@@ -27,8 +27,9 @@ def _plan(path):
 
 
 def test_every_project_ip_lists_existing_sources():
-    for lib in ("cmd_seq/cmd_seq.axlib.json", "cmd_seq_led_fade/axilgpio.axlib.json", "uart_phy/uart_phy.axlib.json"):
-        path = os.path.join(EX, lib)
+    for lib in ("examples/cmd_seq/cmd_seq.axlib.json", "ips/axilgpio/axilgpio.axlib.json",
+                "ips/axiluart_phy/axiluart_phy.axlib.json"):
+        path = os.path.join(ROOT, lib)
         for e in IPLibrary.load(path).entries:
             assert e.ip.sources, e.name
             for s in e.ip.sources:

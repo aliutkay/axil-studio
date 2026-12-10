@@ -16,7 +16,8 @@ interfaces/README.md for the protocol and interfaces/sdk/axil_client.py for the 
 Where interfaces are looked for, first found wins for an id:
     1. the folders in the settings (IP interface folders), so a version under development wins
     2. the folders of the open IP libraries (a library shipped with its interface)
-    3. <AXIL Studio>/interfaces (the interfaces that come with AXIL Studio)
+    3. <AXIL Studio>/interfaces and <AXIL Studio>/ips (the interfaces and IP packages that come with
+       AXIL Studio)
 Each folder is searched together with its sub-folders, two levels deep.
 
 This module has no Qt; host.py holds the service and the launcher.
@@ -35,6 +36,7 @@ FORMAT = "axil-interface"
 PROTOCOL = 1
 BUILTIN_DIR = os.path.join(ROOT, "interfaces")
 SDK_DIR = os.path.join(BUILTIN_DIR, "sdk")
+PACKAGES_DIR = os.path.join(ROOT, "ips")     # core/ippackage.py BUILTIN_DIR
 SETTINGS_KEY = "interfaces/folders"
 
 
@@ -122,6 +124,7 @@ def search_folders(settings_folders=(), library_paths=()):
     items = [(f, "settings") for f in settings_folders]
     items += [(os.path.dirname(os.path.abspath(p)), "library") for p in library_paths if p]
     items.append((BUILTIN_DIR, "builtin"))
+    items.append((PACKAGES_DIR, "builtin"))         # the IP packages that come with AXIL Studio
     for folder, src in items:
         key = os.path.normcase(os.path.abspath(folder))
         if key not in seen:
@@ -134,8 +137,13 @@ def discover(settings_folders=(), library_paths=()):
     """{id: Interface}; returns also the manifest errors found on the way: (found, errors)."""
     found: Dict[str, Interface] = {}
     errors = []
+    seen = set()
     for folder, src in search_folders(settings_folders, library_paths):
         for path in _manifests(folder):
+            key = os.path.normcase(os.path.abspath(path))
+            if key in seen:             # a package folder is reached as a library folder and under ips/
+                continue
+            seen.add(key)
             try:
                 it = load_manifest(path, src)
             except (AttributeError, OSError, TypeError, ValueError) as exc:

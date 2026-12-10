@@ -4,7 +4,7 @@ import math
 
 from axil_gen import Field, Result, run
 
-LINES = [  # (key, label, PHY_CTRL preset; see hdl/uart_phy/README.md)
+LINES = [  # (key, label, PHY_CTRL preset; see docs/README.md)
     ("ttl", {"en": "TTL / RS-232", "tr": "TTL / RS-232"}, 0xC0),
     ("rs422", {"en": "RS-422 point-to-point (DE always on)", "tr": "RS-422 noktadan noktaya (DE hep açık)"}, 0xC1),
     ("rs485_4w", {"en": "RS-485 4-wire / RS-422 multidrop (DE while sending)",

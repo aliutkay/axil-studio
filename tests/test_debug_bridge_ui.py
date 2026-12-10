@@ -13,7 +13,7 @@ from axil_studio.core.model import Project
 from tests.test_interfaces import _in_thread, _pump_until, _session
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-EX = os.path.join(ROOT, "examples", "uart_phy")
+EX = os.path.join(ROOT, "ips", "axiluart_phy", "examples")
 sys.path.insert(0, os.path.join(ROOT, "interfaces", "sdk"))
 import axil_client  # noqa: E402
 

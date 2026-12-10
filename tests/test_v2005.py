@@ -1,4 +1,5 @@
-"""hdl/v2005: the localparam-free Verilog-2005 set (hexbus + interconnect + UART PHY + axilgpio)."""
+"""hdl/v2005 and the built-in IP packages (ips/): the localparam-free Verilog-2005 set (hexbus +
+interconnect + UART PHY + axilgpio)."""
 
 import glob
 import os
@@ -13,7 +14,9 @@ V = os.path.join(ROOT, "hdl", "v2005")
 sys.path.insert(0, V)
 import no_localparam  # noqa: E402
 
-RTL = sorted(p for p in glob.glob(os.path.join(V, "**", "*.v"), recursive=True)
+GP = os.path.join(ROOT, "ips", "axilgpio", "hdl")          # IP packages that come with AXIL Studio
+UP = os.path.join(ROOT, "ips", "axiluart_phy", "hdl")
+RTL = sorted(p for d in (V, GP, UP) for p in glob.glob(os.path.join(d, "**", "*.v"), recursive=True)
              if not os.path.basename(p).startswith("tb_"))
 IVERILOG = shutil.which("iverilog") and shutil.which("vvp")
 
@@ -78,7 +81,7 @@ def test_generated_interconnect_has_no_localparam(tmp_path):
     assert r.returncode == 0, r.stderr
 
 
-PK = [os.path.join(V, "gpio", "axilgpio_pk.v"), os.path.join(V, "uart_phy", "axiluart_phy_pk.v"),
+PK = [os.path.join(GP, "axilgpio_pk.v"), os.path.join(UP, "axiluart_phy_pk.v"),
       os.path.join(V, "hexbus", "hexbus_axil_top_pk.v"), os.path.join(ROOT, "hdl", "cmd_seq_pk.v")]
 
 
@@ -99,14 +102,14 @@ def test_hdl_designer_blocks_have_no_generics():
     spec = X.XbarSpec(module="ic", slaves=[X.XbarSlave("a", base=0x80000000, mask=0xFFFF0000)])
     pk = X.gen_xbar_pk(spec)
     assert _header(pk) is None and ".SLAVE0_ADDR      (32'h8000_0000)" in pk and ".SLAVE0_MASK      (32'hFFFF_0000)" in pk
-    info = P.parse_module(open(os.path.join(V, "gpio", "axilgpio.v")).read(), "axilgpio")
+    info = P.parse_module(open(os.path.join(GP, "axilgpio.v")).read(), "axilgpio")
     assert _header(P.gen_pack_wrapper(info)) is None
 
 
 def test_pack_values():
     """--set / the dialog: values fixed in the _pk block, port widths follow them."""
     from axil_studio.core import axilpack as P
-    info = P.parse_module(open(os.path.join(V, "gpio", "axilgpio.v")).read(), "axilgpio")
+    info = P.parse_module(open(os.path.join(GP, "axilgpio.v")).read(), "axilgpio")
     t = P.gen_pack_wrapper(info, values={"NOUT": "8", "NIN": 2, "DEFAULT_OUTPUT": "8'h5a"})
     assert "output wire [7:0] o_gpio" in t and "input  wire [1:0] i_gpio" in t
     assert ".NOUT(8)" in t and ".DEFAULT_OUTPUT(8'h5A)" in t and ".C_AXI_DATA_WIDTH(32)" in t

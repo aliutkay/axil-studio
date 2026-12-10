@@ -24,7 +24,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QApplication, QButtonGroup, QC
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
-sys.path.insert(1, os.path.join(os.path.dirname(HERE), "sdk"))      # axil_client when run from the repository
+sys.path.insert(1, os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(HERE))), "interfaces", "sdk"))  # axil_client when run from the repository
 
 import look  # noqa: E402
 import uart_phy as U  # noqa: E402
@@ -946,8 +946,7 @@ class UartWindow(QWidget):
         return [("PHY_TIMING", self._timing_value()), ("PHY_CTRL", self._ctrl_value()), ("SETUP", self._setup_value())]
 
     def _preset_dir(self):
-        return self._store.value("preset_dir", "") or os.path.join(os.path.dirname(os.path.dirname(HERE)), "examples",
-                                                                  "uart_phy")
+        return self._store.value("preset_dir", "") or os.path.join(os.path.dirname(HERE), "examples")
 
     def save_preset(self):
         try:

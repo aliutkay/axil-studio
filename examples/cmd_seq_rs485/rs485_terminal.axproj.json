@@ -5,10 +5,10 @@
   "ips": [
     {
       "name": "axilgpio",
-      "desc": "ZipCPU axilgpio (wb2axip, Apache-2.0): 30 outputs with load / set / clear / toggle, 5 inputs with change detection and interrupt. RTL: hdl/v2005/gpio/axilgpio.v, packed wrapper hdl/v2005/gpio/axilgpio_pk.v. Defaults C_AXI_ADDR_WIDTH = 5, NOUT = 30, NIN = 5.",
+      "desc": "ZipCPU axilgpio (wb2axip, Apache-2.0): 30 outputs with load / set / clear / toggle, 5 inputs with change detection and interrupt. RTL: ips/axilgpio/hdl/axilgpio.v, packed wrapper ips/axilgpio/hdl/axilgpio_pk.v. Defaults C_AXI_ADDR_WIDTH = 5, NOUT = 30, NIN = 5.",
       "sources": [
         "@studio/hdl/v2005/common/skidbuffer.v",
-        "@studio/hdl/v2005/gpio/axilgpio.v"
+        "@studio/ips/axilgpio/hdl/axilgpio.v"
       ],
       "registers": [
         {
@@ -192,10 +192,10 @@
         "@studio/hdl/v2005/wbuart32/rxuartlite.v",
         "@studio/hdl/v2005/wbuart32/txuartlite.v",
         "@studio/hdl/v2005/wbuart32/rxuart.v",
-        "@studio/hdl/v2005/uart_phy/txuart_v2.v",
-        "@studio/hdl/v2005/uart_phy/axiluart_v2.v",
-        "@studio/hdl/v2005/uart_phy/uart_phy_adapter.v",
-        "@studio/hdl/v2005/uart_phy/axiluart_phy.v"
+        "@studio/ips/axiluart_phy/hdl/txuart_v2.v",
+        "@studio/ips/axiluart_phy/hdl/axiluart_v2.v",
+        "@studio/ips/axiluart_phy/hdl/uart_phy_adapter.v",
+        "@studio/ips/axiluart_phy/hdl/axiluart_phy.v"
       ],
       "registers": [
         {
@@ -707,7 +707,7 @@
     "start": "0x00000000"
   },
   "libraries": [
-    "../cmd_seq_led_fade/axilgpio.axlib.json",
-    "../uart_phy/uart_phy.axlib.json"
+    "../../ips/axilgpio/axilgpio.axlib.json",
+    "../../ips/axiluart_phy/axiluart_phy.axlib.json"
   ]
 }

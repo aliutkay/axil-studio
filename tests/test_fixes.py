@@ -17,7 +17,7 @@ from axil_studio.core.library import IPLibrary
 from axil_studio.core.model import IPBlock, Project
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-UART_DIR = os.path.join(ROOT, "interfaces", "axiluart_phy")
+UART_DIR = os.path.join(ROOT, "ips", "axiluart_phy", "interface")
 SDK_DIR = os.path.join(ROOT, "interfaces", "sdk")
 for _p in (SDK_DIR, UART_DIR):
     if _p not in sys.path:

@@ -11,6 +11,18 @@ Geliştirme aşamaları: **early-alpha → alpha → beta → release**. AXIL St
 - Her sürüm için bu dosyaya bir bölüm eklenir ve `early-alpha-<hub sürümü>` etiketi atılır.
 - early-alpha boyunca eski dosya biçimleriyle geriye dönük uyumluluk yoktur; alpha'dan itibaren sağlanır.
 
+## early-alpha 0.1.57 — IP paketleri
+- **IP paketi**: AXIL Studio için yapılmış her IP tek klasörde, sabit düzende: `axil-ip.json` (manifest),
+  `<id>.axlib.json` (kütüphane), `hdl/`, `generator/`, `interface/`, `docs/`, `examples/`, `tests/`.
+  Kendi düzeni olan bir repo klasörlerini manifest'te adlandırır (ör. ARINC 429: `"hdl": "vhdl/rtl"`,
+  `"interface": "."`). Ayrıntılar `ips/README.md`.
+- **IP Library → IP paketi aç…**: paket klasörü tek seferde açılır; generator ve arayüz kendiliğinden bulunur.
+  Paketin kütüphanesi seçilince klasörleri görünür, **Belgeler** paketin belgelerini açar.
+- UART PHY ve GPIO paketlere taşındı: `ips/axiluart_phy/` (HDL, yamalar, generator, arayüz, testbench'ler, örnek
+  proje, hat ön ayarları, belge) ve `ips/axilgpio/` (HDL, generator, belge). hexbus, crossbar, komut
+  sıralayıcı, `skidbuffer` ve wbuart32 uygulamanın `hdl/` klasöründe kalır. Örnek projeler yeni yolları kullanır.
+- Generator ve arayüz aramasında aynı klasör iki yoldan bulunursa bir kez sayılır.
+
 ## early-alpha 0.1.56 — Hazır HDL'li IP'lerde register kilidi; düz AXI wrapper
 - **Register Map Editor**: HDL'i hazır olan bir IP (generator'ı ya da kendi kaynak dosyaları var, ör. GPIO,
   UART PHY) açıldığında register yapısı kilitlenir: register / bit alanı ekleme, silme, taşıma, ad, ofset,

@@ -112,12 +112,13 @@ def run(mode):
         exe = os.path.join(work, "tb")
         rtl = os.path.join(run_sim.ROOT, "hdl", "cmd_seq", "rtl")
         v = os.path.join(run_sim.ROOT, "hdl", "v2005")
+        ips = os.path.join(run_sim.ROOT, "ips")      # the IP packages that come with AXIL Studio
         subprocess.run(["iverilog", "-g2012", "-DLOGW", "-o", exe,
                         f"-Ptb_led_fade.CYCLES={cycles}", f'-Ptb_led_fade.PROG="{hexf}"',
                         f"-Ptb_led_fade.NPROG={len(words)}", f"-Ptb_led_fade.SUM=32'h{total:08X}",
                         os.path.join(HERE, "tb_led_fade.v"), os.path.join(rtl, "cmd_seq.v"),
-                        os.path.join(rtl, "cmd_seq_core.v"), os.path.join(v, "gpio", "axilgpio_a32.v"),
-                        os.path.join(v, "gpio", "axilgpio.v"), os.path.join(v, "common", "skidbuffer.v")],
+                        os.path.join(rtl, "cmd_seq_core.v"), os.path.join(ips, "axilgpio", "hdl", "axilgpio_a32.v"),
+                        os.path.join(ips, "axilgpio", "hdl", "axilgpio.v"), os.path.join(v, "common", "skidbuffer.v")],
                        check=True)
         out = subprocess.run(["vvp", "-n", exe], check=True, capture_output=True, text=True).stdout
     finally:

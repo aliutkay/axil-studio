@@ -14,7 +14,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 
 def _project():
-    p = Project.load(os.path.join(ROOT, "examples", "uart_phy", "uart_phy_demo.axproj.json"))
+    p = Project.load(os.path.join(ROOT, "ips", "axiluart_phy", "examples", "uart_phy_demo.axproj.json"))
     A.add_instance(p, "axiluart_phy", "UART2")
     p.instances.append(IPInstance("DDR", "", 0x70000000, 0x100000, True, span=0x100000))
     return p

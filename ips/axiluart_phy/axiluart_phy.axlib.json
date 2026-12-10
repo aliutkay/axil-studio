@@ -2,7 +2,7 @@
   "format": "axil-ip-library",
   "version": 1,
   "name": "UART PHY",
-  "desc": "axiluart_phy: ZipCPU axiluart_v2 with an RS-232 / RS-422 / RS-485 line interface (hdl/uart_phy).",
+  "desc": "axiluart_phy: ZipCPU axiluart_v2 with an RS-232 / RS-422 / RS-485 line interface (hdl/).",
   "entries": [
     {
       "ip": {
@@ -14,10 +14,10 @@
           "@studio/hdl/v2005/wbuart32/rxuartlite.v",
           "@studio/hdl/v2005/wbuart32/txuartlite.v",
           "@studio/hdl/v2005/wbuart32/rxuart.v",
-          "@studio/hdl/v2005/uart_phy/txuart_v2.v",
-          "@studio/hdl/v2005/uart_phy/axiluart_v2.v",
-          "@studio/hdl/v2005/uart_phy/uart_phy_adapter.v",
-          "@studio/hdl/v2005/uart_phy/axiluart_phy.v"
+          "hdl/txuart_v2.v",
+          "hdl/axiluart_v2.v",
+          "hdl/uart_phy_adapter.v",
+          "hdl/axiluart_phy.v"
         ],
         "registers": [
           {

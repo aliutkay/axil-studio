@@ -24,7 +24,7 @@ def test_project_and_library():
     ips = {i.name: i for i in p.address_ips()}
     assert ips["SEQ0"].base == 0x03000000 and ips["GPIO"].base == 0x03010000
     assert [r.offset for r in ips["GPIO"].registers] == list(range(0, 0x20, 4))
-    lib = IPLibrary.load(os.path.join(EX, "axilgpio.axlib.json")).get("axilgpio").ip
+    lib = IPLibrary.load(os.path.join(ROOT, "ips", "axilgpio", "axilgpio.axlib.json")).get("axilgpio").ip
     assert [r.to_dict() for r in lib.registers] == [r.to_dict() for r in p.definition_of(p.get_instance("GPIO")).registers]
 
 

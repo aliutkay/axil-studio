@@ -18,8 +18,8 @@ from axil_studio.core.library import IPLibrary
 from axil_studio.core.model import IPBlock, Project
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-EX = os.path.join(ROOT, "examples", "uart_phy")
-UART_DIR = os.path.join(ROOT, "interfaces", "axiluart_phy")
+EX = os.path.join(ROOT, "ips", "axiluart_phy", "examples")
+UART_DIR = os.path.join(ROOT, "ips", "axiluart_phy", "interface")
 for p in (ifc.SDK_DIR, UART_DIR):
     if p not in sys.path:
         sys.path.insert(0, p)
@@ -64,7 +64,7 @@ def test_search_order_and_errors(tmp_path):
 
 # ---------------------------------------------------------------- the IP interface id
 def test_panel_survives_project_library_and_spec():
-    lib = IPLibrary.load(os.path.join(EX, "uart_phy.axlib.json"))
+    lib = IPLibrary.load(os.path.join(ROOT, "ips", "axiluart_phy", "axiluart_phy.axlib.json"))
     ip = lib.get("axiluart_phy").definition("uart")
     assert ip.panel == U.PANEL_ID
     assert IPBlock.from_dict(ip.to_dict()).panel == U.PANEL_ID
@@ -291,7 +291,7 @@ def test_terminal_parsers():
 
 
 def test_library_register_map_matches_the_offsets():
-    ip = IPLibrary.load(os.path.join(EX, "uart_phy.axlib.json")).get("axiluart_phy").ip
+    ip = IPLibrary.load(os.path.join(ROOT, "ips", "axiluart_phy", "axiluart_phy.axlib.json")).get("axiluart_phy").ip
     assert {r.name: r.offset for r in ip.registers} == U.OFFSETS
     for r in ip.registers:
         used = 0

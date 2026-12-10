@@ -1,0 +1,12 @@
+{
+  "format": "axil-ip-package",
+  "protocol": 1,
+  "id": "axiluart_phy",
+  "name": "UART PHY",
+  "version": "1.0.0",
+  "desc": {
+    "en": "ZipCPU axiluart_v2 with an RS-232 / RS-422 / RS-485 line interface. Generator: clock, baud, frame, line type, DE timing, FIFO. Interface: line settings, terminal, hardware validation.",
+    "tr": "RS-232 / RS-422 / RS-485 hat arayüzlü ZipCPU axiluart_v2. Generator: saat, baud, çerçeve, hat tipi, DE zamanlaması, FIFO. Arayüz: hat ayarları, terminal, donanım doğrulaması."
+  },
+  "library": "axiluart_phy.axlib.json"
+}

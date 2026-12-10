@@ -9,10 +9,10 @@
     "tr": "axilgpio: çıkış ve giriş sayısı, reset sonrası çıkışlar -> NOUT, NIN, DEFAULT_OUTPUT"
   },
   "module": "axilgpio",
-  "source": "../../hdl/v2005/gpio/axilgpio.v",
+  "source": "../hdl/axilgpio.v",
   "sources": [
     "@studio/hdl/v2005/common/skidbuffer.v",
-    "@studio/hdl/v2005/gpio/axilgpio.v"
+    "../hdl/axilgpio.v"
   ],
   "command": ["{python}", "gen.py"]
 }

@@ -9,7 +9,7 @@ AXIL Studio olmadan çalışmaz.
 | Klasör | İçerik |
 |---|---|
 | `sdk/axil_client.py` | Python istemcisi (tek dosya, yalnızca standart kütüphane) |
-| `axiluart_phy/` | axiluart_phy'nin UART arayüzü (AXIL Studio ile birlikte gelen örnek arayüz) |
+| `../ips/axiluart_phy/interface/` | axiluart_phy'nin UART arayüzü (AXIL Studio ile gelen IP paketinde; `ips/` de aranır) |
 | `cmd_seq/` | Komut sıralayıcı alt sistemlerin arayüzü: blok (Scratch tarzı) editörü, program editörü ve assembler, yükleme, çalıştırma, D-mem |
 
 ## Bir IP'yi arayüzüne bağlamak

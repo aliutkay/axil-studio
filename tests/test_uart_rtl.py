@@ -1,5 +1,5 @@
-"""axiluart_phy RTL checks (RTL: hdl/v2005/uart_phy and hdl/v2005/wbuart32; testbenches and patches:
-hdl/uart_phy)."""
+"""axiluart_phy RTL checks (IP package ips/axiluart_phy: RTL and patches in hdl/, testbenches in
+tests/tb; wbuart32 from hdl/v2005)."""
 
 import os
 import shutil
@@ -10,14 +10,15 @@ import pytest
 from tests.conftest import needs_iverilog
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-UP = os.path.join(ROOT, "hdl", "uart_phy")
-RTL = os.path.join(ROOT, "hdl", "v2005", "uart_phy")
+PKG = os.path.join(ROOT, "ips", "axiluart_phy")
+RTL = os.path.join(PKG, "hdl")
+TB = os.path.join(PKG, "tests", "tb")
 
 
 @needs_iverilog
 def test_adapter_reset_ctrl_follows_the_hardware(tmp_path):
     sim = str(tmp_path / "sim")
-    subprocess.run(["iverilog", "-g2012", "-o", sim, os.path.join(UP, "tb", "tb_adapter_defaults.v"),
+    subprocess.run(["iverilog", "-g2012", "-o", sim, os.path.join(TB, "tb_adapter_defaults.v"),
                     os.path.join(RTL, "uart_phy_adapter.v")], check=True)
     out = subprocess.run(["vvp", "-n", sim], capture_output=True, text=True).stdout
     assert "0 errors: PASSED" in out, out
@@ -29,7 +30,7 @@ def test_patch_gives_axiluart_v2(tmp_path):
     if not shutil.which("patch"):
         return
     cur = os.path.join(RTL, "axiluart_v2.v")
-    p = os.path.join(UP, "patches", "axiluart_v2.patch")
+    p = os.path.join(RTL, "patches", "axiluart_v2.patch")
     work = tmp_path / "axiluart.v"
     shutil.copy(cur, work)
     subprocess.run(["patch", "-R", "-s", str(work), p], check=True)
@@ -47,7 +48,7 @@ def test_patch_gives_axiluart_v2(tmp_path):
 def test_axiluart_phy_testbenches(tmp_path, tb, ok):
     """The full IP with the wbuart32 files of hdl/v2005 (Verilog-2005, no localparam)."""
     v = os.path.join(ROOT, "hdl", "v2005")
-    srcs = [os.path.join(UP, "tb", f"{tb}.v")] + [os.path.join(RTL, f) for f in (
+    srcs = [os.path.join(TB, f"{tb}.v")] + [os.path.join(RTL, f) for f in (
         "axiluart_phy.v", "axiluart_v2.v", "txuart_v2.v", "uart_phy_adapter.v")] + [
         os.path.join(v, "wbuart32", "rxuart.v"), os.path.join(v, "wbuart32", "ufifo.v"),
         os.path.join(v, "common", "skidbuffer.v")]

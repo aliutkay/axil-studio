@@ -1,0 +1,12 @@
+{
+  "format": "axil-ip-package",
+  "protocol": 1,
+  "id": "axilgpio",
+  "name": "GPIO",
+  "version": "1.0.0",
+  "desc": {
+    "en": "ZipCPU axilgpio: outputs with load / set / clear / toggle, inputs with change detection and interrupt. Generator: number of outputs and inputs, outputs after reset.",
+    "tr": "ZipCPU axilgpio: yükle / set / clear / toggle çıkışlar, değişim algılamalı ve kesmeli girişler. Generator: çıkış ve giriş sayısı, reset sonrası çıkışlar."
+  },
+  "library": "axilgpio.axlib.json"
+}

@@ -1473,5 +1473,20 @@
  "{0}: the register structure cannot be changed": "{0}: register yapısı değiştirilemez",
  "The HDL of this IP is ready-made: only descriptions, data types and value meanings can be changed here.": "Bu IP'nin HDL'i hazır: burada yalnızca açıklamalar, veri tipleri ve değer anlamları değiştirilebilir.",
  "The HDL of {0} is made by the generator “{1}”": "{0} HDL'ini “{1}” generator'ı üretiyor",
- "{0} brings its own HDL files": "{0} kendi HDL dosyalarıyla geliyor"
+ "{0} brings its own HDL files": "{0} kendi HDL dosyalarıyla geliyor",
+ "Documents": "Belgeler",
+ "Folders: {0}": "Klasörler: {0}",
+ "IP package opened: {0}": "IP paketi açıldı: {0}",
+ "IP package {0} {1} · {2}": "IP paketi {0} {1} · {2}",
+ "IP package: {0}": "IP paketi: {0}",
+ "Not in the package layout: {0}": "Paket düzenine uymayan: {0}",
+ "Open IP package": "IP paketi aç",
+ "Open IP package…": "IP paketi aç…",
+ "Open the docs folder": "Belge klasörünü aç",
+ "Open the folder of an IP made for AXIL Studio (axil-ip.json): its library, HDL, generator, interface and documents come together": "AXIL Studio için yapılmış bir IP'nin klasörünü aç (axil-ip.json): kütüphanesi, HDL'i, generator'ı, arayüzü ve belgeleri birlikte gelir",
+ "The documents of the IP package (docs/)": "IP paketinin belgeleri (docs/)",
+ "generator": "generator",
+ "interface": "arayüz",
+ "{0} IP · package": "{0} IP · paket",
+ "{0} documents": "{0} belge"
 }

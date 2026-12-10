@@ -59,20 +59,21 @@ def build(work, bit=16):
         open(hexf, "w").write(seqasm.hex_text(prog))
         opts += [f'-Ptb_rs485.P{key}="{hexf}"', f"-Ptb_rs485.N{key}={len(prog)}"]
     v = os.path.join(ROOT, "hdl", "v2005")
-    uart_pk = os.path.join(v, "uart_phy", "axiluart_phy_pk.v")
+    ips = os.path.join(ROOT, "ips")      # the IP packages that come with AXIL Studio
+    uart_pk = os.path.join(ips, "axiluart_phy", "hdl", "axiluart_phy_pk.v")
     if bit != 434:
         from axil_studio.core import axilpack
-        _, text = axilpack.pack_file(os.path.join(v, "uart_phy", "axiluart_phy.v"),
+        _, text = axilpack.pack_file(os.path.join(ips, "axiluart_phy", "hdl", "axiluart_phy.v"),
                                      values={"INITIAL_SETUP": f"31'd{bit}"})
         uart_pk = os.path.join(work, "axiluart_phy_pk.v")
         open(uart_pk, "w").write(text)
     opts.append(f"-Ptb_rs485.BIT={bit}")
     rtl = [os.path.join(ROOT, "hdl", "cmd_seq", "rtl", f) for f in ("cmd_seq.v", "cmd_seq_core.v")]
     rtl += [os.path.join(v, "interconnect", "axilxbar.v"), os.path.join(v, "interconnect", "addrdecode.v"),
-            os.path.join(v, "common", "skidbuffer.v"), os.path.join(v, "gpio", "axilgpio_pk.v"),
-            os.path.join(v, "gpio", "axilgpio.v"), uart_pk,
-            os.path.join(v, "uart_phy", "axiluart_phy.v"), os.path.join(v, "uart_phy", "axiluart_v2.v"),
-            os.path.join(v, "uart_phy", "txuart_v2.v"), os.path.join(v, "uart_phy", "uart_phy_adapter.v"),
+            os.path.join(v, "common", "skidbuffer.v"), os.path.join(ips, "axilgpio", "hdl", "axilgpio_pk.v"),
+            os.path.join(ips, "axilgpio", "hdl", "axilgpio.v"), uart_pk,
+            os.path.join(ips, "axiluart_phy", "hdl", "axiluart_phy.v"), os.path.join(ips, "axiluart_phy", "hdl", "axiluart_v2.v"),
+            os.path.join(ips, "axiluart_phy", "hdl", "txuart_v2.v"), os.path.join(ips, "axiluart_phy", "hdl", "uart_phy_adapter.v"),
             os.path.join(v, "wbuart32", "rxuart.v"), os.path.join(v, "wbuart32", "ufifo.v")]
     return srcs + rtl, opts
 

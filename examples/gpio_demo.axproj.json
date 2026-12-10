@@ -8,7 +8,7 @@
       "desc": "ZipCPU axilgpio",
       "sources": [
         "@studio/hdl/v2005/common/skidbuffer.v",
-        "@studio/hdl/v2005/gpio/axilgpio.v"
+        "@studio/ips/axilgpio/hdl/axilgpio.v"
       ],
       "registers": [
         {

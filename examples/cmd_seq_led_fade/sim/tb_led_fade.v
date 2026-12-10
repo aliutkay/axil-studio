@@ -1,4 +1,4 @@
-// Testbench of led_fade.s: cmd_seq drives the real ZipCPU axilgpio (hdl/v2005/gpio/axilgpio.v) through
+// Testbench of led_fade.s: cmd_seq drives the real ZipCPU axilgpio (ips/axilgpio/hdl/axilgpio.v) through
 // its 32-bit address wrapper axilgpio_a32.v; with +define+AXI4 (-DAXI4) the full AXI4
 // wrappers cmd_seq_axi4 -> axilgpio_axi4 are used instead.
 // The program is loaded through the upstream port like the Debug Bridge does it (IMEM_PTR,

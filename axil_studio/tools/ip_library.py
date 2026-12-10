@@ -21,6 +21,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QDialog, QDialogButtonBox, QFi
                                QWidget)
 
 from axil_studio.core import axilgen as G
+from axil_studio.core import ippackage as PK
 from axil_studio.core import sources as SRC
 from axil_studio import ROOT, theme, ui
 from axil_studio.tools.base import ToolPage
@@ -58,6 +59,9 @@ class IPLibraryPage(ToolPage):
         bar = self.header       # the tool's commands sit in the top bar
         bar.add(tr("New library…"), "plus", self.new_library, tr("Create a new .axlib.json file"))
         bar.add(tr("Open library…"), "folder", self.open_library)
+        bar.add(tr("Open IP package…"), "folder", self.open_package,
+                tr("Open the folder of an IP made for AXIL Studio (axil-ip.json): its library, HDL, generator, "
+                   "interface and documents come together"))
         self.close_btn = bar.add(tr("Close library"), None, self.close_library, tr("Remove from the list (the file is not deleted)"))
         bar.sep()
         bar.add(tr("Import: register spec…"), "regmap", self.import_spec,
@@ -125,8 +129,10 @@ class IPLibraryPage(ToolPage):
                                    tr("Store this project IP in a library"))
         self.rename_btn = ui.button(tr("Rename…"), None, "ghost", self.rename_entry)
         self.del_btn = ui.button(tr("Delete"), None, "ghost", self.delete_selected)
+        self.docs_btn = ui.button(tr("Documents"), "file", None, self.open_docs,
+                                  tr("The documents of the IP package (docs/)"))
         self.buttons = (self.map_btn, self.import_btn, self.regmap_btn, self.wrapper_btn, self.src_btn, self.addr_btn,
-                        self.store_btn, self.rename_btn, self.del_btn)
+                        self.store_btn, self.docs_btn, self.rename_btn, self.del_btn)
         for b in self.buttons:
             brow.addWidget(b)
         brow.addStretch(1)
@@ -218,7 +224,10 @@ class IPLibraryPage(ToolPage):
             f = top.font(0)
             f.setBold(True)
             top.setFont(0, f)
-            top.setToolTip(0, lib.path or "")
+            pkg = PK.of_library(lib.path)
+            top.setToolTip(0, (tr("IP package: {0}").format(pkg.folder) if pkg else lib.path) or "")
+            if pkg:
+                top.setText(1, tr("{0} IP · package").format(len(lib.entries)))
             top.setData(0, ROLE, ("libroot", lib, None))
             for name in lib.names():
                 versions = lib.versions(name)          # newest first
@@ -283,6 +292,9 @@ class IPLibraryPage(ToolPage):
             "proj": (self.map_btn, self.regmap_btn, self.wrapper_btn, self.src_btn, self.store_btn, self.del_btn),
             "inst": (self.addr_btn, self.regmap_btn),
         }.get(kind, ())
+        pkg = self._package()
+        if pkg is not None and pkg.docs():
+            visible += (self.docs_btn,)
         for b in self.buttons:
             b.setVisible(not self.picker and b in visible)
         self.del_btn.setText(tr("Remove from project") if kind == "proj" else tr("Delete from library"))
@@ -297,6 +309,14 @@ class IPLibraryPage(ToolPage):
             self.d_title.setText(lib.name)
             self.d_sub.setText(f"{len(lib.entries)} IP · {lib.path}")
             self.d_desc.setText(lib.desc)
+            if pkg is not None:
+                from axil_studio.i18n import language
+                parts = [r + "/" for r in PK.ROLES if pkg.path(r)]
+                self.d_sub.setText(tr("IP package {0} {1} · {2}").format(pkg.id, pkg.version, pkg.folder)
+                                   + "\n" + tr("Folders: {0}").format(", ".join(parts) or "—"))
+                bad = PK.problems(pkg)
+                note = "\n" + tr("Not in the package layout: {0}").format("; ".join(bad)) if bad else ""
+                self.d_desc.setText((pkg.text(language()) or lib.desc) + note)
         elif kind == "lib":
             lib, e = key[1], key[2]
             ip = e.ip
@@ -385,6 +405,48 @@ class IPLibraryPage(ToolPage):
         except Exception as exc:  # noqa: BLE001
             return self.error(tr("Could not open"), exc)
         self.status(tr("Library opened: {0}").format(lib.name))
+
+    def open_package(self):
+        """An IP package folder (axil-ip.json): its library is opened; the generator and interface in
+        it are found from there."""
+        start = PK.BUILTIN_DIR if not self.ctx.path else os.path.dirname(self.ctx.path)
+        folder = QFileDialog.getExistingDirectory(self, tr("Open IP package"), start)
+        if not folder:
+            return None
+        try:
+            pkg = PK.load(folder)
+            self.ctx.open_library(pkg.library)
+        except Exception as exc:  # noqa: BLE001
+            self.error(tr("Could not open"), exc)
+            return None
+        extras = [x for x, ok in ((tr("generator"), pkg.has_generator()), (tr("interface"), pkg.has_interface()),
+                                  (tr("{0} documents").format(len(pkg.docs())), pkg.docs())) if ok]
+        self.status(tr("IP package opened: {0}").format(pkg.name) + (f" ({', '.join(extras)})" if extras else ""))
+        return pkg
+
+    def _package(self):
+        """The IP package of the selected library (None: a plain library file)."""
+        if not self._sel or self._sel[0] not in ("lib", "libroot"):
+            return None
+        return PK.of_library(self._sel[1].path)
+
+    def open_docs(self):
+        from PySide6.QtCore import QPoint, QUrl
+        from PySide6.QtGui import QDesktopServices
+        from PySide6.QtWidgets import QMenu
+        pkg = self._package()
+        docs = pkg.docs() if pkg else []
+        if not docs:
+            return
+        if len(docs) == 1:
+            QDesktopServices.openUrl(QUrl.fromLocalFile(docs[0]))
+            return
+        m = QMenu(self)
+        for d in docs:
+            m.addAction(os.path.basename(d), lambda d=d: QDesktopServices.openUrl(QUrl.fromLocalFile(d)))
+        m.addSeparator()
+        m.addAction(tr("Open the docs folder"), lambda: QDesktopServices.openUrl(QUrl.fromLocalFile(pkg.path("docs"))))
+        m.exec(self.docs_btn.mapToGlobal(QPoint(0, self.docs_btn.height())))
 
     def close_library(self):
         if not self._sel or self._sel[0] not in ("lib", "libroot"):

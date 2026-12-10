@@ -13,6 +13,8 @@ from axil_studio.core.model import Project
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 RS485 = os.path.join(ROOT, "examples", "cmd_seq_rs485", "rs485_terminal.axproj.json")
 V = os.path.join(ROOT, "hdl", "v2005")
+UP = os.path.join(ROOT, "ips", "axiluart_phy", "hdl")
+GP = os.path.join(ROOT, "ips", "axilgpio", "hdl")
 IVERILOG = shutil.which("iverilog")
 
 
@@ -65,9 +67,9 @@ def test_hexbus_and_gpio_values():
 def test_blocks_compile(tmp_path):
     gens = _gens()
     files = {
-        "axiluart_phy": [f"{V}/uart_phy/{f}.v" for f in ("axiluart_phy", "axiluart_v2", "txuart_v2", "uart_phy_adapter")]
+        "axiluart_phy": [f"{UP}/{f}.v" for f in ("axiluart_phy", "axiluart_v2", "txuart_v2", "uart_phy_adapter")]
         + [f"{V}/wbuart32/rxuart.v", f"{V}/wbuart32/ufifo.v", f"{V}/common/skidbuffer.v"],
-        "axilgpio": [f"{V}/gpio/axilgpio.v", f"{V}/common/skidbuffer.v"],
+        "axilgpio": [f"{GP}/axilgpio.v", f"{V}/common/skidbuffer.v"],
         "hexbus_axil_top": [f"{V}/hexbus/{f}" for f in os.listdir(f"{V}/hexbus") if f.startswith(("hexbus_axil_top.", "hb"))]
         + [f"{V}/wbuart32/rxuartlite.v", f"{V}/wbuart32/txuartlite.v"],
     }
@@ -86,15 +88,15 @@ def test_blocks_compile(tmp_path):
 
 @pytest.mark.skipif(not shutil.which("yosys"), reason="needs Yosys")
 def test_uart_defaults_equal_the_ready_block(tmp_path):
-    """The UART generator with its defaults gives the same logic as hdl/v2005/uart_phy/axiluart_phy_pk.v
+    """The UART generator with its defaults gives the same logic as ips/axiluart_phy/hdl/axiluart_phy_pk.v
     except for the documented reset values (it writes DEF_CTRL / DEF_TIMING of a TTL line)."""
     g = _gens()["axiluart_phy"]
     r = GN.run_batch(g, _req("U", "axiluart_phy", {"line": "rs485_4w"}))
     assert r["params"]["DEF_CTRL"] == "32'h000000C2" and r["params"]["DEF_TIMING"] == "32'h00FA0032"
     p = GN.write_block(g, "axiluart_phy", r["params"], str(tmp_path))
-    cores = " ".join(f"{V}/uart_phy/{f}.v" for f in ("axiluart_phy", "axiluart_v2", "txuart_v2", "uart_phy_adapter")) \
+    cores = " ".join(f"{UP}/{f}.v" for f in ("axiluart_phy", "axiluart_v2", "txuart_v2", "uart_phy_adapter")) \
         + f" {V}/wbuart32/rxuart.v {V}/wbuart32/ufifo.v {V}/common/skidbuffer.v"
-    script = (f"read_verilog {V}/uart_phy/axiluart_phy_pk.v {cores}; hierarchy -top axiluart_phy_pk; proc; flatten; "
+    script = (f"read_verilog {UP}/axiluart_phy_pk.v {cores}; hierarchy -top axiluart_phy_pk; proc; flatten; "
               f"memory; opt_clean; rename axiluart_phy_pk gold; design -stash gold; read_verilog {p} {cores}; "
               "hierarchy -top axiluart_phy_pk; proc; flatten; memory; opt_clean; rename axiluart_phy_pk gate; "
               "design -stash gate; design -copy-from gold -as gold gold; design -copy-from gate -as gate gate; "
@@ -168,7 +170,7 @@ def test_window_runs(qapp, tmp_path):
     """The SDK window opens, computes and writes OUT on OK (driven without a user)."""
     import sys
     sys.path.insert(0, os.path.join(ROOT, "generators", "sdk"))
-    sys.path.insert(0, os.path.join(ROOT, "generators", "axilgpio"))
+    sys.path.insert(0, os.path.join(ROOT, "ips", "axilgpio", "generator"))
     import axil_gen
     import gen as gpio_gen
     from PySide6.QtCore import QTimer
@@ -185,7 +187,7 @@ def test_window_runs(qapp, tmp_path):
     rc = axil_gen.run({"en": "GPIO generator"}, gpio_gen.FIELDS, gpio_gen.compute,
                       ["--in", str(fin), "--out", str(fout), "--lang", "tr"])
     assert rc == 0 and json.loads(fout.read_text())["params"]["NOUT"] == 12
-    sys.path.remove(os.path.join(ROOT, "generators", "axilgpio"))
+    sys.path.remove(os.path.join(ROOT, "ips", "axilgpio", "generator"))
     sys.modules.pop("gen", None)
 
 

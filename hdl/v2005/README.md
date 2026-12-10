@@ -1,14 +1,15 @@
 # hdl/v2005: localparam'sız Verilog-2005 dosya seti
 
-UART'lı hexbus (PC → AXI4-Lite master), interconnect (axilxbar), UART PHY ve axilgpio için
-gereken tüm dosyalar; **hiçbirinde `localparam` yok**, hepsi Verilog-2001 / 2005. HDL Designer'a,
+UART'lı hexbus (PC → AXI4-Lite master) ve interconnect (axilxbar) için gereken dosyalar ile IP'lerin
+ortak kullandığı `common/skidbuffer.v` ve `wbuart32/`; UART PHY ve axilgpio artık kendi IP paketlerinde
+(`ips/axiluart_phy/hdl`, `ips/axilgpio/hdl`, bkz. `ips/README.md`), aynı kurallarla: **hiçbirinde `localparam` yok**, hepsi Verilog-2001 / 2005. HDL Designer'a,
 Libero / Synplify'a Verilog modunda olduğu gibi eklenebilir. Tek kopya: aynı modül iki klasörde
 yok, klasörün tamamı birlikte derlenir.
 
 **Bu dosyaların repodaki tek kopyası burası.** Eski yerlerindeki kopyalar (`hdl/axilxbar.v`,
 `hdl/addrdecode.v`, `hdl/skidbuffer.v`, `hdl/axilgpio*.v`, `hdl/*_pk.v`, `hdl/hexbus/`,
 `hdl/uart_phy/rtl/`) kaldırıldı; Studio (Interconnect Configurator), testler ve örnekler buradakileri
-kullanıyor. `hdl/uart_phy/` altında yalnızca testbench'ler, ZipCPU yamaları ve belge kaldı. Studio'nun
+kullanıyor. UART PHY'nin testbench'leri, ZipCPU yamaları ve belgesi `ips/axiluart_phy` paketinde. Studio'nun
 ürettiği interconnect sarmalayıcıları da artık `localparam` içermiyor.
 
 **`_pk` blokları (HDL Designer) parametresiz.** VHDL üst blok Verilog parametrelerini `integer`
@@ -32,17 +33,17 @@ modül için Yosys eşdeğerlik kontrolüyle ispatlandı (aşağıda).
 |---|---|---|---|
 | `hexbus/` | `hexbus_axil_top.v` (UART'lı üst modül), `hexbus_axil_top_pk.v` (HDL Designer paketli), `hbdechex.v` `hbpack.v` `hbexecaxi.v` `hbints.v` `hbidle.v` `hbdeword.v` `hbgenhex.v` `hbnewline.v`; ayrıca ZipCPU'nun kendi üst modülleri `hbaxil.v` (UART'sız AXI-Lite), `hbbus.v` / `hbconsole.v` / `hbexec.v` (Wishbone), `console.v` | üst modül: bu proje; hb*: ZipCPU dbgbus `a1043274` | hb*, console: LGPL-3.0 |
 | `wbuart32/` | `rxuartlite.v` `txuartlite.v` (hexbus'ın UART'ı), `rxuart.v` `ufifo.v` (UART PHY'nin alıcısı ve FIFO'su) | ZipCPU wbuart32 `f43a6b8` | GPL-3.0 |
-| `uart_phy/` | `axiluart_phy.v` (üst modül), `axiluart_phy_pk.v`, `axiluart_v2.v`, `txuart_v2.v`, `uart_phy_adapter.v` | AXIL Studio (axiluart_v2 / txuart_v2: wbuart32 + `hdl/uart_phy/patches`) | axiluart_v2 / txuart_v2: GPL-3.0 |
+| `../../ips/axiluart_phy/hdl/` | `axiluart_phy.v` (üst modül), `axiluart_phy_pk.v`, `axiluart_v2.v`, `txuart_v2.v`, `uart_phy_adapter.v` | AXIL Studio (axiluart_v2 / txuart_v2: wbuart32 + `patches/`) | axiluart_v2 / txuart_v2: GPL-3.0 |
 | `interconnect/` | `axilxbar.v`, `addrdecode.v` | `hdl/` (ZipCPU wb2axip) | Apache-2.0 |
-| `gpio/` | `axilgpio.v`, `axilgpio_a32.v` (32 bit adres), `axilgpio_axi4.v` (tam AXI4), `axilgpio_pk.v` | `hdl/` (ZipCPU wb2axip + sarmalayıcılar) | Apache-2.0 |
+| `../../ips/axilgpio/hdl/` | `axilgpio.v`, `axilgpio_a32.v` (32 bit adres), `axilgpio_axi4.v` (tam AXI4), `axilgpio_pk.v` | `hdl/` (ZipCPU wb2axip + sarmalayıcılar) | Apache-2.0 |
 | `common/` | `skidbuffer.v` (xbar, gpio ve UART ortak kullanır) | ZipCPU wb2axip | Apache-2.0 |
 | `example/` | `system_top.v`, `axil_xbar.v`, `tb_system.v` | bu proje | — |
 
 Hangi blok için hangi dosyalar:
 - **hexbus:** `hexbus/*` + `wbuart32/rxuartlite.v` + `wbuart32/txuartlite.v`
-- **UART PHY:** `uart_phy/*` + `wbuart32/rxuart.v` + `wbuart32/ufifo.v` + `common/skidbuffer.v`
+- **UART PHY:** `ips/axiluart_phy/hdl/*` + `wbuart32/rxuart.v` + `wbuart32/ufifo.v` + `common/skidbuffer.v`
 - **interconnect:** `interconnect/*` + `common/skidbuffer.v` + Studio'nun ürettiği `axil_xbar.v`
-- **GPIO:** `gpio/axilgpio.v` + seçtiğin sarmalayıcı + `common/skidbuffer.v`
+- **GPIO:** `ips/axilgpio/hdl/axilgpio.v` + seçtiğin sarmalayıcı + `common/skidbuffer.v`
 
 ## Değişenler
 
@@ -50,9 +51,9 @@ Hangi blok için hangi dosyalar:
 |---|---|---|
 | `wbuart32/rxuartlite.v` | 18 | |
 | `axilxbar.v` | 11 | biri `ifdef FORMAL` içindeki `generate` bloğunda: sabit `wire` oldu |
-| `uart_phy/txuart_v2.v` | 10 | |
-| `uart_phy/axiluart_v2.v`, `uart_phy_adapter.v` | 5'er | |
-| `gpio/axilgpio.v` | 3 | |
+| `ips/axiluart_phy/hdl/txuart_v2.v` | 10 | |
+| `ips/axiluart_phy/hdl/axiluart_v2.v`, `uart_phy_adapter.v` | 5'er | |
+| `ips/axilgpio/hdl/axilgpio.v` | 3 | |
 | `hexbus/hexbus_axil_top.v`, `wbuart32/txuartlite.v` | 2'şer | |
 | `wbuart32/rxuart.v`, `ufifo.v`, `addrdecode.v` | 1'er | `rxuart.v`: ayrıca `break_condition` `reg` yerine `wire` (orijinal `reg`'i `assign` ile sürüyor; bu yalnızca SystemVerilog'da geçerli) |
 
@@ -80,13 +81,13 @@ Değişen her dosyanın başında not var. **Eski localparam'lara örnek bağlar
 - Sistem simülasyonu (`example/tb_system.v`, `tests/test_v2005.py`): debug UART'tan hexbus
   komutlarıyla GPIO'ya yazma ve geri okuma, UART PHY register okuma, UART PHY'den bayt gönderme,
   boş adreste DECERR (`E`).
-- UART PHY'nin kendi testbench'leri (`hdl/uart_phy/tb`, `tests/test_uart_rtl.py`) bu dosyalarla:
+- UART PHY'nin kendi testbench'leri (`ips/axiluart_phy/tests/tb`, `tests/test_uart_rtl.py`) bu dosyalarla:
   0 hata, 6 formatta 100 baytlık kayıpsız burst, parite standarda uygun.
 - Studio'nun ürettiği interconnect (`xbargen`): `localparam` yok, buradaki çekirdeklerle `-g2005`
   derleniyor (`tests/test_v2005.py`), interconnect simülasyon testleri (`tests/part2`) geçiyor.
 
 ```
-iverilog -g2005 -o sim hdl/v2005/example/tb_system.v $(find hdl/v2005 -name '*.v' ! -name 'tb_*')
+iverilog -g2005 -o sim hdl/v2005/example/tb_system.v $(find hdl/v2005 ips/axilgpio/hdl ips/axiluart_phy/hdl -name '*.v' ! -name 'tb_*')
 vvp sim
 ```
 
