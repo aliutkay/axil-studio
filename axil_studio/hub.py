@@ -541,11 +541,15 @@ class HomePage(QWidget):
         try:
             if tool_id == "regmap":
                 n = sum(len(ip.registers) for ip in proj.ips)
-                return tr("{0} IPs · {1} registers").format(len(proj.ips), n), "ok" if proj.ips else "off"
+                ips = tr("1 IP") if len(proj.ips) == 1 else tr("{0} IPs").format(len(proj.ips))
+                regs = tr("1 register") if n == 1 else tr("{0} registers").format(n)
+                return f"{ips} · {regs}", "ok" if proj.ips else "off"
             if tool_id == "system":
                 blocks = len(proj.all_instances()) + len(A.xbar_masters(proj, None))
                 conns = sum(1 for b in A.levels(proj) if proj.level(b))
-                return tr("{0} blocks · {1} connections").format(blocks, conns), "ok" if proj.instances else "off"
+                bl = tr("1 block") if blocks == 1 else tr("{0} blocks").format(blocks)
+                cn = tr("1 connection") if conns == 1 else tr("{0} connections").format(conns)
+                return f"{bl} · {cn}", "ok" if proj.instances else "off"
             if tool_id == "hdlgen":
                 from axil_studio.core import export as E
                 if self._gens is None:
@@ -555,9 +559,10 @@ class HomePage(QWidget):
                     self._gens = GN.discover(settings_folders(), libs)[0]
                 d = os.path.dirname(os.path.abspath(self.ctx.path)) if self.ctx.path else ""
                 pl = E.plan(proj, self._gens, d)
-                text = tr("{0} files").format(len(pl.items))
+                text = tr("1 file") if len(pl.items) == 1 else tr("{0} files").format(len(pl.items))
                 if pl.errors:
-                    return text + " · " + tr("{0} problems").format(len(pl.errors)), "warn"
+                    k = len(pl.errors)
+                    return text + " · " + (tr("1 problem") if k == 1 else tr("{0} problems").format(k)), "warn"
                 return text, "ok" if pl.items else "off"
             if tool_id == "debug":
                 w = self.hub.tool_windows.get("debug")

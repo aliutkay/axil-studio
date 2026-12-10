@@ -11,6 +11,10 @@ Geliştirme aşamaları: **early-alpha → alpha → beta → release**. AXIL St
 - Her sürüm için bu dosyaya bir bölüm eklenir ve `early-alpha-<hub sürümü>` etiketi atılır.
 - early-alpha boyunca eski dosya biçimleriyle geriye dönük uyumluluk yoktur; alpha'dan itibaren sağlanır.
 
+## early-alpha 0.1.67 — Hub özetlerinde tekil / çoğul
+- Araçların altındaki proje özetleri tekilde doğru yazar (*1 IP*, *1 connection*, *1 file*); a429 paketi ve projesiyle
+  denendi (paket sorunsuz yüklenir, IP arayüzü bulunur, System Builder ve HDL Generator hatasız).
+
 ## early-alpha 0.1.66 — İkonlar, adlar ve menüler bir arada
 - **System Builder** ikonu bir bloğun iki bloğu sürdüğü şema; **HDL Generator** için yeni ikon (üzerinde `</>` olan
   kaynak dosyası). Yeni ikonlar hub'da, araç pencerelerinde ve *HDL'i göster* düğmelerinde aynı.

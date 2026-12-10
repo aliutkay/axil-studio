@@ -1717,7 +1717,6 @@
  "Connected": "Bağlı",
  "Open a project or start a new one.": "Bir proje açın ya da yeni bir proje başlatın.",
  "Tools · on this project": "Araçlar · bu projede",
- "{0} IPs · {1} registers": "{0} IP · {1} register",
  "{0} problems": "{0} sorun",
  "The whole system in one place: masters, slaves and bridges, their addresses and the connections between them.": "Tüm sistem tek yerde: master'lar, slave'ler ve bridge'ler, adresleri ve aralarındaki bağlantılar.",
  "Addresses, blocks and connections": "Adresler, bloklar ve bağlantılar",
@@ -1739,5 +1738,13 @@
  "{0}: a direct link needs one master and one slave ({1} masters, {2} slaves); choose Auto or Interconnect": "{0}: doğrudan bağlantı için bir master ve bir slave gerekir ({1} master, {2} slave); Auto ya da Interconnect seç",
  "A direct link is not possible: {0} masters and {1} slaves. Choose Auto or Interconnect.": "Doğrudan bağlantı mümkün değil: {0} master ve {1} slave var. Auto ya da Interconnect seç.",
  "&HDL": "&HDL",
- "Register maps, the system's addresses and connections, HDL export and on-hardware testing for AXI4-Lite IPs.": "AXI4-Lite IP'ler için register haritaları, sistemin adresleri ve bağlantıları, HDL dışa aktarımı ve donanım üzerinde test."
+ "Register maps, the system's addresses and connections, HDL export and on-hardware testing for AXI4-Lite IPs.": "AXI4-Lite IP'ler için register haritaları, sistemin adresleri ve bağlantıları, HDL dışa aktarımı ve donanım üzerinde test.",
+ "1 IP": "1 IP",
+ "1 register": "1 register",
+ "1 block": "1 blok",
+ "{0} blocks": "{0} blok",
+ "1 connection": "1 bağlantı",
+ "{0} connections": "{0} bağlantı",
+ "1 file": "1 dosya",
+ "1 problem": "1 sorun"
 }

@@ -166,8 +166,8 @@ def test_hub_shows_what_is_open(qapp, no_dialogs):
     assert ctx.is_open and card.name.text() == ctx.project.name
     assert card.save_btn.isVisibleTo(h) and card.close_btn.isVisibleTo(h) and not card.open_btn.isVisibleTo(h)
     info = {r.tool_cls.tool_id: r.info.text() for r in home.cards}
-    assert "IPs" in info["regmap"] and "registers" in info["regmap"]
-    assert "blocks" in info["system"] and "connections" in info["system"]
+    assert "1 IP ·" in info["regmap"] and "registers" in info["regmap"]
+    assert "2 blocks · 1 connection" in info["system"]
     assert "files" in info["hdlgen"] and "Not connected" in info["debug"]
     assert home.tools_head.text() == "Tools · on this project"
     assert not card.unsaved.isVisibleTo(h)
