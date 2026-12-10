@@ -11,6 +11,15 @@ Geliştirme aşamaları: **early-alpha → alpha → beta → release**. AXIL St
 - Her sürüm için bu dosyaya bir bölüm eklenir ve `early-alpha-<hub sürümü>` etiketi atılır.
 - early-alpha boyunca eski dosya biçimleriyle geriye dönük uyumluluk yoktur; alpha'dan itibaren sağlanır.
 
+## early-alpha 0.1.63 — Ağaçta ve diyagramda tıklanır bağlantılar
+- System Builder ağacında bağlantı şeritleri kalktı. Her blok onu süren bloğun altında; üst bloktan çıkıp alt
+  blokta biten dirsek çizgiler bağlantının rengindedir (turuncu: interconnect, yeşil: doğrudan bağlantı, ikisi de
+  düz çizgi). Süren bloğun altındaki düğüm (`⇉` / `→`) bağlantının kendisidir.
+- Diyagramda her bağlantının rozeti var (`→ direct` kablonun üstünde, `⇉ n×m` interconnect'in üst kenarında).
+- Düğüme ya da rozete tıklamak bağlantıyı seçer ve türünü değiştiren menüyü açar (Auto / Interconnect /
+  Direct link, ayrıca bu bağlantıya ekle); geçersiz seçenek soluk ve nedeniyle gösterilir. Seçili bağlantı
+  ağaçta ve diyagramda halkayla işaretlenir. Sağ tık menüsünde *Bağlantı…*.
+
 ## early-alpha 0.1.62 — Bağlantılar ve bridge'ler
 - System Builder ağacı **projeyle** başlar; bus düğümleri yok. Her slave grubunun başında ona ulaşan **bağlantı**
   şerit olarak durur (interconnect: modül adı, doğrudan bağlantı: `master → slave`); derinlik eklemez.

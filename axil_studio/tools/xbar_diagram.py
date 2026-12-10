@@ -17,7 +17,7 @@ background pans; "fit" scales the diagram to the available width."""
 import html
 import re
 
-from PySide6.QtCore import QEvent, QMarginsF, QPointF, QRectF, QSize, QSizeF, Qt, QTimer, Signal
+from PySide6.QtCore import QEvent, QMarginsF, QPoint, QPointF, QRectF, QSize, QSizeF, Qt, QTimer, Signal
 from PySide6.QtGui import (QColor, QFont, QFontMetrics, QPageLayout, QPageSize, QPainter, QPainterPath, QPdfWriter,
                            QPen, QPicture, QPolygonF)
 from PySide6.QtWidgets import QToolTip, QWidget
@@ -571,6 +571,12 @@ class BlockDiagram(QWidget):
             self.slaveActivated.emit(idx)
 
 
+
+def A_module(project, lvl):
+    from axil_studio.core import addrmap as A
+    return A.xbar_module(project, project.get_instance(lvl) if lvl else None)
+
+
 # ============================================================================ whole system
 class SystemDiagram(BlockDiagram):
     """The whole bus hierarchy left to right: every interconnect with its masters on the left and
@@ -582,11 +588,12 @@ class SystemDiagram(BlockDiagram):
     subsystem to pick it, any other slave to edit it in the System Builder."""
 
     levelClicked = Signal(str)
+    linkClicked = Signal(str, QPoint)      # a connection's badge: its bridge ("" = main bus), where
     instClicked = Signal(str)
     instActivated = Signal(str)
 
     XW, SW, SWIRE = 190, 230, 84
-    VGAP, XHEAD = 12, 30
+    VGAP, XHEAD = 12, 40
 
     def __init__(self):
         super().__init__()
@@ -594,6 +601,7 @@ class SystemDiagram(BlockDiagram):
         self.mode = "axi"
         self.level_sel = ""
         self.inst_sel = None
+        self.link_sel = None          # the connection whose badge is ringed
         self._items = []
         self._wires = []
 
@@ -641,7 +649,7 @@ class SystemDiagram(BlockDiagram):
             r0 = mrects[0]
             cy = r0.top() + (r0.height() - (self.BRIDGE_H if inst.bridge else self.LEAF_H)) / 2
             _, bottom = self._entry(A, inst, s, 0, bad, 0, cy)
-            self._wires.append((r0.right(), self._colx(1), r0.center().y(), "", "d"))
+            self._wires.append((r0.right(), self._colx(1), r0.center().y(), "", "d", ""))
         w = self._colx(self._maxdepth + 1) + self.SW + MARGIN
         self._size = QSize(int(w), int(max(bottom, y) + 30))
         self._fit()
@@ -666,9 +674,9 @@ class SystemDiagram(BlockDiagram):
         self._items.append(("x", xr, (bridge.name if bridge else "", A.xbar_module(proj, bridge),
                                       len(mrects), len(ports))))
         for i, r in enumerate(mrects):
-            self._wires.append((r.right(), xr.left(), r.center().y(), f"M{i}", "m"))
+            self._wires.append((r.right(), xr.left(), r.center().y(), f"M{i}", "m", None))
         for j, py in enumerate(ports):
-            self._wires.append((xr.right(), sx, py, f"S{j}", "s"))
+            self._wires.append((xr.right(), sx, py, f"S{j}", "s", None))
         return xr.bottom()
 
     def _entry(self, A, inst, s, j, bad, depth, y):
@@ -692,7 +700,7 @@ class SystemDiagram(BlockDiagram):
                 self._maxdepth = max(self._maxdepth, depth + 1)
                 cy = y + (self.BRIDGE_H - (self.BRIDGE_H if c.bridge else self.LEAF_H)) / 2
                 _, cb = self._entry(A, c, cs, 0, cbad, depth + 1, cy)
-                self._wires.append((r.right(), self._colx(depth + 2), r.center().y(), "", "d"))
+                self._wires.append((r.right(), self._colx(depth + 2), r.center().y(), "", "d", inst.name))
                 bottom = max(bottom, cb)
             return r.center().y(), bottom
         sub = [r]
@@ -729,7 +737,7 @@ class SystemDiagram(BlockDiagram):
             x += 22 + w + 16
         chans = CHANNELS[self.mode]
         step = STEP[self.mode]
-        for a, b, y, label, side in self._wires:
+        for a, b, y, label, side, _ in self._wires:
             n = len(chans)
             for k, (name, d) in enumerate(chans):
                 yy = y + (k - (n - 1) / 2) * step
@@ -743,19 +751,41 @@ class SystemDiagram(BlockDiagram):
                 cv.rect(lab, t["diagram_bg"], None, 0, 2)          # the label cuts its line
                 cv.text(lab, name, color, f, Qt.AlignmentFlag.AlignCenter, elide=False)
         self._blocks(cv, t, bold, small)
-        for a, b, y, label, side in self._wires:      # every link: M at the master end, S at the slave end
+        for a, b, y, label, side, _ in self._wires:      # every link: M at the master end, S at the slave end
             self._badge(cv, t, QPointF(a + 12, y), "M")
             self._badge(cv, t, QPointF(b - 12, y), "S")
-        for a, b, y, label, side in self._wires:
+        for a, b, y, label, side, lvl in self._wires:
             if side == "m":
                 cv.text(QRectF(b + 4, y - 8, 40, 16), label, t["muted"], small)
             elif side == "s":
                 cv.text(QRectF(a - 44, y - 8, 40, 16), label, t["muted"], small,
                         Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
             elif side == "d":
-                chip = QRectF(a + (b - a) / 2 - 24, y - 26, 48, 16)
-                cv.rect(chip, t["ok_bg"], t["ok_b"], 1, 8)
-                cv.text(chip, tr("direct"), t["ok_t"], small, Qt.AlignmentFlag.AlignCenter, elide=False)
+                self._link(cv, t, QPointF(a + (b - a) / 2, y - 18), lvl, False, "→ " + tr("direct"))
+        for kind, r, data in self._items:             # every interconnect: its badge on the top edge
+            if kind == "x":
+                lvl, module, nm, ns = data
+                self._link(cv, t, QPointF(r.center().x(), r.top()), lvl, True, f"⇉ {nm}×{ns}")
+
+    def _link(self, cv, t, c, lvl, xbar, text):
+        """A connection's badge: click it to set the link's type (direct / interconnect)."""
+        f = theme.mono_font()
+        f.setPixelSize(10)
+        f.setBold(True)
+        w = QFontMetrics(f).horizontalAdvance(text) + 18
+        r = QRectF(c.x() - w / 2, c.y() - 10, w, 20)
+        if xbar:
+            fill, stroke, _ = theme.block_colors("xbar", t)
+            color = theme.block_colors("xbar", t)[2]
+        else:
+            fill, stroke, color = t["ok_bg"], t["success"], t["ok_t"]
+        if lvl == self.link_sel:
+            cv.rect(r.adjusted(-4, -4, 4, 4), None, t["accent"], 2, 14)
+        cv.rect(r, fill, stroke, 1.4, 10)
+        cv.text(r, text, color, f, Qt.AlignmentFlag.AlignCenter, elide=False)
+        tip = (tr("Interconnect {0}\nClick: change the connection type").format(A_module(self.project, lvl)) if xbar
+               else tr("Direct link: one master wired straight to one slave\nClick: change the connection type"))
+        self._hits.insert(0, (r.adjusted(-3, -3, 3, 3), "c", lvl, tip))
 
     def _badge(self, cv, t, c, letter):
         """A port marker on a link: M (filled) where the master drives it, S (hollow) where the slave takes it."""
@@ -796,7 +826,7 @@ class SystemDiagram(BlockDiagram):
         cv.rect(r, f, t["text"] if sel else b, 3 if sel else 1.8, 10)
         head = QRectF(r.left(), r.top(), r.width(), self.XHEAD)
         cv.head(head, theme.mix(f, b, 0.3))
-        cv.text(head.adjusted(8, 0, -8, 0), module, tc, bold, Qt.AlignmentFlag.AlignCenter)
+        cv.text(head.adjusted(8, 12, -8, 0), module, tc, bold, Qt.AlignmentFlag.AlignCenter)   # room for the link badge
         cv.text(QRectF(r.left(), r.bottom() - 22, r.width(), 16), f"axilxbar · {nm}M × {ns}S", tc, small,
                 Qt.AlignmentFlag.AlignCenter)
         self._hits.append((r, "x", lvl, tr("{0}\ninterconnect · {1} masters, {2} slaves\nClick: select").format(module, nm, ns)))
@@ -840,7 +870,9 @@ class SystemDiagram(BlockDiagram):
     # ------------------------------------------------------------ mouse
     def mousePressEvent(self, ev):
         kind, name, _ = self._hit(ev.position())
-        if kind in ("x", "m"):
+        if kind == "c":
+            self.linkClicked.emit(name, ev.globalPosition().toPoint())
+        elif kind in ("x", "m"):
             self.levelClicked.emit(name)
         elif kind in ("s", "b"):
             self.instClicked.emit(name)
@@ -863,5 +895,5 @@ class SystemDiagram(BlockDiagram):
             QToolTip.showText(ev.globalPosition().toPoint(), tip, self)
         else:
             QToolTip.hideText()
-        self.setCursor(Qt.CursorShape.PointingHandCursor if kind in ("x", "m", "s", "b")
+        self.setCursor(Qt.CursorShape.PointingHandCursor if kind in ("x", "m", "s", "b", "c")
                        else Qt.CursorShape.ArrowCursor)

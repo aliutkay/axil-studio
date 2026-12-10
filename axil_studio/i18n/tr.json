@@ -1717,5 +1717,14 @@
  "{0} interconnects": "{0} interconnect",
  "{0} · command sequencer (cmd_seq)\n{1}\nSLAVE{2} on the upper bus; cmd_seq registers in the first 64 KB, the rest forwarded; its master drives {3}\nDouble-click: select the bridge": "{0} · command sequencer (cmd_seq)\n{1}\nÜst bağlantıda SLAVE{2}; cmd_seq register'ları ilk 64 KB'de, gerisi iletilir; master'ı {3} sürer\nÇift tık: bridge'i seç",
  "{0} · {1}\n{2}\nSLAVE{3} on the upper bus, MASTER0 of its own crossbar\nDouble-click: select the bridge": "{0} · {1}\n{2}\nÜst bağlantıda SLAVE{3}, kendi crossbar'ının MASTER0'ı\nÇift tık: bridge'i seç",
- "{0} · {1}\n{2}\nSLAVE{3} on the upper bus, connected straight to its single slave\nDouble-click: select the bridge": "{0} · {1}\n{2}\nÜst bağlantıda SLAVE{3}, tek slave'ine doğrudan bağlı\nÇift tık: bridge'i seç"
+ "{0} · {1}\n{2}\nSLAVE{3} on the upper bus, connected straight to its single slave\nDouble-click: select the bridge": "{0} · {1}\n{2}\nÜst bağlantıda SLAVE{3}, tek slave'ine doğrudan bağlı\nÇift tık: bridge'i seç",
+ "(more masters need an interconnect)": "(birden çok master interconnect gerektirir)",
+ "({0} slaves need an interconnect)": "({0} slave interconnect gerektirir)",
+ "Add to this connection": "Bu bağlantıya ekle",
+ "Auto: by the slaves": "Otomatik: slave'lere göre",
+ "Click: change the connection type": "Tıkla: bağlantı türünü değiştir",
+ "Connection…": "Bağlantı…",
+ "Direct link": "Doğrudan bağlantı",
+ "Direct link: one master wired straight to one slave\nClick: change the connection type": "Doğrudan bağlantı: bir master doğrudan tek bir slave'e bağlı\nTıkla: bağlantı türünü değiştir",
+ "Interconnect {0}\nClick: change the connection type": "Interconnect {0}\nTıkla: bağlantı türünü değiştir"
 }
