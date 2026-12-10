@@ -1,6 +1,6 @@
 """Interconnect half of the System Builder: the crossbars of the project's address map.
 
-Every bus of the address map that needs one is a crossbar: the top bus and every subsystem with
+Every bus of the address map that needs one is a crossbar: the main bus and every subsystem with
 more than one slave or extra masters (a subsystem with a single slave connects straight to it).
 The slave ports come from the System Builder (port j = entry j of that bus, with its base and
 window; a subsystem is one port with its whole window); this tool sets each crossbar itself:
@@ -75,7 +75,7 @@ class InterconnectPage(ToolPage):
         self.level_tree.header().setStretchLastSection(False)
         self.level_tree.header().setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
         self.level_tree.header().setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
-        self.level_tree.setToolTip(tr("The top bus and every subsystem; a subsystem with a single slave has no crossbar"))
+        self.level_tree.setToolTip(tr("The main bus and every subsystem; a subsystem with a single slave has no crossbar"))
         self.level_tree.currentItemChanged.connect(self._level_picked)
         left.lay.addWidget(self.level_tree)
         left.lay.addWidget(ui.Divider())
@@ -319,7 +319,7 @@ class InterconnectPage(ToolPage):
             sp = self.spec(bridge)
             if A.has_xbar(self.proj, bridge):
                 it = QTreeWidgetItem([A.level_name(self.proj, bridge), f"{sp.nm}M · {sp.ns}S"])
-                it.setToolTip(0, (tr("The top bus's interconnect") if bridge is None else
+                it.setToolTip(0, (tr("The main bus's interconnect") if bridge is None else
                                   tr("Crossbar of the subsystem {0} · {1} – {2}").format(bridge.name, hex32(bridge.base), hex32(bridge.base + A.window_of(self.proj, bridge) - 1)))
                               + f"\n{sp.module}")
             else:
@@ -347,7 +347,7 @@ class InterconnectPage(ToolPage):
         self._loading = True
         self._fill_levels()
         direct = not A.has_xbar(self.proj, b)
-        self.level_title.setText((tr("TOP BUS") if b is None else b.name) + " · " + (tr("DIRECT LINK") if direct else tr("CROSSBAR")))
+        self.level_title.setText((tr("MAIN BUS") if b is None else b.name) + " · " + (tr("DIRECT LINK") if direct else tr("CROSSBAR")))
         self.module_ed.setEnabled(not direct)
         self.module_ed.setText(spec.module)
         self.module_ed.setPlaceholderText(f"axil_xbar_{b.name}" if b else "axil_xbar")
@@ -383,7 +383,7 @@ class InterconnectPage(ToolPage):
         self.master_note.setVisible(b is not None or direct)
         if b is None:
             short = tr("Slave ports come from the address map (port j = row j).")
-            more = tr("The top bus's slave ports come from the address map (port j = row j). Name, address, size and order are changed in the System Builder; double-click a row (a subsystem row selects that subsystem).")
+            more = tr("The main bus's slave ports come from the address map (port j = row j). Name, address, size and order are changed in the System Builder; double-click a row (a subsystem row selects that subsystem).")
         else:
             short = tr("Slaves inside the {0} window; addresses are global.").format(b.name)
             more = tr("Subsystem {0}: its slaves are inside its window ({1} – {2}); addresses are global.").format(b.name, hex32(b.base + b.self_window), hex32(b.base + A.window_of(self.proj, b) - 1))
@@ -434,7 +434,7 @@ class InterconnectPage(ToolPage):
             where = "" if b is None else f"{sp.module}: "
             if not sp.slaves:
                 if b is None:
-                    errs.append(tr("No slaves on the top bus"))
+                    errs.append(tr("No slaves on the main bus"))
                 continue            # an empty subsystem is reported by the address map below
             errs += [where + e for e in sp.validate()]
         for e in A.validate(self.proj):
@@ -471,7 +471,7 @@ class InterconnectPage(ToolPage):
         if b is None:
             items = self.proj.level(None)
             child = items[0].name if items else "—"
-            return tr("The top bus has one master and one slave ({0}): no crossbar is generated; the master is wired straight to {0}.").format(child)
+            return tr("The main bus has one master and one slave ({0}): no crossbar is generated; the master is wired straight to {0}.").format(child)
         child = b.children[0].name if b.children else "—"
         return tr("{0} has a single slave ({1}) and no extra masters: no crossbar is generated; the port of {0} on the upper bus connects straight to {1}.").format(b.name, child)
 

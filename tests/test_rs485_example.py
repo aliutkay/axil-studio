@@ -60,7 +60,7 @@ def test_generated_hdl_is_current():
         want[f"{sp.module}_pk.v"] = X.gen_xbar_pk(sp)
     for n in ("SEQ_MAIN", "SEQ_GPIO", "SEQ_UART"):
         inst = p.get_instance(n)
-        want[f"{cmdseq.pk_name(inst)}.v"] = cmdseq.pk_wrapper(inst)
+        want[f"{cmdseq.pk_name(inst)}.v"] = cmdseq.pk_wrapper(inst, p)
     d = os.path.join(EX, "hdl")
     assert sorted(os.listdir(d)) == sorted(want)
     for name, text in want.items():

@@ -198,7 +198,7 @@ def plan(project, gens=None, project_dir=""):
         grp = group(CMD_SEQ_GROUP)
         add_sources(grp, CMD_SEQ_GROUP, SRC.CMD_SEQ_SOURCES, "")
         for b in seqs:
-            add_text(grp, "cmd_seq", b.name, cmdseq.pk_name(b) + ".v", lambda b=b: cmdseq.pk_wrapper(b))
+            add_text(grp, "cmd_seq", b.name, cmdseq.pk_name(b) + ".v", lambda b=b: cmdseq.pk_wrapper(b, project))
 
     # ---- one copy per file: shared ones to ip/common/, then check names
     for it in statics.values():

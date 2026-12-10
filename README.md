@@ -186,22 +186,26 @@ RW/W1C için ikisi de. HDL ve C yorumlarına açıklamanın yalnızca ilk satır
 
 Eski **Address Map Editor** ile **Interconnect Configurator** tek araçta birleşti (eski bağlantılar da bunu açar).
 
-- **Düzen**: solda **Sistem** ağacı: üst bus, master'ları, her alt sistem (crossbar ise `xbar`, değilse `direct`
+- **Düzen**: solda **Sistem** ağacı: ana bus, master'ları, her alt sistem (crossbar ise `xbar`, değilse `direct`
   etiketiyle) kendi master'ları ve slave'leriyle, her satırda rol rengi ve adres. Üstünde arama (ad ya da adres),
   altında renk açıklaması. Ortada aynı sistemin üç görünümü: **Adres haritası** (şerit ve düzenlenebilir adres
   ağacı), **Diyagram** (tüm sistem), **Pinler** (seçili bus'ın crossbar'ı, üretilen HDL'in pinleriyle). Sağdaki
-  panel seçime göre değişir: bir **bus** seçiliyse adresi (üst bus için başlangıç adresi ve varsayılan pencere, alt
+  panel seçime göre değişir: bir **bus** seçiliyse adresi (ana bus için başlangıç adresi ve varsayılan pencere, alt
   sistem için penceresi), **Bağlantı**, modül adı, wrapper stili, master'lar ve slave portları; bir **slave**
   seçiliyse adresi (taban / boyut / bitiş, kilit), nasıl bağlandığı (hangi crossbar'ın hangi portu ya da direkt
   bağlantı) ve *Register Map Editor* / *HDL Generator*'da açma kısayolları.
 - Seçim her yerde aynıdır: ağaçta bir slave seçilince onun bus'ı, bir alt sistem seçilince kendi bus'ı seçilir;
   bus listesinde ya da diyagramda seçilen alt sistem ağaçta da seçilir.
 - **Bağlantı** (her bus için ayrı): **Auto** (varsayılan) bus'ta birden fazla master ya da slave varsa crossbar
-  üretir, bir master ve bir slave varsa master'ı doğrudan slave'e bağlar (crossbar yok). Bu üst bus için de
-  geçerlidir: hexbus'ın arkasında tek slave varsa `axil_xbar` üretilmez. **Crossbar** her zaman crossbar üretir
-  (adres çözülür, pencere dışı erişim decode hatası alır, sonradan port eklemeye yer). **Direct** yalnızca bir
-  master ve bir slave ile seçilebilir. Direkt bağlantıda adres çözülmez: slave'in penceresi dışındaki bir erişim de
-  o slave'e gider. Ayar üst bus için projenin `interconnect.connect`, alt sistem için `xbar.connect` alanında saklanır.
+  üretir, bir master ve bir slave varsa master'ı doğrudan slave'e bağlar (crossbar yok). **Ana bus**'ta (hexbus'ın
+  sürdüğü en üst bus) Auto bunu yalnızca tek slave adresin tamamını kendisi çözüyorsa yapar: komut sıralayıcı alt
+  sistem (cmd_seq) böyledir, düz bir IP değildir (onun önüne `axil_xbar` konur). Böylece yanlış bir adres her
+  zaman decode hatası alır, başka bir register'a düşmez. **Crossbar** her zaman crossbar üretir (sonradan port
+  eklemeye yer). **Direct** yalnızca bir master ve bir slave ile seçilebilir. Ayar ana bus için projenin
+  `interconnect.connect`, alt sistem için `xbar.connect` alanında saklanır.
+- **cmd_seq adresin tamamını çözer** (`ADDR_CHECK = 1`, üretilen `_pk` ve şablonlarda): kendi penceresi
+  `[31:16] = {SELF_HI, SELF_ID}`; yalnızca alt sistemin penceresi (arkasında crossbar varsa) ya da tek slave'inin
+  penceresi (crossbar yoksa) iletilir, geri kalan her erişime cmd_seq kendisi DECERR döner.
 - **Üst çubuk** yalnızca tüm sistemi ilgilendirenleri taşır: *İçe aktar…*, **Dışa aktar** menüsü (Excel, C header,
   assembler include, .xbar.json, diyagram PDF / draw.io) ve **HDL'i göster**.
 - **Ekleme ve düzenleme** ilgili yerdedir: Sistem panelindeki **Ekle** menüsü seçili bus'a slave (IP Kütüphanesinden

@@ -14,7 +14,7 @@ Addresses are global: every bus decodes the whole address and a subsystem forwar
 unchanged, so its contents always lie inside its window.
 
 An entry is either automatic (consecutive, window-aligned, in list order: from the start
-address on the top bus, after the subsystem's own window inside a subsystem) or fixed (base
+address on the main bus, after the subsystem's own window inside a subsystem) or fixed (base
 typed by hand). A subsystem's window grows with its contents unless its size was chosen by hand
 (then contents that do not fit are an error). The same IP definition can be placed any number of
 times. The System Builder edits the tree and the connection of every bus, the HDL Generator writes
@@ -136,7 +136,7 @@ def path_of(project, bridge):
 
 
 def level_name(project, bridge=None):
-    return tr("Top bus") if bridge is None else bridge.name
+    return tr("Main bus") if bridge is None else bridge.name
 
 
 def xbar_slaves(project, bridge=None):
@@ -180,7 +180,7 @@ CONNECT_MODES = ("auto", "xbar", "direct")
 
 def connect_mode(project, bridge=None):
     """How a bus is connected: "auto" (a crossbar only when it is needed), "xbar" (always a
-    crossbar) or "direct" (the master port wired straight to the one slave). The top bus's mode
+    crossbar) or "direct" (the master port wired straight to the one slave). The main bus's mode
     is in the project's interconnect settings, a subsystem's on the subsystem."""
     d = (project.interconnect if bridge is None else bridge.xbar) or {}
     mode = d.get("connect", "auto")
@@ -192,13 +192,25 @@ def needs_xbar(project, bridge=None):
     return len(project.level(bridge)) > 1 or len(xbar_masters(project, bridge)) > 1
 
 
+def decodes_address(inst):
+    """True when a slave answers every address itself (DECERR outside its windows), so a master
+    can be wired straight to it: a command sequencer subsystem (cmd_seq with ADDR_CHECK = 1)."""
+    return bool(inst.bridge and inst.sequencer)
+
+
 def has_xbar(project, bridge=None):
-    """True when a bus is generated as a crossbar: always with the mode "xbar", otherwise only
-    when it is needed (more than one slave or master); with one master and one slave the master
-    port connects straight to that slave and no crossbar is generated."""
-    if connect_mode(project, bridge) == "xbar":
+    """True when a bus is generated as a crossbar: always with the mode "xbar", and whenever it is
+    needed (more than one slave or master). With one master and one slave the master port connects
+    straight to that slave: always with the mode "direct"; with "auto" inside a subsystem, and on
+    the main bus only when the slave decodes the whole address itself (a command sequencer), so no
+    address reaches a slave outside its window."""
+    mode = connect_mode(project, bridge)
+    if mode == "xbar" or needs_xbar(project, bridge):
         return True
-    return needs_xbar(project, bridge)
+    if mode == "direct" or bridge is not None:
+        return False
+    items = project.level(None)
+    return bool(items) and not decodes_address(items[0])
 
 
 def xbar_levels(project):
@@ -213,7 +225,7 @@ def xbar_of(project, inst):
         parent = project.parent_of(inst)
         if has_xbar(project, parent):
             return parent, project.level(parent).index(inst)
-        if parent is None:                 # a direct top bus: no crossbar on the way
+        if parent is None:                 # a direct main bus: no crossbar on the way
             return None, None
         inst = parent
 
@@ -330,7 +342,7 @@ def fit_errors(project):
 def validate(project):
     """Error strings of the address map (empty when it is usable)."""
     if not project.instances:
-        return [tr("Address map is empty: add at least one slave to the top bus")]
+        return [tr("Address map is empty: add at least one slave to the main bus")]
     from .axilgen import RESERVED_MODULES, VERILOG_KEYWORDS, VHDL_KEYWORDS
     errs = []
     seen = set()

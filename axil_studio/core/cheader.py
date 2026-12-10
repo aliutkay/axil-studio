@@ -80,7 +80,7 @@ def gen_system_header(project):
     for inst, parent in project.walk():
         n = c_name(inst.name)
         size = A.window_of(project, inst)
-        where = f"in {parent.name}" if parent is not None else "top bus"
+        where = f"in {parent.name}" if parent is not None else "main bus"
         if inst.sequencer:
             kind = "command sequencer subsystem (cmd_seq)"
         elif inst.bridge:

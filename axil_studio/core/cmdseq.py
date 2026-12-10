@@ -37,6 +37,32 @@ def self_id(inst):
     return (inst.base >> 16) & 0xFF
 
 
+def forward_window(project, inst):
+    """(base, mask) of what cmd_seq forwards (ADDR_CHECK = 1): the subsystem's window when a crossbar
+    is behind it (the crossbar decodes the rest), else the window of its only slave; nothing when the
+    subsystem is empty. Everything outside it and the own window gets DECERR from cmd_seq itself, so
+    no address aliases even behind a direct link."""
+    from . import addrmap
+    if _has_xbar(project, inst):
+        w = addrmap.window_of(project, inst)
+        return inst.base, (~(w - 1)) & 0xFFFFFFFF
+    if not inst.children:
+        return 1, 0                              # never matches: nothing to forward to
+    c = inst.children[0]
+    return c.base, (~(addrmap.window_of(project, c) - 1)) & 0xFFFFFFFF
+
+
+def address_params(inst, project=None):
+    """cmd_seq parameters of the address decoding, as Verilog literals (the whole address is decoded
+    only when the project is known: without it, only SELF_ID)."""
+    if project is None:
+        return {"SELF_ID": f"8'h{self_id(inst):02X}"}
+    base, mask = forward_window(project, inst)
+    return {"SELF_ID": f"8'h{self_id(inst):02X}", "ADDR_CHECK": "1",
+            "SELF_HI": f"8'h{(inst.base >> 24) & 0xFF:02X}",
+            "FWD_BASE": f"32'h{base:08X}", "FWD_MASK": f"32'h{mask:08X}"}
+
+
 def check(project, inst, window):
     """Rule violations of a command sequencer subsystem (empty list = fine)."""
     from axil_studio.i18n import tr
@@ -139,7 +165,7 @@ def instance_template(inst, project=None):
         f"// Files: hdl/cmd_seq/rtl/cmd_seq.v, cmd_seq_core.v (HDL Designer: {pk_name(inst)}.v, its",
         "// settings built in). This is a template to paste into a module, not a file to compile.",
         "cmd_seq #(",
-        f"    .SELF_ID     (8'h{self_id(inst):02X}),",
+    ] + [f"    .{k:<11} ({v})," for k, v in address_params(inst, project).items()] + [
         f"    .IMEM_AW     ({s['IMEM_AW']}),",
         f"    .DMEM_AW     ({s['DMEM_AW']}),",
         f"    .PT_TIMEOUT  ({s['PT_TIMEOUT']}),",
@@ -176,7 +202,7 @@ def pk_name(inst):
     return f"{inst.name.lower()}_cmd_seq_pk"
 
 
-def pk_wrapper(inst):
+def pk_wrapper(inst, project=None):
     """<subsystem>_cmd_seq_pk.v: cmd_seq with packed AXI ports and no parameters (no generics for a
     VHDL top), SELF_ID and the subsystem's settings built in. One module per sequencer, so several
     sequencers with different SELF_IDs can sit in one design."""
@@ -187,7 +213,7 @@ def pk_wrapper(inst):
     with open(src, encoding="utf-8") as fh:
         info = axilpack.parse_module(fh.read(), "cmd_seq")
     s = settings(inst)
-    values = {"SELF_ID": f"8'h{self_id(inst):02X}"}
+    values = address_params(inst, project)
     values.update({k: s[k] for k in ("IMEM_AW", "DMEM_AW", "PT_TIMEOUT", "BUS_TIMEOUT")})
     text = axilpack.gen_pack_wrapper(info, pk_name(inst), values)
     return text.replace("// HDL Designer block: cmd_seq with packed AXI4-Lite ports",
@@ -202,7 +228,7 @@ def write_templates(project, outdir):
     paths = []
     for b in project.bridges():
         if b.sequencer:
-            for name, text in ((f"{pk_name(b)}.v", pk_wrapper(b)), (template_name(b), instance_template(b, project))):
+            for name, text in ((f"{pk_name(b)}.v", pk_wrapper(b, project)), (template_name(b), instance_template(b, project))):
                 path = os.path.join(outdir, name)
                 with open(path, "w", encoding="utf-8", newline="\n") as fh:
                     fh.write(text)

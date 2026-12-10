@@ -56,6 +56,13 @@ The address is the same everywhere in the system; the block does not translate i
 The own window is always 64 KB (bits `[23:16]`, fixed in the RTL); AXIL Studio sets `SELF_ID` from
 the subsystem base. The window of the block on the upper bus may be smaller than 16 MB; it must
 not be larger (addresses would alias).
+
+With `ADDR_CHECK = 1` (what AXIL Studio generates) the block decodes the whole address and is safe
+behind a direct link with no interconnect in front: the own window needs `[31:16] = {SELF_HI,
+SELF_ID}`, a request is forwarded only when `(addr & FWD_MASK) == FWD_BASE` (the subsystem's window
+when a crossbar is behind it, else the window of its only slave), and anything else gets DECERR from
+the block itself. `ADDR_CHECK = 0` (the default) keeps the behaviour above: only `[23:16]` is looked
+at and everything else is forwarded. Test: `verif/tb_addr_check.v` (part of `run.py directed`).
 | `[15:0]` | register offset | target IP or the block |
 
 Example (block 3): `0x0300_0008` CTRL, `0x0300_0400` D[0], `0x0301_0010` IP1 register 0x10

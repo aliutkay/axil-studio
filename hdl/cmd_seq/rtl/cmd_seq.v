@@ -4,13 +4,20 @@
 //               upper interconnect, AXI4-Lite master towards the lower one.
 //
 // Address (32 bit, the same everywhere in the system):
-//   [31:24] block select   (upper interconnect, not looked at here)
+//   [31:24] block select   SELF_HI (looked at only with ADDR_CHECK = 1)
 //   [23:16] IP select      SELF_ID = this block, anything else = pass-through
 //   [15:0]  register offset
 //
 // Requests to the own window are answered here (CSR, R0-R15, D-mem). All other
 // requests are forwarded unchanged (address, data, strobes, prot) and the
 // downstream response is returned unchanged.
+//
+// ADDR_CHECK = 1 (what AXIL Studio generates): the whole address is decoded, so the
+// block is safe behind a direct link with no interconnect in front of it. The own
+// window needs [31:16] == {SELF_HI, SELF_ID}; a request is forwarded only when
+// (addr & FWD_MASK) == FWD_BASE (the subsystem's window, or the window of its only
+// slave when there is no interconnect behind); anything else gets DECERR here.
+// ADDR_CHECK = 0: only [23:16] is looked at and everything else is forwarded.
 //
 // Own window (offset [15:0]):
 //   0x0000 ID         RO  0x5EC0_0200
@@ -42,6 +49,10 @@
 
 module cmd_seq #(
     parameter [7:0] SELF_ID     = 8'h00,
+    parameter       ADDR_CHECK  = 0,       // 1: decode the whole address (see above)
+    parameter [7:0] SELF_HI     = 8'h00,   // own window [31:24] (ADDR_CHECK = 1)
+    parameter [31:0] FWD_BASE   = 32'h0,   // forwarded window (ADDR_CHECK = 1)
+    parameter [31:0] FWD_MASK   = 32'h0,
     parameter       IMEM_AW     = 9,       // 512 instructions
     parameter       DMEM_AW     = 8,       // 256 words per bank, two banks
     parameter       PT_TIMEOUT  = 1024,    // cycles for a pass-through response
@@ -98,6 +109,14 @@ module cmd_seq #(
 );
     localparam       SEL_LSB = 16;        // own window: address bits [23:16] == SELF_ID
     localparam [1:0] OKAY = 2'b00, SLVERR = 2'b10, DECERR = 2'b11;
+
+    // address decoding of the slave port
+    function is_self(input [31:0] a);
+        is_self = (a[SEL_LSB +: 8] == SELF_ID) && (ADDR_CHECK == 0 || a[31:24] == SELF_HI);
+    endfunction
+    function is_fwd(input [31:0] a);
+        is_fwd = (ADDR_CHECK == 0) || ((a & FWD_MASK) == FWD_BASE);
+    endfunction
 
     localparam [15:0] A_ID = 16'h0000, A_CAPS = 16'h0004, A_CTRL = 16'h0008,
                       A_STATUS = 16'h000C, A_ENTRY = 16'h0010, A_ERR_CODE = 16'h0014,
@@ -371,9 +390,11 @@ module cmd_seq #(
                 if (S_AXI_AWVALID && S_AXI_WVALID) begin
                     sw_addr <= S_AXI_AWADDR; sw_data <= S_AXI_WDATA;
                     sw_strb <= S_AXI_WSTRB;  sw_prot <= S_AXI_AWPROT;
-                    if (S_AXI_AWADDR[SEL_LSB +: 8] == SELF_ID)
+                    if (is_self(S_AXI_AWADDR))
                         sw_state <= SW_LOCAL;
-                    else if (pt_wr_block) begin         // writes are closed while running
+                    else if (!is_fwd(S_AXI_AWADDR)) begin   // outside every window
+                        s_bresp <= DECERR; s_bvalid <= 1'b1; sw_state <= SW_RESP;
+                    end else if (pt_wr_block) begin         // writes are closed while running
                         s_bresp <= SLVERR; s_bvalid <= 1'b1; sw_state <= SW_RESP;
                     end else begin
                         pt_wr_req <= 1'b1; pt_wr_last <= (PT_TIMEOUT <= 1);
@@ -534,9 +555,11 @@ module cmd_seq #(
         SR_IDLE:
             if (S_AXI_ARVALID) begin
                 sr_addr <= S_AXI_ARADDR; sr_prot <= S_AXI_ARPROT;
-                if (S_AXI_ARADDR[SEL_LSB +: 8] == SELF_ID)
+                if (is_self(S_AXI_ARADDR))
                     sr_state <= SR_LOCAL;
-                else begin
+                else if (!is_fwd(S_AXI_ARADDR)) begin   // outside every window
+                    s_rdata <= 32'd0; s_rresp <= DECERR; s_rvalid <= 1'b1; sr_state <= SR_RESP;
+                end else begin
                     pt_rd_req <= 1'b1; pt_rd_last <= (PT_TIMEOUT <= 1);
                     sr_tmo <= 32'd0; sr_state <= SR_PT;
                 end

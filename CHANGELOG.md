@@ -11,6 +11,16 @@ Geliştirme aşamaları: **early-alpha → alpha → beta → release**. AXIL St
 - Her sürüm için bu dosyaya bir bölüm eklenir ve `early-alpha-<hub sürümü>` etiketi atılır.
 - early-alpha boyunca eski dosya biçimleriyle geriye dönük uyumluluk yoktur; alpha'dan itibaren sağlanır.
 
+## early-alpha 0.1.61 — Ana bus, adres çözme, palet
+- "Top bus" adı **Main bus / Ana bus** oldu.
+- **cmd_seq adresin tamamını çözer** (`ADDR_CHECK`, `SELF_HI`, `FWD_BASE`, `FWD_MASK`; üretilen `_pk` dosyaları
+  bunları kullanır): kendi penceresi ve ilettiği pencere dışındaki her erişime kendisi DECERR döner. Böylece
+  hexbus → cmd_seq doğrudan bağlantısında ve crossbar'sız alt sistemlerde yanlış adres başka bir register'a düşmez.
+  Yeni test: `hdl/cmd_seq/verif/tb_addr_check.v`.
+- Ana bus'ta **Auto** tek slave'e doğrudan bağlantıyı yalnızca o slave adresi kendisi çözüyorsa (cmd_seq) seçer;
+  düz bir IP'nin önüne crossbar konur. Bağlantı bölümündeki uyarı metni kaldırıldı (açıklama `?` düğmesinde).
+- Blok renkleri daha yumuşak, uyumlu bir palete geçti; crossbar başlığı açık bant ve koyu yazıyla.
+
 ## early-alpha 0.1.60 — System Builder düzeni
 - System Builder taslaktaki düzene geçti: solda tek **Sistem** ağacı (üst bus, master'lar, alt sistemler ve
   slave'ler; rol rengi, `xbar` / `direct` etiketi, adres), arama ve **Ekle** menüsü; sağda seçime göre değişen panel

@@ -258,7 +258,7 @@ class LockHeader(QHeaderView):
 
 class AddressTree(QTreeWidget):
     """The address map as a tree; rows are dragged within a bus or onto / into another bus.
-    moved(name, parent bridge name or "" for the top bus, index or -1 for the end)."""
+    moved(name, parent bridge name or "" for the main bus, index or -1 for the end)."""
 
     moved = Signal(str, str, int)
 
@@ -333,7 +333,7 @@ class AddressMapPage(ToolPage):
         left.lay.addWidget(ui.section(tr("START ADDRESS"), tr("Automatic slaves are placed from this address, in list order, aligned to their windows (inside a subsystem: after its own window). A typed address is locked; the lock next to an address locks it or makes it automatic again.")))
         self.start_ed = QLineEdit()
         self.start_ed.setProperty("mono", "true")
-        self.start_ed.setToolTip(tr("Automatic slaves on the top bus are placed from this address in list order"))
+        self.start_ed.setToolTip(tr("Automatic slaves on the main bus are placed from this address in list order"))
         self.start_ed.editingFinished.connect(self._start_changed)
         left.lay.addWidget(self.start_ed)
         left.lay.addWidget(ui.Divider())
@@ -644,7 +644,7 @@ class AddressMapPage(ToolPage):
 
     def _target_bus(self):
         """Where "add" puts a new entry: into the selected bridge, next to a selected entry inside a
-        bridge, else on the top bus."""
+        bridge, else on the main bus."""
         cur = self._sel_inst()
         if cur is None:
             it = self.tree.currentItem()
@@ -687,7 +687,7 @@ class AddressMapPage(ToolPage):
             for b in [None] + self.proj.bridges():
                 if b is here or (inst.bridge and A.is_inside(self.proj, inst, b)):
                     continue
-                label = tr("Top bus") if b is None else "  " * (len(A.path_of(self.proj, b)) - 1) + b.name
+                label = tr("Main bus") if b is None else "  " * (len(A.path_of(self.proj, b)) - 1) + b.name
                 mv.addAction(label, lambda *_, b=b: self._move_to(inst, b, None))
             mv.setEnabled(bool(mv.actions()))
             m.addSeparator()

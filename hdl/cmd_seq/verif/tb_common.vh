@@ -1,7 +1,8 @@
 // Shared testbench body: clock, DUT, downstream slave model and AXI4-Lite
 // master tasks for the upstream port. Included inside a testbench module that
 // defines the parameters TB_IMEM_AW, TB_DMEM_AW, TB_PT_TIMEOUT, TB_BUS_TIMEOUT,
-// TB_MAXD, TB_SLOW_LAT and TB_SEED.
+// TB_MAXD, TB_SLOW_LAT and TB_SEED (and for the address decoding TB_SELF_ID, TB_ADDR_CHECK,
+// TB_SELF_HI, TB_FWD_BASE, TB_FWD_MASK).
 
     reg clk = 0, rst_n = 0;
     always #5 clk = !clk;
@@ -27,6 +28,8 @@
     wire        irq;
 
     cmd_seq #(
+        .SELF_ID(TB_SELF_ID), .ADDR_CHECK(TB_ADDR_CHECK), .SELF_HI(TB_SELF_HI),
+        .FWD_BASE(TB_FWD_BASE), .FWD_MASK(TB_FWD_MASK),
         .IMEM_AW(TB_IMEM_AW), .DMEM_AW(TB_DMEM_AW),
         .PT_TIMEOUT(TB_PT_TIMEOUT), .BUS_TIMEOUT(TB_BUS_TIMEOUT)
     ) dut (
@@ -135,7 +138,7 @@
     endtask
 
     // own window of the block (block bits [31:24] are ignored by the DUT)
-    localparam [31:0] SELF = 32'h0300_0000;
+    localparam [31:0] SELF = {TB_SELF_HI, TB_SELF_ID, 16'h0000};
     reg [1:0]  wr_r;
     reg [31:0] rd_d;
     reg [1:0]  rd_r;

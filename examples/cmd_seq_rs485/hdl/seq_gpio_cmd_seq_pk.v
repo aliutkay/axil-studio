@@ -10,6 +10,10 @@
 // integer). The parameter values of the module are fixed here (regenerate with
 // axilgen --pack FILE --set NAME=VALUE, or the AXIL Studio dialog, to change them):
 //   SELF_ID = 8'h2
+//   ADDR_CHECK = 1
+//   SELF_HI = 8'h0
+//   FWD_BASE = 32'h30000  (196608)
+//   FWD_MASK = 32'hFFFFF000  (4294963200)
 //   IMEM_AW = 9
 //   DMEM_AW = 8
 //   PT_TIMEOUT = 1024
@@ -165,6 +169,10 @@ module seq_gpio_cmd_seq_pk (
 
     cmd_seq #(
         .SELF_ID(8'h2),
+        .ADDR_CHECK(1),
+        .SELF_HI(8'h0),
+        .FWD_BASE(32'h30000),
+        .FWD_MASK(32'hFFFFF000),
         .IMEM_AW(9),
         .DMEM_AW(8),
         .PT_TIMEOUT(1024),

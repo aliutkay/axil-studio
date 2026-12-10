@@ -4,11 +4,11 @@ One window for everything about the system's buses: which IP instances, external
 subsystems sit where (base addresses, windows, port order: the address map) and how every bus is
 connected (masters, crossbar or direct link, module names, port style).
 
-  * Left: the system as one tree (top bus, its masters, every subsystem with its extra masters and
+  * Left: the system as one tree (main bus, its masters, every subsystem with its extra masters and
     its slaves), with a search field and an Add menu; right-click for the commands of an entry.
   * Centre: three views of the same system: the address map (memory strip and the editable
     address tree), the whole-system diagram and the selected bus with its pins.
-  * Right: what is selected. A bus (the top bus or a subsystem): its addresses, its connection
+  * Right: what is selected. A bus (the main bus or a subsystem): its addresses, its connection
     (Auto / Crossbar / Direct), crossbar settings, masters and slave ports. A slave: its address,
     how it is connected and where to edit its register map or HDL.
 
@@ -263,14 +263,14 @@ class SystemBuilderPage(ToolPage):
         am, ic = self.am, self.ic
         self.inspector = QStackedWidget()
 
-        # ---- a bus: the top bus or a subsystem
+        # ---- a bus: the main bus or a subsystem
         bus = QWidget()
         bl = QVBoxLayout(bus)
         bl.setContentsMargins(14, 12, 14, 12)
         bl.setSpacing(8)
         self.bus_title, self.bus_chip, self.bus_sub = self._head(bl)
         bl.addWidget(ui.label(tr("ADDRESS"), "section"))
-        self.top_addr = QWidget()                 # the top bus: where automatic addresses start
+        self.top_addr = QWidget()                 # the main bus: where automatic addresses start
         tf = QFormLayout(self.top_addr)
         tf.setContentsMargins(0, 0, 0, 0)
         tf.setHorizontalSpacing(12)
@@ -287,7 +287,7 @@ class SystemBuilderPage(ToolPage):
                                tr("Name, type, base, own window and size of the subsystem")))
         bl.addWidget(self.sub_addr)
         bl.addWidget(ui.Divider())
-        bl.addWidget(ui.section(tr("CONNECTION"), tr("Auto: a crossbar only when the bus has more than one master or slave; with one of each the master is wired straight to the slave. Crossbar: always a crossbar (address decoding with decode errors, room for more ports). Direct: no crossbar; only with one master and one slave.")))
+        bl.addWidget(ui.section(tr("CONNECTION"), tr("Auto: a crossbar when the bus has more than one master or slave; with one of each the master is wired straight to the slave (on the main bus only when that slave decodes the whole address itself, as a command sequencer does, so a wrong address still gets a decode error). Crossbar: always a crossbar (room for more ports). Direct: no crossbar; only with one master and one slave.")))
         mrow = QHBoxLayout()
         mrow.setSpacing(0)
         self.mode_group = QButtonGroup(self)
@@ -302,8 +302,6 @@ class SystemBuilderPage(ToolPage):
             mrow.addWidget(b, 1)
         self.mode_group.idClicked.connect(lambda k: self.set_connection(MODES[k][0]))
         bl.addLayout(mrow)
-        self.conn_note = ui.label("", "muted", wrap=True)
-        bl.addWidget(self.conn_note)
         form = QFormLayout()
         form.setHorizontalSpacing(12)
         form.setVerticalSpacing(8)
@@ -430,7 +428,7 @@ class SystemBuilderPage(ToolPage):
 
     def _where(self):
         b = self._bus()
-        return tr(" (into {0})").format(b.name) if b is not None else tr(" (top bus)")
+        return tr(" (into {0})").format(b.name) if b is not None else tr(" (main bus)")
 
     def _fill_add_menu(self, m, with_master):
         """The Add menus: into the selected bus (the left panel's also offers a master)."""
@@ -474,7 +472,7 @@ class SystemBuilderPage(ToolPage):
             self.select_node(("inst", name))
 
     def select_level(self, name):
-        """Select a bus ("" = the top bus)."""
+        """Select a bus ("" = the main bus)."""
         self.select_node(("bus", name or ""))
 
     def show_view(self, view):
@@ -497,7 +495,7 @@ class SystemBuilderPage(ToolPage):
         return self.proj.get_instance(self.node[1])
 
     def _bus(self):
-        """The bus the selection belongs to (None = the top bus)."""
+        """The bus the selection belongs to (None = the main bus)."""
         if self.node[0] == "inst":
             inst = self._inst()
             if inst is None:
@@ -633,7 +631,7 @@ class SystemBuilderPage(ToolPage):
                     level(it, inst)
                 it.setExpanded(True)
 
-        top = QTreeWidgetItem([tr("Top bus"), "", ""])
+        top = QTreeWidgetItem([tr("Main bus"), "", ""])
         f = top.font(0)
         f.setBold(True)
         top.setFont(0, f)
@@ -692,20 +690,6 @@ class SystemBuilderPage(ToolPage):
         self.mode_btns[mode].setChecked(True)
         self.mode_btns["direct"].setEnabled(not needs or mode == "direct")
         self.mode_btns["direct"].setToolTip("" if not needs else tr("A direct link needs one master and one slave"))
-        items = proj.level(b)
-        slave = items[0].name if items else "—"
-        if mode == "direct" and needs:
-            text = tr("Direct is not possible: {0} masters and {1} slaves. Choose Auto or Crossbar.").format(nm, len(items))
-        elif not items:
-            text = tr("No slaves on this bus yet.")
-        elif xbar and mode == "xbar" and not needs:
-            text = tr("Always a crossbar, even with one master and one slave: addresses are decoded (decode error outside the slave's window) and more ports can be added later.")
-        elif xbar:
-            text = tr("Auto: {0} masters and {1} slaves, so this bus is a crossbar.").format(nm, len(items))
-        else:
-            text = (tr("{0}one master and one slave: the master is wired straight to {1}, no crossbar is generated. Nothing decodes addresses then: an access outside {1}'s window still reaches {1} instead of a decode error; choose Crossbar for that check.")
-                    .format(tr("Auto: ") if mode == "auto" else "", slave))
-        self.conn_note.setText(text)
 
     def _show_slave(self, inst):
         proj = self.proj

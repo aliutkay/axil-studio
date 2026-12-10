@@ -33,6 +33,27 @@ def test_connection_mode_core(tmp_path):
     assert any("direct link" in e for e in A.validate(q))
 
 
+def test_main_bus_auto_needs_a_decoding_slave():
+    """Auto wires the main bus straight to its one slave only when that slave decodes the whole
+    address itself (a command sequencer); a plain IP gets a crossbar in front, so a wrong address
+    still gets DECERR. The sequencer's own decoding comes with the project."""
+    from axil_studio.core import cmdseq
+    from axil_studio.core.model import Project as P
+    p = P.load(RS485)
+    assert not A.has_xbar(p, None)                                  # hexbus -> SEQ_MAIN (cmd_seq)
+    prm = cmdseq.address_params(p.get_instance("SEQ_MAIN"), p)
+    assert prm["ADDR_CHECK"] == "1" and prm["FWD_MASK"] == "32'hFFF80000"
+    g = cmdseq.address_params(p.get_instance("SEQ_GPIO"), p)        # no crossbar: GPIO's window only
+    assert g["FWD_BASE"] == "32'h00030000" and g["FWD_MASK"] == "32'hFFFFF000"
+    assert "ADDR_CHECK" not in cmdseq.address_params(p.get_instance("SEQ_GPIO"))
+    from axil_studio.core.model import IPInstance
+    q = P()
+    q.instances.append(IPInstance("EXT0", "", 0, span=0x100))
+    assert len(q.level(None)) == 1 and A.has_xbar(q, None)         # a plain slave: crossbar
+    q.interconnect = {"connect": "direct"}
+    assert not A.has_xbar(q, None)                                  # unless Direct is chosen
+
+
 def test_page(qapp, no_dialogs):
     from PySide6.QtWidgets import QPushButton
     from axil_studio import hub
@@ -47,10 +68,10 @@ def test_page(qapp, no_dialogs):
     page = w.page
     assert isinstance(page, SystemBuilderPage)
     assert not page.issues._issues
-    # the top bus: Auto -> direct link
+    # the main bus: Auto -> direct link
     page.select_level("")
     assert page.mode_btns["auto"].isChecked() and page.mode_btns["direct"].isEnabled()
-    assert "SEQ_MAIN" in page.conn_note.text()
+    assert not A.has_xbar(ctx.project, None)              # SEQ_MAIN (cmd_seq) decodes the address
     page.set_connection("xbar")
     assert A.has_xbar(ctx.project, None)
     assert page.mode_btns["xbar"].isChecked()

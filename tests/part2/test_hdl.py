@@ -215,7 +215,7 @@ def cascade_testbench(project, xspecs, ip_module):
 
 
 def unmapped(project):
-    """Addresses no slave answers: past the top bus, and in the unused room of each subsystem with
+    """Addresses no slave answers: past the main bus, and in the unused room of each subsystem with
     a crossbar (without one, the whole window goes to its single slave)."""
     from axil_studio.core import addrmap as A
     out = [0xF0000000]

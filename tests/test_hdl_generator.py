@@ -135,7 +135,7 @@ def test_tool_page(qapp, no_dialogs, monkeypatch, tmp_path):
     sec = _sections(page)
     assert list(sec) == ["slaves", "masters", "xbars", "seqs"]
     assert sec["slaves"] == ["GPIO", "UART1", "UART2"] and sec["masters"] == ["hexbus"]     # hexbus by itself
-    # the top bus has one slave (SEQ_MAIN): Auto wires hexbus straight to it, no top crossbar
+    # the main bus has one slave (SEQ_MAIN): Auto wires hexbus straight to it, no top crossbar
     assert sec["seqs"] == ["SEQ_MAIN", "SEQ_GPIO", "SEQ_UART"] and sec["xbars"] == ["axil_xbar_SEQ_MAIN", "axil_xbar_SEQ_UART"]
     assert page.todo_pill.text().startswith("4") and not page.todo_pill.isHidden()
     uart1 = page.block("instance:UART1")

@@ -450,8 +450,8 @@ class BlockDiagram(QWidget):
         xf, xb, xt = theme.block_colors("xbar", t)
         cv.rect(xr, xf, xb, 2, 10)
         head = QRectF(xr.left(), xr.top(), xr.width(), 34)
-        cv.head(head, xb)
-        cv.text(head, f"{sp.module}   ·   axilxbar", "#FFFFFF", bold, Qt.AlignmentFlag.AlignCenter)
+        cv.head(head, theme.mix(xf, xb, 0.3))
+        cv.text(head, f"{sp.module}   ·   axilxbar", xt, bold, Qt.AlignmentFlag.AlignCenter)
         for k, (d, w, n) in enumerate(self.clock):
             cx = xr.left() + 40 + k * 110
             cv.line(QPointF(cx, xr.top() - 34), QPointF(cx, xr.top()), IN_COLOR, 2, 1)
@@ -634,7 +634,7 @@ class SystemDiagram(BlockDiagram):
             y += self.MASTER_H + self.VGAP
         if A.has_xbar(proj, None) or not proj.level(None):
             bottom = self._level(A, None, TOP - 40, 0, mrects)
-        else:                                    # a direct top bus: the master wired to its one slave
+        else:                                    # a direct main bus: the master wired to its one slave
             inst = proj.level(None)[0]
             s = A.xbar_slaves(proj, None)[0]
             bad = 0 in A.overlapping(proj, None)
@@ -783,7 +783,7 @@ class SystemDiagram(BlockDiagram):
                 cv.text(r.adjusted(10, 0, -70, 0), name, tc, bold)
                 cv.text(r.adjusted(0, 0, -10, 0), f"MASTER{i}", t["muted"], small,
                         Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignRight)
-                where = tr("top bus") if not lvl else lvl
+                where = tr("main bus") if not lvl else lvl
                 self._hits.append((r, "m", lvl, tr("MASTER{0} · {1}\n{2} interconnect").format(i, name, where)
                                    + (tr("\n(extra master: reaches only this interconnect's slaves)") if extra else "")))
             else:
@@ -795,11 +795,11 @@ class SystemDiagram(BlockDiagram):
         f, b, tc = theme.block_colors("xbar", t)
         cv.rect(r, f, t["text"] if sel else b, 3 if sel else 1.8, 10)
         head = QRectF(r.left(), r.top(), r.width(), self.XHEAD)
-        cv.head(head, b)
-        cv.text(head.adjusted(8, 0, -8, 0), module, "#FFFFFF", bold, Qt.AlignmentFlag.AlignCenter)
+        cv.head(head, theme.mix(f, b, 0.3))
+        cv.text(head.adjusted(8, 0, -8, 0), module, tc, bold, Qt.AlignmentFlag.AlignCenter)
         cv.text(QRectF(r.left(), r.bottom() - 22, r.width(), 16), f"axilxbar · {nm}M × {ns}S", tc, small,
                 Qt.AlignmentFlag.AlignCenter)
-        self._hits.append((r, "x", lvl, tr("{0}\n{1} interconnect · {2} masters, {3} slaves\nClick: select").format(module, tr("top bus") if not lvl else lvl + tr(" behind"), nm, ns)))
+        self._hits.append((r, "x", lvl, tr("{0}\n{1} interconnect · {2} masters, {3} slaves\nClick: select").format(module, tr("main bus") if not lvl else lvl + tr(" behind"), nm, ns)))
 
     def _slave(self, cv, t, bold, small, r, is_bridge, inst, s, j, bad):
         from axil_studio.core import addrmap as A

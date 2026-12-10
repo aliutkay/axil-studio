@@ -7,6 +7,8 @@
 module tb_directed;
     parameter TB_IMEM_AW = 9, TB_DMEM_AW = 8, TB_PT_TIMEOUT = 32, TB_BUS_TIMEOUT = 400;
     parameter TB_MAXD = 2, TB_SLOW_LAT = 200, TB_SEED = 5;
+    parameter [7:0] TB_SELF_ID = 8'h00, TB_SELF_HI = 8'h03;
+    parameter TB_ADDR_CHECK = 0, TB_FWD_BASE = 32'h0, TB_FWD_MASK = 32'h0;
 
 `include "tb_common.vh"
 

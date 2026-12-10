@@ -10,6 +10,10 @@
 // integer). The parameter values of the module are fixed here (regenerate with
 // axilgen --pack FILE --set NAME=VALUE, or the AXIL Studio dialog, to change them):
 //   SELF_ID = 8'h0
+//   ADDR_CHECK = 1
+//   SELF_HI = 8'h0
+//   FWD_BASE = 32'h0
+//   FWD_MASK = 32'hFFF80000  (4294443008)
 //   IMEM_AW = 9
 //   DMEM_AW = 8
 //   PT_TIMEOUT = 1024
@@ -165,6 +169,10 @@ module seq_main_cmd_seq_pk (
 
     cmd_seq #(
         .SELF_ID(8'h0),
+        .ADDR_CHECK(1),
+        .SELF_HI(8'h0),
+        .FWD_BASE(32'h0),
+        .FWD_MASK(32'hFFF80000),
         .IMEM_AW(9),
         .DMEM_AW(8),
         .PT_TIMEOUT(1024),

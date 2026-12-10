@@ -28,6 +28,10 @@
 
 module cmd_seq_axi4 #(
     parameter [7:0] SELF_ID     = 8'h00,
+    parameter       ADDR_CHECK  = 0,       // as in cmd_seq
+    parameter [7:0] SELF_HI     = 8'h00,
+    parameter [31:0] FWD_BASE   = 32'h0,
+    parameter [31:0] FWD_MASK   = 32'h0,
     parameter       IMEM_AW     = 9,
     parameter       DMEM_AW     = 8,
     parameter       PT_TIMEOUT  = 1024,
@@ -163,7 +167,8 @@ module cmd_seq_axi4 #(
     assign M_AXI_ARREGION = 4'd0;
 
     cmd_seq #(
-        .SELF_ID(SELF_ID), .IMEM_AW(IMEM_AW), .DMEM_AW(DMEM_AW),
+        .SELF_ID(SELF_ID), .ADDR_CHECK(ADDR_CHECK), .SELF_HI(SELF_HI),
+        .FWD_BASE(FWD_BASE), .FWD_MASK(FWD_MASK), .IMEM_AW(IMEM_AW), .DMEM_AW(DMEM_AW),
         .PT_TIMEOUT(PT_TIMEOUT), .BUS_TIMEOUT(BUS_TIMEOUT)
     ) u_cmd_seq (
         .S_AXI_ACLK(S_AXI_ACLK), .S_AXI_ARESETN(S_AXI_ARESETN),

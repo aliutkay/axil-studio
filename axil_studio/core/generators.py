@@ -167,7 +167,7 @@ MASTER_GENERATORS = {"hexbus": "hexbus_axil_top"}
 
 def masters(project):
     """[(name, generator id or "", where)] of the bus masters the System Builder lists:
-    the top bus's (where = "") and the extra masters of subsystems (where = subsystem name). The
+    the main bus's (where = "") and the extra masters of subsystems (where = subsystem name). The
     generator: the master's own "generator", a block stored for it, or MASTER_GENERATORS."""
     stored = (project.hdl_gen or {}).get("blocks", {})
     out, seen = [], set()

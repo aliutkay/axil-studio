@@ -53,7 +53,7 @@ def build(work, bit=16, wire2=False):
     for n in ("SEQ_MAIN", "SEQ_GPIO", "SEQ_UART"):
         inst = p.get_instance(n)
         path = os.path.join(work, cmdseq.pk_name(inst) + ".v")
-        open(path, "w").write(cmdseq.pk_wrapper(inst))
+        open(path, "w").write(cmdseq.pk_wrapper(inst, p))
         srcs.append(path)
     opts = []
     for key, f in (("MAIN", "seq_main"), ("GPIO", "seq_gpio"), ("UART", "seq_uart")):

@@ -50,9 +50,14 @@ def directed(workdir):
                     os.path.join(HERE, "axil_slave_model.v")] + RTL, check=True)
     r = subprocess.run(["vvp", "-n", exe, f"+progs={workdir}"], capture_output=True, text=True)
     lines = [ln for ln in r.stdout.splitlines() if ln.startswith(("FAIL", "tb_directed"))]
+    exe = os.path.join(workdir, "tb_addr_check.vvp")
+    subprocess.run(["iverilog", "-g2012", "-I", HERE, "-o", exe, os.path.join(HERE, "tb_addr_check.v"),
+                    os.path.join(HERE, "axil_slave_model.v")] + RTL, check=True)
+    r = subprocess.run(["vvp", "-n", exe], capture_output=True, text=True)
+    lines += [ln for ln in r.stdout.splitlines() if ln.startswith(("FAIL", "tb_addr_check"))]
     for ln in lines:
         print("  " + ln)
-    return any("PASSED" in ln for ln in lines) and not any(ln.startswith("FAIL") for ln in lines)
+    return sum("PASSED" in ln for ln in lines) == 2 and not any(ln.startswith("FAIL") for ln in lines)
 
 
 def random_tests(n, seed):

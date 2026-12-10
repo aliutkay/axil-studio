@@ -85,7 +85,7 @@ def test_hierarchy_ports_and_addresses():
     assert (len(top["slaves"]), len(s0["slaves"]), len(s1["slaves"])) == (3, 4, 2)
     assert not top["hdl_designer_wrapper"]
     win = lambda s: (int(s["addr"], 16), ((~int(s["mask"], 16)) & 0xFFFFFFFF) + 1)
-    lo, size = win(top["slaves"][1])                                          # SUB_0's window on the top bus
+    lo, size = win(top["slaves"][1])                                          # SUB_0's window on the main bus
     for s in s0["slaves"]:                                                    # global addresses inside it
         a, w = win(s)
         assert lo <= a and a + w <= lo + size
