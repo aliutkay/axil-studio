@@ -11,6 +11,13 @@ Geliştirme aşamaları: **early-alpha → alpha → beta → release**. AXIL St
 - Her sürüm için bu dosyaya bir bölüm eklenir ve `early-alpha-<hub sürümü>` etiketi atılır.
 - early-alpha boyunca eski dosya biçimleriyle geriye dönük uyumluluk yoktur; alpha'dan itibaren sağlanır.
 
+## early-alpha 0.1.60 — System Builder düzeni
+- System Builder taslaktaki düzene geçti: solda tek **Sistem** ağacı (üst bus, master'lar, alt sistemler ve
+  slave'ler; rol rengi, `xbar` / `direct` etiketi, adres), arama ve **Ekle** menüsü; sağda seçime göre değişen panel
+  (bus: adres, bağlantı, master'lar, slave portları · slave: adres, bağlantı, Register Map Editor / HDL Generator).
+- Üst çubukta artık yalnızca *İçe aktar*, *Dışa aktar* ve *HDL'i göster* var; slave / alt sistem / master ekleme ve
+  register haritasını düzenleme Ekle menüsüne, sağ panele, sağ tık menüsüne ve System menüsüne taşındı.
+
 ## early-alpha 0.1.59 — System Builder
 - **System Builder**: Address Map Editor ile Interconnect Configurator tek araçta birleşti. Solda bus'lar ve adres
   varsayılanları, ortada **Adres haritası / Diyagram / Pinler** görünümleri, sağda seçili bus'ın bağlantısı,

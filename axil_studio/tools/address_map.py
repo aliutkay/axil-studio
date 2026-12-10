@@ -667,9 +667,14 @@ class AddressMapPage(ToolPage):
     def _menu(self, pos):
         it = self.tree.itemAt(pos)
         inst = self._inst(it)
-        m = QMenu(self)
         if inst is not None:
             self.tree.setCurrentItem(it)
+        self.entry_menu(inst).exec(self.tree.viewport().mapToGlobal(pos))
+
+    def entry_menu(self, inst, parent=None):
+        """The context menu of an address-map entry (None: only the add commands)."""
+        m = QMenu(parent or self)
+        if inst is not None:
             m.addAction(tr("Edit…"), lambda: self.edit_slave(inst))
             if not inst.external and not inst.bridge:
                 m.addAction(tr("Edit register map"), self.edit_regs)
@@ -693,7 +698,7 @@ class AddressMapPage(ToolPage):
         m.addAction(tr("Add IP…{0}").format(where), self.add_ip)
         m.addAction(tr("Add external slave…{0}").format(where), self.add_external)
         m.addAction(tr("Add {0}…{1}").format(BRIDGE, where), self.add_bridge)
-        m.exec(self.tree.viewport().mapToGlobal(pos))
+        return m
 
     def configure_hdl(self, name):
         """Open the HDL Generator on this instance and start its generator application."""

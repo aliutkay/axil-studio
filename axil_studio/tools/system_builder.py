@@ -2,25 +2,33 @@
 
 One window for everything about the system's buses: which IP instances, external slaves and
 subsystems sit where (base addresses, windows, port order: the address map) and how every bus is
-connected (masters, crossbar or direct link, module names, port style). Left: the buses of the
-system and the address-map defaults. Centre, three views of the same system: the address map
-(memory strip and the editable address tree), the whole-system diagram and the selected bus with
-its pins. Right: the selected bus: its connection (Auto / Crossbar / Direct), crossbar settings,
-masters and slave ports.
+connected (masters, crossbar or direct link, module names, port style).
 
-The editing logic is that of the former Address Map Editor and Interconnect Configurator
-(tools/address_map.py, tools/interconnect.py); this page lays their widgets out together and keeps
-the selection in step. Other tools still ask for "addrmap" or "interconnect": both open this one.
+  * Left: the system as one tree (top bus, its masters, every subsystem with its extra masters and
+    its slaves), with a search field and an Add menu; right-click for the commands of an entry.
+  * Centre: three views of the same system: the address map (memory strip and the editable
+    address tree), the whole-system diagram and the selected bus with its pins.
+  * Right: what is selected. A bus (the top bus or a subsystem): its addresses, its connection
+    (Auto / Crossbar / Direct), crossbar settings, masters and slave ports. A slave: its address,
+    how it is connected and where to edit its register map or HDL.
+
+The top bar keeps only what concerns the whole system: import, export and the HDL. The editing
+logic is that of the former Address Map Editor and Interconnect Configurator (tools/address_map.py,
+tools/interconnect.py); this page lays their widgets out together and keeps the selection in step.
+Other tools still ask for "addrmap" or "interconnect": both open this one.
 """
 
 from PySide6.QtCore import QRectF, QSize, Qt
-from PySide6.QtGui import QAction, QColor, QFont, QPainter, QPen
-from PySide6.QtWidgets import (QButtonGroup, QFormLayout, QHBoxLayout, QMenu, QPushButton, QSplitter,
-                               QStackedWidget, QTabBar, QVBoxLayout, QWidget)
+from PySide6.QtGui import QAction, QColor, QIcon, QPainter, QPen, QPixmap
+from PySide6.QtWidgets import (QButtonGroup, QFormLayout, QFrame, QHBoxLayout, QHeaderView, QLineEdit, QMenu,
+                               QPushButton, QScrollArea, QSplitter, QStackedWidget, QTabBar, QTreeWidget,
+                               QTreeWidgetItem, QVBoxLayout, QWidget)
 
 from axil_studio import theme, ui
 from axil_studio.core import addrmap as A
 from axil_studio.core import regmap_xlsx
+from axil_studio.core.model import hex32
+from axil_studio.dialogs import size_text
 from axil_studio.i18n import tr
 from axil_studio.tools.address_map import BRIDGE, AddressMapPage
 from axil_studio.tools.base import ToolPage
@@ -28,6 +36,7 @@ from axil_studio.tools.interconnect import InterconnectPage
 
 VIEWS = ("map", "system", "pins")
 MODES = (("auto", tr("Auto")), ("xbar", tr("Crossbar")), ("direct", tr("Direct")))
+NODE = Qt.ItemDataRole.UserRole          # ("bus", name) | ("inst", name) | ("master", bus, index)
 
 
 class _AddressMap(AddressMapPage):
@@ -68,6 +77,26 @@ class _Interconnect(InterconnectPage):
             self.owner.sync()
 
 
+def role_of(inst):
+    return "bridge" if inst.bridge else "ext" if inst.external else "ip"
+
+
+def dot(role, size=10):
+    """A small square in a block role's colour (the same as in the diagram)."""
+    t = theme.manager().tokens
+    _, border, _ = theme.block_colors(role, t)
+    pm = QPixmap(size * 2, size * 2)
+    pm.setDevicePixelRatio(2)
+    pm.fill(Qt.GlobalColor.transparent)
+    p = QPainter(pm)
+    p.setRenderHint(QPainter.RenderHint.Antialiasing)
+    p.setPen(Qt.PenStyle.NoPen)
+    p.setBrush(QColor(border))
+    p.drawRoundedRect(QRectF(0.5, 0.5, size - 1, size - 1), 2.5, 2.5)
+    p.end()
+    return QIcon(pm)
+
+
 class RoleLegend(QWidget):
     """One swatch per block role, in the diagram's colours."""
 
@@ -104,28 +133,21 @@ class SystemBuilderPage(ToolPage):
     def __init__(self, ctx, parent=None):
         super().__init__(ctx, parent)
         self._syncing = False
+        self.node = ("bus", "")
         self.am = _AddressMap(ctx, self)
         self.ic = _Interconnect(ctx, self)
         for page in (self.am, self.ic):
             page.hide()
         am, ic = self.am, self.ic
+        am.regs_btn = QPushButton()               # the address map's own button state is not shown
+        ic.view_cb.hide()                         # the view tabs choose system / pins
 
-        # ---- top bar: one set of commands
+        # ---- top bar: only what concerns the whole system
         bar = self.header
-        bar.add(tr("Add slave from IP Library…"), "plus", am.add_ip,
-                tr("Pick an IP in the IP Library and add it to the selected bus (an IP can be added several times: <IP>_0, <IP>_1 …)"))
-        bar.add(tr("Add external slave…"), "plus", am.add_external,
-                tr("Add a slave that has no register map in the project (e.g. a memory, a ready-made IP)"))
-        bar.add(tr("Add {0}…").format(BRIDGE), "plus", am.add_bridge,
-                tr("Add a sub-bus with its own interconnect behind it"))
-        bar.add(tr("Add master"), "plus", ic.add_master, tr("New master on the selected bus"))
-        bar.sep()
-        am.regs_btn = bar.add(tr("Edit register map"), "regmap", am.edit_regs,
-                              tr("Open the selected IP's register map in the Register Map Editor"))
-        bar.sep()
-        bar.add(tr("Import (.xbar.json)…"), "folder", ic.import_xbar,
-                tr("Take the selected interconnect's settings from an .xbar.json file (settings are kept in the project)"))
-        self.export_btn = bar.add(tr("Export"), "save", None, tr("Excel, C header, assembler include, .xbar.json, diagram"))
+        bar.add_right(ui.button(tr("Import…"), "folder", "ghost", ic.import_xbar,
+                                tr("Take the selected interconnect's settings from an .xbar.json file (settings are kept in the project)")))
+        self.export_btn = bar.add_right(ui.button(tr("Export"), "save", "ghost", None,
+                                                  tr("Excel, C header, assembler include, .xbar.json, diagram")))
         em = QMenu(self.export_btn)
         a = em.addAction(tr("Export to Excel…"), am.export_xlsx)
         a.setEnabled(regmap_xlsx.available())
@@ -143,26 +165,65 @@ class SystemBuilderPage(ToolPage):
 
         split = QSplitter(Qt.Orientation.Horizontal)
         split.setChildrenCollapsible(False)
+        split.addWidget(self._build_left())
+        split.addWidget(self._build_centre())
+        split.addWidget(self._build_right())
+        split.setStretchFactor(0, 0)
+        split.setStretchFactor(1, 1)
+        split.setStretchFactor(2, 0)
+        split.setSizes([320, 760, 400])
+        self.body.addWidget(split, 1)
 
-        # ---- left: buses, address-map defaults, legend
-        left = ui.Card(margins=14, spacing=8)
-        left.lay.addWidget(ui.section(tr("BUSES"), tr("The top bus and every subsystem. A bus is a crossbar only where it needs one (more than one master or slave), unless its connection says otherwise.")))
-        ic.level_tree.setMaximumHeight(16777215)
-        ic.level_tree.setMinimumHeight(150)
-        left.lay.addWidget(ic.level_tree, 2)
-        left.lay.addWidget(ui.Divider())
-        left.lay.addWidget(ui.section(tr("START ADDRESS"), tr("Automatic slaves are placed from this address, in list order, aligned to their windows (inside a subsystem: after its own window). A typed address is locked; the lock next to an address locks it or makes it automatic again.")))
-        left.lay.addWidget(am.start_ed)
-        left.lay.addWidget(ui.section(tr("DEFAULT WINDOW"), tr("Every slave without a hand-set size gets this window (larger when its IP needs more). A size chosen in the Size column, or its lock, keeps that slave's size.")))
-        left.lay.addWidget(am.window_cb)
+        self.issues = ui.IssueList(tr("No errors"))
+        am.tree.itemSelectionChanged.connect(self._map_selected)
+        ic.system.instClicked.connect(lambda n: self.select_node(("inst", n), "diagram"))
+        ic.system.levelClicked.connect(lambda n: self.select_node(("bus", n), "diagram"))
+        self.sync()
+
+    # ================================================================ layout
+    def _build_left(self):
+        left = ui.Card(margins=12, spacing=8)
+        head = QHBoxLayout()
+        head.addWidget(ui.label(tr("SYSTEM"), "section"))
+        self.count_lbl = ui.label("", "muted")
+        head.addWidget(self.count_lbl)
+        head.addStretch(1)
+        self.add_btn = ui.button(tr("Add"), "plus", "ghost", None,
+                                 tr("Add a slave, a subsystem or a master to the selected bus"))
+        self.add_menu = QMenu(self.add_btn)
+        self.add_menu.aboutToShow.connect(lambda: self._fill_add_menu(self.add_menu, True))
+        self.add_btn.setMenu(self.add_menu)
+        head.addWidget(self.add_btn)
+        left.lay.addLayout(head)
+        self.search = QLineEdit()
+        self.search.setPlaceholderText(tr("Search name or address…"))
+        self.search.setClearButtonEnabled(True)
+        self.search.textChanged.connect(self._filter)
+        left.lay.addWidget(self.search)
+        self.tree = QTreeWidget()
+        self.tree.setObjectName("SystemTree")
+        self.tree.setHeaderHidden(True)
+        self.tree.setColumnCount(3)
+        self.tree.setIndentation(14)
+        self.tree.setUniformRowHeights(True)
+        h = self.tree.header()
+        h.setStretchLastSection(False)
+        h.setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
+        h.setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
+        h.setSectionResizeMode(2, QHeaderView.ResizeMode.ResizeToContents)
+        self.tree.currentItemChanged.connect(self._tree_selected)
+        self.tree.itemDoubleClicked.connect(self._tree_activated)
+        self.tree.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+        self.tree.customContextMenuRequested.connect(self._tree_menu)
+        left.lay.addWidget(self.tree, 1)
         left.lay.addWidget(ui.Divider())
         self.legend = RoleLegend()
         left.lay.addWidget(self.legend)
-        left.lay.addStretch(1)
-        left.setMinimumWidth(250)
-        split.addWidget(left)
+        left.setMinimumWidth(300)
+        return left
 
-        # ---- centre: address map / diagram / pins
+    def _build_centre(self):
+        am, ic = self.am, self.ic
         centre = ui.Card(margins=0, spacing=0)
         self.views = QTabBar()
         self.views.setDrawBase(False)
@@ -186,9 +247,6 @@ class SystemBuilderPage(ToolPage):
         ml.addWidget(am.tree, 1)
         srow = QHBoxLayout()
         srow.setSpacing(4)
-        srow.addWidget(ui.button(tr("Add slave from IP Library…"), "plus", "ghost", am.add_ip))
-        srow.addWidget(ui.button(tr("Add external slave…"), "plus", "ghost", am.add_external))
-        srow.addWidget(ui.button(tr("Add {0}…").format(BRIDGE), "plus", "ghost", am.add_bridge))
         srow.addStretch(1)
         srow.addWidget(ui.button(tr("Sort by address"), None, "ghost", am.sort_slaves,
                                  tr("Order every bus (port numbers) by address")))
@@ -196,16 +254,40 @@ class SystemBuilderPage(ToolPage):
         srow.addWidget(ui.button("↓", None, "ghost", lambda: am.move(1), tr("Move down in the bus")))
         ml.addLayout(srow)
         self.stack.addWidget(mp)
-        ic.view_cb.hide()                       # the view tabs choose system / pins
         self.stack.addWidget(ic.dia_tab)
         centre.lay.addWidget(self.stack, 1)
         self.views.currentChanged.connect(self._view_changed)
-        split.addWidget(centre)
+        return centre
 
-        # ---- right: the selected bus
-        right = ui.Card(margins=14, spacing=8)
-        right.lay.addWidget(ic.level_title)
-        right.lay.addWidget(ui.section(tr("CONNECTION"), tr("Auto: a crossbar only when the bus has more than one master or slave; with one of each the master is wired straight to the slave. Crossbar: always a crossbar (address decoding with decode errors, room for more ports). Direct: no crossbar; only with one master and one slave.")))
+    def _build_right(self):
+        am, ic = self.am, self.ic
+        self.inspector = QStackedWidget()
+
+        # ---- a bus: the top bus or a subsystem
+        bus = QWidget()
+        bl = QVBoxLayout(bus)
+        bl.setContentsMargins(14, 12, 14, 12)
+        bl.setSpacing(8)
+        self.bus_title, self.bus_chip, self.bus_sub = self._head(bl)
+        bl.addWidget(ui.label(tr("ADDRESS"), "section"))
+        self.top_addr = QWidget()                 # the top bus: where automatic addresses start
+        tf = QFormLayout(self.top_addr)
+        tf.setContentsMargins(0, 0, 0, 0)
+        tf.setHorizontalSpacing(12)
+        tf.addRow(tr("Start address"), am.start_ed)
+        tf.addRow(tr("Default window"), am.window_cb)
+        bl.addWidget(self.top_addr)
+        self.sub_addr = QWidget()                 # a subsystem: its window on the upper bus
+        sf = QHBoxLayout(self.sub_addr)
+        sf.setContentsMargins(0, 0, 0, 0)
+        self.sub_addr_lbl = ui.label("", None, wrap=True)
+        self.sub_addr_lbl.setProperty("mono", "true")
+        sf.addWidget(self.sub_addr_lbl, 1)
+        sf.addWidget(ui.button(tr("Edit…"), "edit", "ghost", lambda: am.edit_slave(self._bus()),
+                               tr("Name, type, base, own window and size of the subsystem")))
+        bl.addWidget(self.sub_addr)
+        bl.addWidget(ui.Divider())
+        bl.addWidget(ui.section(tr("CONNECTION"), tr("Auto: a crossbar only when the bus has more than one master or slave; with one of each the master is wired straight to the slave. Crossbar: always a crossbar (address decoding with decode errors, room for more ports). Direct: no crossbar; only with one master and one slave.")))
         mrow = QHBoxLayout()
         mrow.setSpacing(0)
         self.mode_group = QButtonGroup(self)
@@ -219,43 +301,106 @@ class SystemBuilderPage(ToolPage):
             self.mode_btns[key] = b
             mrow.addWidget(b, 1)
         self.mode_group.idClicked.connect(lambda k: self.set_connection(MODES[k][0]))
-        right.lay.addLayout(mrow)
+        bl.addLayout(mrow)
         self.conn_note = ui.label("", "muted", wrap=True)
-        right.lay.addWidget(self.conn_note)
+        bl.addWidget(self.conn_note)
         form = QFormLayout()
         form.setHorizontalSpacing(12)
         form.setVerticalSpacing(8)
         form.addRow(tr("Module name"), ic.module_ed)
         form.addRow("Wrapper", ic.style_cb)
-        right.lay.addLayout(form)
-        right.lay.addWidget(ui.Divider())
+        bl.addLayout(form)
+        bl.addWidget(ui.Divider())
         mh = QHBoxLayout()
         mh.addWidget(ui.label(tr("MASTERS"), "section"))
         mh.addStretch(1)
         mh.addWidget(ui.button(tr("Add master"), "plus", "ghost", ic.add_master, tr("New master on this bus")))
-        right.lay.addLayout(mh)
-        right.lay.addWidget(ic.master_tbl)
-        right.lay.addWidget(ic.master_note)
-        right.lay.addWidget(ui.Divider())
-        right.lay.addWidget(ui.label(tr("SLAVE PORTS"), "section"))
-        right.lay.addWidget(ic.slave_note)
-        right.lay.addWidget(ic.slave_tbl, 1)
-        right.setMinimumWidth(330)
-        split.addWidget(right)
+        bl.addLayout(mh)
+        ic.master_tbl.setMinimumHeight(90)
+        bl.addWidget(ic.master_tbl)
+        bl.addWidget(ui.Divider())
+        sh = QHBoxLayout()
+        sh.addWidget(ui.label(tr("SLAVE PORTS"), "section"))
+        sh.addStretch(1)
+        self.add_slave_btn = ui.button(tr("Add slave"), "plus", "ghost", None,
+                                       tr("Add a slave or a subsystem to this bus"))
+        self.slave_menu = QMenu(self.add_slave_btn)
+        self.slave_menu.aboutToShow.connect(lambda: self._fill_add_menu(self.slave_menu, False))
+        self.add_slave_btn.setMenu(self.slave_menu)
+        sh.addWidget(self.add_slave_btn)
+        bl.addLayout(sh)
+        bl.addWidget(ic.slave_note)
+        ic.slave_tbl.setMinimumHeight(110)
+        bl.addWidget(ic.slave_tbl, 1)
+        self.inspector.addWidget(self._scroll(bus))
 
-        split.setStretchFactor(0, 0)
-        split.setStretchFactor(1, 1)
-        split.setStretchFactor(2, 0)
-        split.setSizes([270, 820, 370])
-        self.body.addWidget(split, 1)
+        # ---- a slave: an IP instance or an external slave
+        sl = QWidget()
+        ll = QVBoxLayout(sl)
+        ll.setContentsMargins(14, 12, 14, 12)
+        ll.setSpacing(8)
+        self.sl_title, self.sl_chip, self.sl_sub = self._head(ll)
+        ll.addWidget(ui.label(tr("ADDRESS"), "section"))
+        af = QFormLayout()
+        af.setHorizontalSpacing(12)
+        self.sl_base, self.sl_size, self.sl_end = (ui.label("", None) for _ in range(3))
+        for w in (self.sl_base, self.sl_size, self.sl_end):
+            w.setProperty("mono", "true")
+            w.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        af.addRow(tr("Base"), self.sl_base)
+        af.addRow(tr("Size"), self.sl_size)
+        af.addRow(tr("End"), self.sl_end)
+        ll.addLayout(af)
+        arow = QHBoxLayout()
+        arow.addWidget(ui.button(tr("Edit address…"), "edit", "ghost", lambda: am.edit_slave(self._inst())))
+        self.sl_lock = ui.button("", None, "ghost", lambda: self._inst() and am._toggle_lock(self._inst()))
+        arow.addWidget(self.sl_lock)
+        arow.addStretch(1)
+        ll.addLayout(arow)
+        ll.addWidget(ui.Divider())
+        ll.addWidget(ui.label(tr("CONNECTION"), "section"))
+        self.sl_conn = ui.label("", None, wrap=True)
+        ll.addWidget(self.sl_conn)
+        ll.addWidget(ui.Divider())
+        ll.addWidget(ui.label(tr("OPEN IN"), "section"))
+        self.sl_regs = ui.button(tr("Register Map Editor"), "regmap", "ghost", am.edit_regs,
+                                 tr("Open the selected IP's register map in the Register Map Editor"))
+        ll.addWidget(self.sl_regs)
+        self.sl_hdl = ui.button(tr("HDL Generator"), "generator", "ghost", self._open_hdl,
+                                tr("The block of this instance in the HDL Generator"))
+        ll.addWidget(self.sl_hdl)
+        ll.addStretch(1)
+        ll.addWidget(ui.button(tr("Remove from the address map"), "trash", "danger",
+                               lambda: am.delete_slave(self._inst())))
+        self.inspector.addWidget(self._scroll(sl))
 
-        self.issues = ui.IssueList(tr("No errors"))
-        # keep the address tree, the bus list and the diagram on the same selection
-        am.tree.itemSelectionChanged.connect(self._tree_selected)
-        ic.level_tree.currentItemChanged.connect(lambda *_: self._bus_selected())
-        ic.system.instClicked.connect(self.am.select_instance)
-        ic.system.levelClicked.connect(lambda n: n and self.am.select_instance(n))
-        self.sync()
+        right = ui.Card(margins=0, spacing=0)
+        right.lay.addWidget(self.inspector)
+        right.setMinimumWidth(380)
+        return right
+
+    @staticmethod
+    def _head(lay):
+        row = QHBoxLayout()
+        title = ui.label("", "cardTitle")
+        chip = ui.label("", "pill")
+        row.addWidget(title)
+        row.addWidget(chip)
+        row.addStretch(1)
+        lay.addLayout(row)
+        sub = ui.label("", "muted", wrap=True)
+        lay.addWidget(sub)
+        return title, chip, sub
+
+    @staticmethod
+    def _scroll(w):
+        s = QScrollArea()
+        s.setWidget(w)
+        s.setWidgetResizable(True)
+        s.setFrameShape(QFrame.Shape.NoFrame)
+        s.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        w.setMinimumWidth(0)
+        return s
 
     # ================================================================ menus
     def build_menus(self, menubar):
@@ -283,6 +428,39 @@ class SystemBuilderPage(ToolPage):
             a.triggered.connect(slot)
             m.addAction(a)
 
+    def _where(self):
+        b = self._bus()
+        return tr(" (into {0})").format(b.name) if b is not None else tr(" (top bus)")
+
+    def _fill_add_menu(self, m, with_master):
+        """The Add menus: into the selected bus (the left panel's also offers a master)."""
+        am, where = self.am, self._where()
+        m.clear()
+        m.addAction(tr("Slave from IP Library…") + where, am.add_ip)
+        m.addAction(tr("External slave…") + where, am.add_external)
+        m.addAction(BRIDGE + "…" + where, am.add_bridge)
+        if with_master:
+            m.addSeparator()
+            m.addAction(tr("Master") + where, self.ic.add_master)
+
+    def _tree_menu(self, pos):
+        it = self.tree.itemAt(pos)
+        if it is not None:
+            self.tree.setCurrentItem(it)
+        node = it.data(0, NODE) if it is not None else ("bus", "")
+        if node[0] == "master":
+            i = node[2]
+            fixed = 0 if not node[1] else 1
+            m = QMenu(self)
+            m.addAction(tr("Rename master"), lambda: self.ic.rename_master(i)).setEnabled(i >= fixed)
+            m.addAction(tr("Delete master"), lambda: self.ic.delete_master(i)).setEnabled(i >= fixed)
+        else:
+            inst = self._inst() if node[0] == "inst" else None
+            m = self.am.entry_menu(inst, self)
+            if inst is None or inst.bridge:
+                m.addAction(tr("Add master") + self._where(), self.ic.add_master)
+        m.exec(self.tree.viewport().mapToGlobal(pos))
+
     # ================================================================ other tools
     def open_tool(self, tool_id):
         if tool_id in ("addrmap", "interconnect", self.tool_id):
@@ -293,54 +471,94 @@ class SystemBuilderPage(ToolPage):
         """Show an entry of the address map (used by every tool that edits an address)."""
         self.show_view("map")
         if name:
-            self.am.select_instance(name)
+            self.select_node(("inst", name))
 
     def select_level(self, name):
-        """Select a bus ("" = the top bus); a subsystem's row is selected in the address tree too."""
-        self.ic.select_level(name)
-        self._bus_selected()
+        """Select a bus ("" = the top bus)."""
+        self.select_node(("bus", name or ""))
 
     def show_view(self, view):
         self.views.setCurrentIndex(VIEWS.index(view))
+
+    def _open_hdl(self):
+        inst = self._inst()
+        w = self.open_tool("hdlgen")
+        if w is not None and inst is not None and hasattr(w, "page"):
+            w.page.select(inst.name)
 
     @property
     def proj(self):
         return self.ctx.project
 
     # ================================================================ selection
+    def _inst(self):
+        if self.node[0] != "inst":
+            return None
+        return self.proj.get_instance(self.node[1])
+
+    def _bus(self):
+        """The bus the selection belongs to (None = the top bus)."""
+        if self.node[0] == "inst":
+            inst = self._inst()
+            if inst is None:
+                return None
+            return inst if inst.bridge else self.proj.parent_of(inst)
+        name = self.node[1]
+        b = self.proj.get_instance(name) if name else None
+        return b if b is not None and b.bridge else None
+
+    def select_node(self, node, source=None):
+        if self._syncing:
+            return
+        self._syncing = True
+        try:
+            if node[0] == "inst" and self.proj.get_instance(node[1]) is None:
+                node = ("bus", "")
+            self.node = node
+            b = self._bus()
+            name = b.name if b is not None else ""
+            if source != "map":
+                inst = self._inst()
+                if inst is not None:
+                    self.am.select_instance(inst.name)
+                elif b is not None:
+                    self.am.select_instance(b.name)
+                else:
+                    self.am.tree.setCurrentItem(None)
+                    self.am.tree.clearSelection()
+            if self.ic.level_name != name:
+                self.ic.select_level(name)          # redraws; sync() follows
+            else:
+                self.sync()
+            if node[0] == "master":
+                self.ic.master_tbl.selectRow(node[2])
+        finally:
+            self._syncing = False
+
+    def _tree_selected(self, cur, _prev):
+        if cur is not None and not self._syncing:
+            self.select_node(cur.data(0, NODE), "tree")
+
+    def _tree_activated(self, item, _col):
+        node = item.data(0, NODE)
+        if node[0] == "inst":
+            self.am.edit_slave(self._inst())
+        elif node[0] == "master":
+            self.ic.rename_master(node[2])
+
+    def _map_selected(self):
+        if self._syncing or self.am._loading:
+            return
+        inst = self.am._sel_inst()
+        if inst is not None:
+            self.select_node(("inst", inst.name), "map")
+
     def _view_changed(self, k):
         if k == 0:
             self.stack.setCurrentIndex(0)
             return
         self.stack.setCurrentIndex(1)
         self.ic.view_cb.setCurrentIndex(0 if k == 1 else 1)
-
-    def _tree_selected(self):
-        if self._syncing or self.am._loading:
-            return
-        inst = self.am._sel_inst()
-        if inst is None:
-            return
-        bus = inst if inst.bridge else self.proj.parent_of(inst)
-        name = bus.name if bus is not None else ""
-        if name != self.ic.level_name:
-            self._syncing = True
-            try:
-                self.ic.select_level(name)
-            finally:
-                self._syncing = False
-
-    def _bus_selected(self):
-        if self._syncing or self.ic._loading:
-            return
-        name = self.ic.level_name
-        cur = self.am._sel_inst()
-        if name and (cur is None or cur.name != name):
-            self._syncing = True
-            try:
-                self.am.select_instance(name)
-            finally:
-                self._syncing = False
 
     # ================================================================ connection
     def set_connection(self, mode):
@@ -361,21 +579,121 @@ class SystemBuilderPage(ToolPage):
             b.xbar = x or None
         self.ic._after_change()
 
-    def sync(self):
-        """After either half redrew: connection buttons, combined problems."""
-        if not hasattr(self, "mode_btns"):
-            return
+    # ================================================================ redraw
+    def _fill_tree(self):
         proj = self.proj
-        b = self.ic.level
+        t = theme.manager().tokens
+        mono = theme.mono_font()
+        xcol, dcol, muted = QColor(theme.block_colors("xbar", t)[1]), QColor(t["ok_t"]), QColor(t["muted"])
+        self.tree.blockSignals(True)
+        self.tree.clear()
+        found = {}
+
+        def chip(it, bridge):
+            if A.has_xbar(proj, bridge):
+                it.setText(1, "xbar")
+                it.setForeground(1, xcol)
+                it.setToolTip(1, tr("Crossbar {0}").format(A.xbar_module(proj, bridge)))
+            else:
+                it.setText(1, tr("direct"))
+                it.setForeground(1, dcol)
+                it.setToolTip(1, tr("One master and one slave: wired straight, no crossbar"))
+            f = it.font(1)
+            f.setBold(True)
+            it.setFont(1, f)
+
+        def masters(parent, bridge):
+            ms = A.xbar_masters(proj, bridge)
+            bus = bridge.name if bridge else ""
+            for i in range(0 if bridge is None else 1, len(ms)):
+                it = QTreeWidgetItem([ms[i].name, "", f"M{i}"])
+                it.setIcon(0, dot("master"))
+                it.setData(0, NODE, ("master", bus, i))
+                it.setForeground(2, muted)
+                it.setFont(2, mono)
+                it.setToolTip(0, tr("MASTER{0} · {1}").format(i, A.level_name(proj, bridge)))
+                parent.addChild(it)
+                found[("master", bus, i)] = it
+
+        def level(parent, bridge):
+            for inst in proj.level(bridge):
+                it = QTreeWidgetItem([inst.name, "", hex32(inst.base)])
+                it.setIcon(0, dot(role_of(inst)))
+                it.setData(0, NODE, ("inst", inst.name))
+                it.setFont(2, mono)
+                it.setForeground(2, muted)
+                parent.addChild(it)
+                found[("inst", inst.name)] = it
+                if inst.bridge:
+                    f = it.font(0)
+                    f.setBold(True)
+                    it.setFont(0, f)
+                    chip(it, inst)
+                    masters(it, inst)
+                    level(it, inst)
+                it.setExpanded(True)
+
+        top = QTreeWidgetItem([tr("Top bus"), "", ""])
+        f = top.font(0)
+        f.setBold(True)
+        top.setFont(0, f)
+        top.setData(0, NODE, ("bus", ""))
+        chip(top, None)
+        self.tree.addTopLevelItem(top)
+        found[("bus", "")] = top
+        masters(top, None)
+        level(top, None)
+        top.setExpanded(True)
+        node = self.node
+        if node[0] == "bus" and node[1]:
+            node = ("inst", node[1])
+        self.tree.setCurrentItem(found.get(node) or top)
+        self.tree.blockSignals(False)
+        self._filter(self.search.text())
+        n = len(proj.all_instances()) + len(A.xbar_masters(proj, None))
+        self.count_lbl.setText(tr("{0} blocks · {1} buses").format(n, len(A.levels(proj))))
+
+    def _filter(self, text):
+        text = text.strip().lower()
+
+        def walk(it):
+            hit = not text or any(text in it.text(c).lower() for c in (0, 2))
+            child = False
+            for k in range(it.childCount()):
+                child = walk(it.child(k)) or child
+            it.setHidden(not (hit or child))
+            return hit or child
+        for k in range(self.tree.topLevelItemCount()):
+            walk(self.tree.topLevelItem(k))
+
+    def _show_bus(self):
+        proj = self.proj
+        b = self._bus()
+        xbar = A.has_xbar(proj, b)
+        self.bus_title.setText(A.level_name(proj, b))
+        self.bus_chip.setText(tr("crossbar") if xbar else tr("direct"))
+        self.bus_chip.setProperty("state", "accent" if xbar else "ok")
+        theme.repolish(self.bus_chip)
+        nm, ns = len(A.xbar_masters(proj, b)), len(proj.level(b))
+        if b is None:
+            self.bus_sub.setText(tr("{0} masters · {1} slaves · {2}").format(
+                nm, ns, A.xbar_module(proj, None) if xbar else tr("no crossbar")))
+        else:
+            kind = tr("Command sequencer (cmd_seq)") if b.sequencer else BRIDGE
+            self.bus_sub.setText(tr("{0} · slave of {1} · {2} masters · {3} slaves").format(
+                kind, A.level_name(proj, proj.parent_of(b)), nm, ns))
+            w = A.window_of(proj, b)
+            self.sub_addr_lbl.setText(f"{hex32(b.base)} – {hex32(b.base + w - 1)}  ·  {size_text(w)}"
+                                      + (tr("\nown window {0}").format(size_text(b.self_window)) if b.self_window else ""))
+        self.top_addr.setVisible(b is None)
+        self.sub_addr.setVisible(b is not None)
         mode = A.connect_mode(proj, b)
         needs = A.needs_xbar(proj, b)
-        xbar = A.has_xbar(proj, b)
         self.mode_btns[mode].setChecked(True)
         self.mode_btns["direct"].setEnabled(not needs or mode == "direct")
         self.mode_btns["direct"].setToolTip("" if not needs else tr("A direct link needs one master and one slave"))
         items = proj.level(b)
         slave = items[0].name if items else "—"
-        nm = len(A.xbar_masters(proj, b))
         if mode == "direct" and needs:
             text = tr("Direct is not possible: {0} masters and {1} slaves. Choose Auto or Crossbar.").format(nm, len(items))
         elif not items:
@@ -388,6 +706,53 @@ class SystemBuilderPage(ToolPage):
             text = (tr("{0}one master and one slave: the master is wired straight to {1}, no crossbar is generated. Nothing decodes addresses then: an access outside {1}'s window still reaches {1} instead of a decode error; choose Crossbar for that check.")
                     .format(tr("Auto: ") if mode == "auto" else "", slave))
         self.conn_note.setText(text)
+
+    def _show_slave(self, inst):
+        proj = self.proj
+        ip = proj.get_ip(inst.ip) if inst.ip else None
+        self.sl_title.setText(inst.name)
+        if inst.external:
+            self.sl_chip.setText(tr("external"))
+            self.sl_sub.setText(tr("External slave · {0} used").format(size_text(inst.span)))
+        else:
+            self.sl_chip.setText(ip.version if ip is not None and ip.version else "IP")
+            self.sl_sub.setText(tr("Slave IP · {0} · {1} registers").format(inst.ip, len(ip.registers)) if ip is not None
+                                else tr("{0} (not in the project)").format(inst.ip))
+        self.sl_chip.setProperty("state", "accent")
+        theme.repolish(self.sl_chip)
+        w = A.window_of(proj, inst)
+        self.sl_base.setText(hex32(inst.base) + "   " + (tr("fixed") if inst.fixed else tr("automatic")))
+        self.sl_size.setText(size_text(w) + ("" if inst.window else "   " + tr("default")))
+        self.sl_end.setText(hex32(inst.base + w - 1))
+        self.sl_lock.setText(tr("Make the address automatic") if inst.fixed else tr("Lock the address"))
+        parent = proj.parent_of(inst)
+        j = proj.level(parent).index(inst)
+        if A.has_xbar(proj, parent):
+            ms = ", ".join(f"M{i} {m.name}" for i, m in enumerate(A.xbar_masters(proj, parent)))
+            self.sl_conn.setText(tr("Port S{0} of the {1} crossbar ({2}) · reached by {3}").format(
+                j, A.level_name(proj, parent), A.xbar_module(proj, parent), ms))
+        else:
+            m = A.xbar_masters(proj, parent)
+            self.sl_conn.setText(tr("Direct link: {0} is wired straight to it (no crossbar on {1})").format(
+                m[0].name if m else "—", A.level_name(proj, parent)))
+        self.sl_regs.setEnabled(ip is not None)
+        self.sl_hdl.setEnabled(not inst.external)
+
+    def sync(self):
+        """After either half redrew: the system tree, the inspector, the problems."""
+        if not hasattr(self, "inspector"):
+            return
+        proj = self.proj
+        if self.node[0] == "inst" and proj.get_instance(self.node[1]) is None:
+            self.node = ("bus", "")
+        self._fill_tree()
+        inst = self._inst()
+        if inst is not None and not inst.bridge:
+            self._show_slave(inst)
+            self.inspector.setCurrentIndex(1)
+        else:
+            self._show_bus()
+            self.inspector.setCurrentIndex(0)
         errs = self.ic.all_errors() if proj.instances else [
             tr("Address map is empty: add a slave from the IP Library, an external slave or a subsystem.")]
         if not errs:
@@ -402,8 +767,10 @@ class SystemBuilderPage(ToolPage):
         self.sync()
 
     def on_project_replaced(self):
+        self.node = ("bus", "")
         self.sync()
 
     def on_theme(self):
         self.issues.retint()
         self.legend.update()
+        self.sync()

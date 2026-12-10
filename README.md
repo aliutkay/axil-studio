@@ -186,10 +186,14 @@ RW/W1C için ikisi de. HDL ve C yorumlarına açıklamanın yalnızca ilk satır
 
 Eski **Address Map Editor** ile **Interconnect Configurator** tek araçta birleşti (eski bağlantılar da bunu açar).
 
-- **Düzen**: solda **Bus'lar** (üst bus ve her alt sistem; crossbar ise `nM · nS`, değilse *(direct)*), başlangıç
-  adresi, varsayılan pencere ve renk açıklaması. Ortada aynı sistemin üç görünümü: **Adres haritası** (şerit ve
-  düzenlenebilir adres ağacı), **Diyagram** (tüm sistem), **Pinler** (seçili bus'ın crossbar'ı, üretilen HDL'in
-  pinleriyle). Sağda seçili bus: **Bağlantı**, modül adı, wrapper stili, master'lar ve slave portları.
+- **Düzen**: solda **Sistem** ağacı: üst bus, master'ları, her alt sistem (crossbar ise `xbar`, değilse `direct`
+  etiketiyle) kendi master'ları ve slave'leriyle, her satırda rol rengi ve adres. Üstünde arama (ad ya da adres),
+  altında renk açıklaması. Ortada aynı sistemin üç görünümü: **Adres haritası** (şerit ve düzenlenebilir adres
+  ağacı), **Diyagram** (tüm sistem), **Pinler** (seçili bus'ın crossbar'ı, üretilen HDL'in pinleriyle). Sağdaki
+  panel seçime göre değişir: bir **bus** seçiliyse adresi (üst bus için başlangıç adresi ve varsayılan pencere, alt
+  sistem için penceresi), **Bağlantı**, modül adı, wrapper stili, master'lar ve slave portları; bir **slave**
+  seçiliyse adresi (taban / boyut / bitiş, kilit), nasıl bağlandığı (hangi crossbar'ın hangi portu ya da direkt
+  bağlantı) ve *Register Map Editor* / *HDL Generator*'da açma kısayolları.
 - Seçim her yerde aynıdır: ağaçta bir slave seçilince onun bus'ı, bir alt sistem seçilince kendi bus'ı seçilir;
   bus listesinde ya da diyagramda seçilen alt sistem ağaçta da seçilir.
 - **Bağlantı** (her bus için ayrı): **Auto** (varsayılan) bus'ta birden fazla master ya da slave varsa crossbar
@@ -198,9 +202,12 @@ Eski **Address Map Editor** ile **Interconnect Configurator** tek araçta birle�
   (adres çözülür, pencere dışı erişim decode hatası alır, sonradan port eklemeye yer). **Direct** yalnızca bir
   master ve bir slave ile seçilebilir. Direkt bağlantıda adres çözülmez: slave'in penceresi dışındaki bir erişim de
   o slave'e gider. Ayar üst bus için projenin `interconnect.connect`, alt sistem için `xbar.connect` alanında saklanır.
-- Üst çubuk: *IP Kütüphanesinden slave ekle…*, *Harici slave ekle…*, *Alt sistem ekle…*, *Master ekle*, *Register
-  haritasını düzenle*, *İçe aktar (.xbar.json)…*, **Dışa aktar** menüsü (Excel, C header, assembler include,
-  .xbar.json, diyagram PDF / draw.io) ve **HDL'i göster**.
+- **Üst çubuk** yalnızca tüm sistemi ilgilendirenleri taşır: *İçe aktar…*, **Dışa aktar** menüsü (Excel, C header,
+  assembler include, .xbar.json, diyagram PDF / draw.io) ve **HDL'i göster**.
+- **Ekleme ve düzenleme** ilgili yerdedir: Sistem panelindeki **Ekle** menüsü seçili bus'a slave (IP Kütüphanesinden
+  ya da harici), alt sistem veya master ekler; sağ panelde *Master ekle* ve *Slave ekle*; ağaçta sağ tık o girişin
+  komutlarını (düzenle, register haritası, HDL bloğu, kilit, taşı, kaldır) açar; çift tık düzenler. Hepsi
+  **System** menüsünde de var.
 
 ### Adres haritası
 

@@ -34,6 +34,7 @@ def test_connection_mode_core(tmp_path):
 
 
 def test_page(qapp, no_dialogs):
+    from PySide6.QtWidgets import QPushButton
     from axil_studio import hub
     from axil_studio.project import ProjectContext
     from axil_studio.tools import TOOLS_BY_ID, resolve
@@ -58,9 +59,30 @@ def test_page(qapp, no_dialogs):
     # selection follows: a slave selects its bus, a bus selects its subsystem row
     page.am.select_instance("UART1")
     assert page.ic.level_name == "SEQ_UART"
+    assert page.node == ("inst", "UART1") and page.inspector.currentIndex() == 1
+    assert "SEQ_UART" in page.sl_conn.text()
+    assert page.tree.currentItem().text(0) == "UART1"
+    page.select_level("SEQ_UART")
+    assert page.inspector.currentIndex() == 0
     assert not page.mode_btns["direct"].isEnabled()          # two slaves need a crossbar
     page.select_level("SEQ_GPIO")
     assert page.am._sel_inst().name == "SEQ_GPIO"
+    # the top bar holds no add / edit commands: those are in the System panel's Add menu
+    texts = {b.text() for b in page.header.findChildren(QPushButton)}
+    assert not any(t.startswith("Add") or "register map" in t for t in texts)
+    page._fill_add_menu(page.add_menu, True)
+    acts = [a.text() for a in page.add_menu.actions() if a.text()]
+    assert len(acts) == 4 and all("SEQ_GPIO" in a for a in acts)
+    page.search.setText("uart2")
+    shown = []
+    def walk(it):
+        if not it.isHidden():
+            shown.append(it.text(0))
+        for k in range(it.childCount()):
+            walk(it.child(k))
+    walk(page.tree.topLevelItem(0))
+    assert "UART2" in shown and "GPIO" not in shown
+    page.search.clear()
     # views
     page.show_view("pins")
     assert page.stack.currentIndex() == 1 and page.ic.view_cb.currentData() == "level"
