@@ -11,6 +11,12 @@ Geliştirme aşamaları: **early-alpha → alpha → beta → release**. AXIL St
 - Her sürüm için bu dosyaya bir bölüm eklenir ve `early-alpha-<hub sürümü>` etiketi atılır.
 - early-alpha boyunca eski dosya biçimleriyle geriye dönük uyumluluk yoktur; alpha'dan itibaren sağlanır.
 
+## early-alpha 0.1.65 — Araçlarda proje bilgisi
+- Araçlar proje açmadan da açılır (soluk / kapalı değil).
+- Proje açıkken araç listesi *Araçlar · bu projede* olur; her aracın altında projedeki durumu: Register Map Editor
+  IP ve register sayısı, System Builder blok ve bağlantı sayısı, HDL Generator export edilecek dosya sayısı (sorun
+  varsa turuncu), Debug Bridge bağlı / bağlı değil.
+
 ## early-alpha 0.1.64 — Başlatıcıda açık proje
 - Başlatıcının üstünde **proje kartı**: proje yokken *Açık proje yok* (Yeni / Aç kartta, araçlar soluk ve kapalı);
   proje açıkken *AÇIK PROJE*, büyük adı, kayıt yolu, kaydedilmemiş değişiklik rozeti, **Kaydet** ve **Projeyi kapat**.

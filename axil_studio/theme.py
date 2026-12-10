@@ -201,6 +201,7 @@ QPushButton#HubRecent:hover {{ background: {hover}; }}
 #HubProjectTile {{ background: {accent_soft}; border-radius: 10px; }}
 QLabel#HubProjectName {{ font-size: 20px; font-weight: 600; }}
 QLineEdit#HubProjectEdit {{ font-size: 18px; font-weight: 600; padding: 2px 6px; }}
+QLabel#HubToolInfo {{ font-size: 12px; color: {text}; }}
 QLabel[role="hubKicker"] {{ color: {accent}; font-size: 11px; font-weight: 700; letter-spacing: 1px; }}
 
 /* ---------------------------------------------------------------- buttons */

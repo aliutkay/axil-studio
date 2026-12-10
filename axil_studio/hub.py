@@ -4,9 +4,9 @@ import argparse
 import os
 import sys
 
-from PySide6.QtCore import QCoreApplication, QObject, QSize, Qt
+from PySide6.QtCore import QCoreApplication, QObject, QSize, Qt, QTimer
 from PySide6.QtGui import QAction, QActionGroup, QKeySequence
-from PySide6.QtWidgets import (QApplication, QFileDialog, QFrame, QGraphicsOpacityEffect, QHBoxLayout, QLabel, QLineEdit,
+from PySide6.QtWidgets import (QApplication, QFileDialog, QFrame, QHBoxLayout, QLabel, QLineEdit,
                                QMainWindow, QMessageBox, QPushButton, QScrollArea, QSizePolicy,
                                QStackedWidget, QVBoxLayout, QWidget)
 
@@ -268,8 +268,19 @@ class ToolRow(_RowButton):
         name.setStyleSheet("font-size: 14px; font-weight: 500;")
         text.addWidget(name)
         text.addWidget(_passive(ui.label(tool_cls.hub_text or tool_cls.subtitle, "muted")))
+        self.info = _passive(QLabel())
+        self.info.setObjectName("HubToolInfo")
+        self.info.hide()
+        text.addWidget(self.info)
         lay.addLayout(text, 1)
         self.retint()
+
+    def set_info(self, text, state="ok"):
+        """What the tool has in the open project ("" = nothing to say); state: ok | warn | off."""
+        t = theme.manager().tokens
+        color = {"ok": t["success"], "warn": t["highlight"]}.get(state, t["muted"])
+        self.info.setText(f'<span style="color:{color}">●</span>&nbsp; {text}' if text else "")
+        self.info.setVisible(bool(text))
 
     def retint(self):
         self.tile.setPixmap(icons.pixmap(self.tool_cls.icon_name, 16, theme.manager().tokens["accent"]))
@@ -352,7 +363,7 @@ class ProjectCard(QFrame):
             self.where.setText(HomePage._short_path(ctx.path) if ctx.path else tr("Not saved yet"))
             self.where.setToolTip(ctx.path or "")
         else:
-            self.where.setText(tr("Open a project or start a new one. The tools work on the open project."))
+            self.where.setText(tr("Open a project or start a new one."))
         self.where.setProperty("role", "hubPath" if is_open else "muted")
         theme.repolish(self.where)
         for b, show in ((self.new_btn, not is_open), (self.open_btn, not is_open),
@@ -454,24 +465,72 @@ class HomePage(QWidget):
         # ---- right: the tools (IP Library opens from Start)
         right = QVBoxLayout()
         right.setSpacing(2)
-        right.addWidget(ui.label(tr("Tools"), "hubHead"))
+        self.tools_head = ui.label(tr("Tools"), "hubHead")
+        right.addWidget(self.tools_head)
         right.addSpacing(6)
         self.cards = []
         for tool in (t for t in TOOLS if t.tool_id != "library"):
             row = ToolRow(tool, lambda _=False, t=tool: hub.open_tool_window(t.tool_id))
             right.addWidget(row)
             self.cards.append(row)
-        self.tools_note = ui.label(tr("Open a project to use the tools."), "muted")
-        right.addSpacing(6)
-        right.addWidget(self.tools_note)
         right.addStretch(1)
         cols.addLayout(right, 1)
         lay.addStretch(1)
 
+        self._gens = None                 # HDL generators, found once
         self.ctx.state_changed.connect(self.refresh)
         self.ctx.replaced.connect(self.refresh)
         theme.manager().changed.connect(self.retint)
+        self._link_timer = QTimer(self)       # the Debug Bridge's link comes and goes on its own
+        self._link_timer.timeout.connect(self._refresh_link)
+        self._link_timer.start(2000)
         self.refresh()
+
+    # ---- what each tool has in the open project
+    def refresh_info(self):
+        for row in self.cards:
+            text, state = self.tool_info(row.tool_cls.tool_id) if self.ctx.is_open else ("", "off")
+            row.set_info(text, state)
+
+    def _refresh_link(self):
+        if self.ctx.is_open and self.isVisible():
+            for row in self.cards:
+                if row.tool_cls.tool_id == "debug":
+                    row.set_info(*self.tool_info("debug"))
+
+    def tool_info(self, tool_id):
+        from axil_studio.core import addrmap as A
+        proj = self.ctx.project
+        try:
+            if tool_id == "regmap":
+                n = sum(len(ip.registers) for ip in proj.ips)
+                return tr("{0} IPs · {1} registers").format(len(proj.ips), n), "ok" if proj.ips else "off"
+            if tool_id == "system":
+                blocks = len(proj.all_instances()) + len(A.xbar_masters(proj, None))
+                conns = sum(1 for b in A.levels(proj) if proj.level(b))
+                return tr("{0} blocks · {1} connections").format(blocks, conns), "ok" if proj.instances else "off"
+            if tool_id == "hdlgen":
+                from axil_studio.core import export as E
+                if self._gens is None:
+                    from axil_studio.core import generators as GN
+                    from axil_studio.interfaces.host import settings_folders
+                    libs = [lib.path for lib in self.ctx.libraries if getattr(lib, "path", None)]
+                    self._gens = GN.discover(settings_folders(), libs)[0]
+                d = os.path.dirname(os.path.abspath(self.ctx.path)) if self.ctx.path else ""
+                pl = E.plan(proj, self._gens, d)
+                text = tr("{0} files").format(len(pl.items))
+                if pl.errors:
+                    return text + " · " + tr("{0} problems").format(len(pl.errors)), "warn"
+                return text, "ok" if pl.items else "off"
+            if tool_id == "debug":
+                w = self.hub.tool_windows.get("debug")
+                link = getattr(getattr(w, "page", None), "link", None)
+                if link is not None and link.connected:
+                    return tr("Connected"), "ok"
+                return tr("Not connected"), "off"
+        except Exception:  # noqa: BLE001 - a summary line must never break the start page
+            return "", "off"
+        return "", "off"
 
     def _link(self, text, icon, slot, tip):
         b = QPushButton(text)
@@ -496,14 +555,8 @@ class HomePage(QWidget):
         self.card.refresh()
         self.other_btn.setVisible(is_open)
         self.newp_btn.setVisible(is_open)
-        for row in self.cards:
-            row.setEnabled(is_open)
-            fx = row.graphicsEffect()
-            if fx is None:
-                fx = QGraphicsOpacityEffect(row)
-                row.setGraphicsEffect(fx)
-            fx.setOpacity(1.0 if is_open else 0.45)
-        self.tools_note.setVisible(not is_open)
+        self.tools_head.setText(tr("Tools · on this project") if is_open else tr("Tools"))
+        self.refresh_info()
         while self.recent_box.count():
             w = self.recent_box.takeAt(0).widget()
             if w:

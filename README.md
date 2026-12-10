@@ -13,11 +13,13 @@ görünüm, açık/koyu tema):
 | **IP Library** | Proje ve paylaşılan IP kütüphaneleri için IP yönetimi: sürümlü IP'ler, adres haritasındaki örnekleri, projeler ile kütüphaneler arasında aktarım |
 
 Ana pencere bir başlatıcıdır; her araç kendi penceresinde açılır (Ctrl+1 … Ctrl+6). Başlatıcının en üstündeki **proje kartı** neyin
-açık olduğunu söyler: proje yokken *Açık proje yok* yazar, Yeni / Aç düğmeleri kartın üzerindedir ve araçlar
-soluktur (**IP'leri yönet** proje açmadan da kullanılır). Proje açıkken kartın üst kenarı mavidir; *AÇIK PROJE*
+açık olduğunu söyler: proje yokken *Açık proje yok* yazar, Yeni / Aç düğmeleri kartın üzerindedir; araçlar ve
+**IP'leri yönet** proje açmadan da kullanılır. Proje açıkken kartın üst kenarı mavidir; *AÇIK PROJE*
 etiketi, büyük harfle adı (kalem düğmesi ya da çift tıkla **yeniden adlandırılır**, geri alınabilir), kayıt yolu,
-kaydedilmemiş değişiklik rozeti ve **Kaydet** / **Projeyi kapat** düğmeleri vardır. Açık proje Son kullanılanlar
-listesinde tekrar görünmez; pencere başlığı *proje — AXIL Studio* olur. Araç pencerelerinin üstünde tek
+kaydedilmemiş değişiklik rozeti ve **Kaydet** / **Projeyi kapat** düğmeleri vardır. Proje açıkken araç listesinin
+başlığı *Araçlar · bu projede* olur ve her aracın altında projedeki durumu yazar: IP ve register sayısı, blok ve
+bağlantı sayısı, export edilecek dosya sayısı (sorun varsa turuncu), Debug Bridge'in bağlı olup olmadığı. Açık proje
+Son kullanılanlar listesinde tekrar görünmez; pencere başlığı *proje — AXIL Studio* olur. Araç pencerelerinin üstünde tek
 bir bar vardır: solda ikon ve ad (sürüm pencere başlığında: *AXIL Studio Register Map Editor early-alpha … | proje*),
 hemen yanında aracın komutları (sığmayanlar » menüsüne geçer), sağda durum
 ve ana düğme (**Kaydet** mavi kalır). Uzun açıklamalar panellerde paragraf olarak değil, başlıkların yanındaki **?**

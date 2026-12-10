@@ -1731,10 +1731,13 @@
  "Close the project (asks about unsaved changes)": "Projeyi kapat (kaydedilmemiş değişiklik varsa sorar)",
  "No project open": "Açık proje yok",
  "OPEN PROJECT": "AÇIK PROJE",
- "Open a project or start a new one. The tools work on the open project.": "Bir proje açın ya da yeni bir proje başlatın. Araçlar açık proje üzerinde çalışır.",
- "Open a project to use the tools.": "Araçları kullanmak için bir proje açın.",
  "Open another project…": "Başka bir proje aç…",
  "Rename the project": "Projeyi yeniden adlandır",
  "Save the project": "Projeyi kaydet",
- "Unsaved changes": "Kaydedilmemiş değişiklikler"
+ "Unsaved changes": "Kaydedilmemiş değişiklikler",
+ "Connected": "Bağlı",
+ "Open a project or start a new one.": "Bir proje açın ya da yeni bir proje başlatın.",
+ "Tools · on this project": "Araçlar · bu projede",
+ "{0} IPs · {1} registers": "{0} IP · {1} register",
+ "{0} problems": "{0} sorun"
 }

@@ -156,16 +156,20 @@ def test_hub_shows_what_is_open(qapp, no_dialogs):
     h = hub.HubWindow(ctx)
     home = h.home
     card = home.card
-    # nothing open: said so, New / Open on the card, tools off, IPs still reachable
+    # nothing open: said so, New / Open on the card; tools and IPs still usable, no project info
     assert not ctx.is_open and card.name.text() == "No project open"
     assert card.open_btn.isVisibleTo(h) and not card.save_btn.isVisibleTo(h)
-    assert not any(r.isEnabled() for r in home.cards) and home.tools_note.isVisibleTo(h)
+    assert all(r.isEnabled() for r in home.cards) and not any(r.info.isVisibleTo(h) for r in home.cards)
     assert home.lib_btn.isVisibleTo(h) and not home.other_btn.isVisibleTo(h)
     assert h.windowTitle() == "AXIL Studio"
     ctx.open(os.path.join(ROOT, "examples", "gpio_demo.axproj.json"))
     assert ctx.is_open and card.name.text() == ctx.project.name
     assert card.save_btn.isVisibleTo(h) and card.close_btn.isVisibleTo(h) and not card.open_btn.isVisibleTo(h)
-    assert all(r.isEnabled() for r in home.cards) and not home.tools_note.isVisibleTo(h)
+    info = {r.tool_cls.tool_id: r.info.text() for r in home.cards}
+    assert "IPs" in info["regmap"] and "registers" in info["regmap"]
+    assert "blocks" in info["system"] and "connections" in info["system"]
+    assert "files" in info["hdlgen"] and "Not connected" in info["debug"]
+    assert home.tools_head.text() == "Tools · on this project"
     assert not card.unsaved.isVisibleTo(h)
     # rename on the card: an undoable project change
     old = ctx.project.name
