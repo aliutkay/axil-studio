@@ -15,7 +15,7 @@ It has three jobs:
   reads them from the block's own window.
 
 ## In AXIL Studio
-cmd_seq is a **subsystem type**: Address Map Editor → *Add subsystem* → type *Command sequencer
+cmd_seq is a **subsystem type**: System Builder → *Add subsystem* → type *Command sequencer
 (cmd_seq)* (other subsystems stay plain groups of slaves). Its first 64 KB are the registers below
 (`SELF_ID` = base[23:16]); the slaves added to the subsystem are behind it. The Interconnect
 Configurator writes `<subsystem>_cmd_seq_inst.v` with the parameters, the Debug Bridge shows the
@@ -203,7 +203,7 @@ python3 sw/seqasm.py -d prog.hex                     # disassemble
 ```
 D-mem operands: `D[n]`, indexed `D[n+Rx]`, `D[Rx]`, `D[Rx+n]` (n = 0–255; the index is checked
 at run time, error 7). Syntax: `;` / `#` comments, `label:`, `.equ NAME value`, `.entry label`, `.word64 value`,
-`.include "file"` (`.equ` lines, e.g. the Address Map Editor's *Assembler include*),
+`.include "file"` (`.equ` lines, e.g. the System Builder's *Assembler include*),
 numbers in decimal / `0x` / `0b` with `_` separators, `+` / `-` expressions, `@n` for DLY.
 The `axi` list has `W addr data` and `W2 addr lo hi` lines and starts with the expected
 IMEM_CNT / IMEM_SUM.

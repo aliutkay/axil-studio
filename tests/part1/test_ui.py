@@ -109,7 +109,7 @@ def test_exported_slaves_are_made_from_the_hdl_spec_alone(ctx, tmp_path, monkeyp
                 assert exported.read_bytes() == (tmp_path / "ref" / ip.name / n).read_bytes(), n
 
 
-# ------------------------------------------------------------------ Address Map Editor
+# ------------------------------------------------------------------ System Builder
 def test_address_map_edits_reach_the_crossbar_specs(ctx, monkeypatch):
     from axil_studio.tools import address_map as AM
     page = AM.AddressMapPage(ctx)
@@ -144,7 +144,7 @@ def test_address_map_edits_reach_the_crossbar_specs(ctx, monkeypatch):
     assert [s.module for s in H.project_xbar_specs(p)][-1] == "axil_xbar_SUB_2"
 
 
-# ------------------------------------------------------------------ Interconnect Configurator
+# ------------------------------------------------------------------ System Builder
 def test_exported_crossbars_match_the_command_line(ctx, tmp_path, monkeypatch):
     path = tmp_path / "h.axproj.json"
     ctx.save(str(path))

@@ -61,7 +61,7 @@ D-mem'i) çalışan SEQ_MAIN'in içinden geçer. PT_WR_RUN = 0 iken bunlar SLVER
 çocukları da PT_WR_RUN ile başlatır; UART arayüzünden UART'lara erişebilmen için.
 
 ## HDL (HDL Designer)
-`hdl/` içinde Interconnect Configurator'ın bu proje için ürettikleri:
+`hdl/` içinde System Builder'ın bu proje için ürettikleri:
 
 | Dosya | Ne |
 |---|---|
@@ -71,7 +71,7 @@ D-mem'i) çalışan SEQ_MAIN'in içinden geçer. PT_WR_RUN = 0 iken bunlar SLVER
 
 Üç sıralayıcının **üçü de `hdl/cmd_seq_pk.v`'yi kullanamaz**: o blok SELF_ID = 0 ile üretilmiş.
 SEQ_GPIO ve SEQ_UART kendi register'larına cevap vermez. Her sıralayıcıya kendi `seq_*_cmd_seq_pk`
-bloğunu koy. Interconnect Configurator artık bunları her komut sıralayıcı alt sistem için
+bloğunu koy. System Builder artık bunları her komut sıralayıcı alt sistem için
 `<alt sistem>_cmd_seq_pk.v` olarak üretiyor. `_inst.v` dosyaları şablondur, derlemeye ekleme.
 
 Bağlantı: `seq_main` `MASTER_AXI` → `axil_xbar_SEQ_MAIN_pk` `MASTER0`; `SLAVE0` → `seq_gpio`

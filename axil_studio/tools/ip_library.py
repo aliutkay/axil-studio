@@ -6,7 +6,7 @@ open across projects and a project remembers the libraries it took IPs from. IPs
 ways: a library IP is brought into the project (and optionally placed in the address map), a
 project IP is stored in a library. Every library change is written to its file immediately.
 
-Wherever the studio asks for an IP (Address Map Editor "IP ekle", Register Map Editor and Slave
+Wherever the studio asks for an IP (System Builder "IP ekle", Register Map Editor and Slave
 Interface Wrapper "IP seç/aç") this page opens as a picker dialog (IPPickerDialog).
 """
 
@@ -124,7 +124,7 @@ class IPLibraryPage(ToolPage):
                                      tr("This IP's files in the HDL Generator (sources, slave, blocks)"))
         self.src_btn = ui.button(tr("Source files…"), "file", None, self.edit_sources,
                                  tr("The IP's own HDL files, in compile order: the HDL Generator copies them to the export folder"))
-        self.addr_btn = ui.button(tr("Open in Address Map Editor"), "addrmap", None, self.open_in_addrmap)
+        self.addr_btn = ui.button(tr("Open in System Builder"), "addrmap", None, self.open_in_addrmap)
         self.store_btn = ui.button(tr("Store in library…"), "save", None, self.store_project_ip,
                                    tr("Store this project IP in a library"))
         self.rename_btn = ui.button(tr("Rename…"), None, "ghost", self.rename_entry)
@@ -202,7 +202,7 @@ class IPLibraryPage(ToolPage):
                 ch = QTreeWidgetItem([inst.name, "", hex32(inst.base), ""])
                 ch.setFont(2, mono)
                 ch.setData(0, ROLE, ("inst", inst, None))
-                ch.setToolTip(0, tr("Instance of {0} · double-click: Address Map Editor").format(ip.name))
+                ch.setToolTip(0, tr("Instance of {0} · double-click: System Builder").format(ip.name))
                 top.addChild(ch)
                 if keep and keep[0] == "inst" and keep[1].name == inst.name:
                     ptarget = ch

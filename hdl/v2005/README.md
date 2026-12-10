@@ -8,7 +8,7 @@ yok, klasörün tamamı birlikte derlenir.
 
 **Bu dosyaların repodaki tek kopyası burası.** Eski yerlerindeki kopyalar (`hdl/axilxbar.v`,
 `hdl/addrdecode.v`, `hdl/skidbuffer.v`, `hdl/axilgpio*.v`, `hdl/*_pk.v`, `hdl/hexbus/`,
-`hdl/uart_phy/rtl/`) kaldırıldı; Studio (Interconnect Configurator), testler ve örnekler buradakileri
+`hdl/uart_phy/rtl/`) kaldırıldı; Studio (System Builder), testler ve örnekler buradakileri
 kullanıyor. UART PHY'nin testbench'leri, ZipCPU yamaları ve belgesi `ips/axiluart_phy` paketinde. Studio'nun
 ürettiği interconnect sarmalayıcıları da artık `localparam` içermiyor.
 
@@ -98,7 +98,7 @@ PC --UART--> hexbus_axil_top --> axil_xbar --SLAVE0--> axilgpio_a32  0x0301_0000
                                            --SLAVE1--> axiluart_phy  0x0302_0000
 ```
 
-`axil_xbar.v`, Interconnect Configurator'ın bu adres haritası için ürettiği sarmalayıcı
+`axil_xbar.v`, System Builder'ın bu adres haritası için ürettiği sarmalayıcı
 (üretildiği gibi, çeviri gerekmedi).
 
 ## Kendi dosyaların için

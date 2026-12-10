@@ -998,7 +998,7 @@ def test_addrmap_4gb_window_set_base_overflow_and_module_parity():
 
     # Module name parity with xbargen: __ / trailing _ / axilxbar_pk rejected
     for bad_mod in ("bad__xbar", "bad_xbar_", "axilxbar_pk"):
-        proj3 = Project(name="p3", interconnect={"module": bad_mod}, instances=[
+        proj3 = Project(name="p3", interconnect={"module": bad_mod, "connect": "xbar"}, instances=[
             IPInstance(name="s0", ip="", base=0x0, span=0x1000, window=0x1000),
         ])
         assert A.validate(proj3), f"expected addrmap.validate() to reject {bad_mod}"

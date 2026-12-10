@@ -11,6 +11,18 @@ Geliştirme aşamaları: **early-alpha → alpha → beta → release**. AXIL St
 - Her sürüm için bu dosyaya bir bölüm eklenir ve `early-alpha-<hub sürümü>` etiketi atılır.
 - early-alpha boyunca eski dosya biçimleriyle geriye dönük uyumluluk yoktur; alpha'dan itibaren sağlanır.
 
+## early-alpha 0.1.59 — System Builder
+- **System Builder**: Address Map Editor ile Interconnect Configurator tek araçta birleşti. Solda bus'lar ve adres
+  varsayılanları, ortada **Adres haritası / Diyagram / Pinler** görünümleri, sağda seçili bus'ın bağlantısı,
+  master'ları ve slave portları. Seçim ağaç, bus listesi ve diyagram arasında eşlenir. Eski araçlara giden her
+  bağlantı (HDL Generator, IP Library, Debug Bridge) System Builder'ı açar.
+- **Bus bağlantısı: Auto / Crossbar / Direct** (her bus için). Auto yalnızca birden fazla master ya da slave varsa
+  crossbar üretir; **üst bus da** buna dahil: hexbus'ın arkasında tek slave varsa `axil_xbar` üretilmez, hexbus
+  doğrudan o slave'e bağlanır. Crossbar her zaman crossbar (adres çözme ve decode hatası için); Direct yalnızca
+  bir master ve bir slave ile.
+- **Diyagram**: rol başına ayrı renk (master mor, crossbar kehribar, slave IP mavi, alt sistem teal, harici gri);
+  her bağlantının master ucunda **M**, slave ucunda **S** rozeti, direkt bağlantılarda *direkt* etiketi.
+
 ## early-alpha 0.1.58 — HDL Generator: bölümlü bloklar
 - **Bölümler**: Masters (Interconnect'teki hexbus ve sıralayıcı köprüleri, kendiliğinden; ayarlanmamışsa
   işaretli), Slaves, Interconnect, Sequencers, Elle eklenen. Her blok işaretlenebilir, altında dosyaları.

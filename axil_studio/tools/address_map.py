@@ -1,4 +1,4 @@
-"""Address Map Editor: where every IP instance sits on the bus.
+"""Address map half of the System Builder: where every IP instance sits on the bus.
 
 The address map is a tree of IP instances (model.IPInstance): the top list is the top
 interconnect's slave ports in order; a subsystem is one slave whose window is forwarded to the
@@ -299,8 +299,8 @@ class AddressTree(QTreeWidget):
 # ============================================================================ page
 class AddressMapPage(ToolPage):
     tool_id = "addrmap"
-    title = "Address Map Editor"
-    short_title = "Address Map Editor"
+    title = "System Builder"
+    short_title = "System Builder"
     subtitle = tr("Arrange the system address map: base addresses, windows, port order and subsystems.")
     description = tr("System address map: IP instances, external slaves and subsystems in a bus hierarchy, with automatic or fixed base addresses, window sizing, alignment and overlap checks and Excel export.")
     icon_name = "addrmap"
@@ -322,7 +322,7 @@ class AddressMapPage(ToolPage):
         bar.add(tr("Assembler include…"), "file", self.export_asm_include,
                 tr("The same names as .equ lines for the cmd_seq assembler (.inc); in a program: .include \"<file>\""))
         bar.sep()
-        bar.add("Interconnect Configurator", "interconnect", lambda: self.open_tool("interconnect"),
+        bar.add("System Builder", "interconnect", lambda: self.open_tool("interconnect"),
                 tr("Configure and generate the crossbars of this address map"))
 
         split = QSplitter(Qt.Orientation.Horizontal)
@@ -411,7 +411,7 @@ class AddressMapPage(ToolPage):
                            (tr("Edit register map"), self.edit_regs),
                            (tr("Export to Excel…"), self.export_xlsx), (tr("C header…"), self.export_header),
                            (tr("Assembler include…"), self.export_asm_include), (None, None),
-                           ("Interconnect Configurator", lambda: self.open_tool("interconnect"))):
+                           ("System Builder", lambda: self.open_tool("interconnect"))):
             if text is None:
                 m.addSeparator()
                 continue

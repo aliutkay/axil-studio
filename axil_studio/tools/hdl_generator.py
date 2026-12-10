@@ -1,13 +1,13 @@
 """HDL Generator: every block of the design and its HDL, made and exported in one place.
 
 The list shows the blocks the project needs, each by itself (core/export.blocks):
-  * Slaves (Address Map): an IP placed in the address map; one row per instance when its IP has an HDL
+  * Slaves (System Builder): an IP placed in the address map; one row per instance when its IP has an HDL
     generator (UART1, UART2 …), else one row for the IP (its slave generated from the register map,
     or its own HDL files);
-  * Masters (Interconnect Configurator): the bus masters, e.g. the hexbus Debug Bridge, made by their
+  * Masters (System Builder): the bus masters, e.g. the hexbus Debug Bridge, made by their
     generator; marked "not configured" while they run on the generator's defaults;
   * Crossbars and Sequencers: the crossbar wrappers (ip/interconnect/) and the command sequencer
-    blocks (ip/cmd_seq/) the Interconnect Configurator and the Address Map ask for;
+    blocks (ip/cmd_seq/) the System Builder asks for;
   * Added by hand: a generator block nothing else brings.
 Under a block are the export files it needs (shared sources included). The details on the right
 show the selected block, its actions and the selected file. Blocks can be exported by themselves
@@ -43,18 +43,18 @@ from axil_studio.tools import hdl_editor
 from axil_studio.tools.base import ToolPage
 
 ROLE = Qt.ItemDataRole.UserRole
-SECTION_TEXT = {"slaves": tr("Slaves · Address Map"),
-                "masters": tr("Masters · Interconnect Configurator"),
-                "xbars": tr("Crossbars · Interconnect Configurator → ip/interconnect/"),
-                "seqs": tr("Sequencers · Address Map subsystems → ip/cmd_seq/"),
+SECTION_TEXT = {"slaves": tr("Slaves · System Builder"),
+                "masters": tr("Masters · System Builder"),
+                "xbars": tr("Crossbars · System Builder → ip/interconnect/"),
+                "seqs": tr("Sequencers · System Builder subsystems → ip/cmd_seq/"),
                 "hand": tr("Added by hand")}
 FILE_KIND = {"source": tr("IP source"), "slave": tr("generated slave"), "block": tr("generated block"),
              "xbar": tr("generated crossbar"), "cmd_seq": tr("generated block")}
 STATE_TEXT = {"new": tr("new"), "changed": tr("changed"), "same": tr("up to date")}
-REMOVE_WHY = {"slaves": tr("placed in the Address Map: remove it there"),
-              "masters": tr("a master of the Interconnect Configurator: remove it there"),
+REMOVE_WHY = {"slaves": tr("placed in the System Builder: remove it there"),
+              "masters": tr("a master of the System Builder: remove it there"),
               "xbars": tr("made from the Interconnect settings"),
-              "seqs": tr("a subsystem of the Address Map: remove it there")}
+              "seqs": tr("a subsystem of the System Builder: remove it there")}
 
 
 class HdlGeneratorPage(ToolPage):
@@ -80,7 +80,7 @@ class HdlGeneratorPage(ToolPage):
         bar = self.header
         bar.add(tr("Add block…"), "plus", self.add_block,
                 tr("An IP with a register map, a generator block or a ready-made module "
-                   "(blocks of the Address Map and the Interconnect Configurator come by themselves)"))
+                   "(blocks of the System Builder come by themselves)"))
         self.cfg_btn = bar.add(tr("Configure…"), "edit", self.configure_selected,
                                tr("Set up the selected block in its generator application (clock, baud rate, pins …); "
                                   "double-click does the same"))
@@ -351,7 +351,7 @@ class HdlGeneratorPage(ToolPage):
             for k in range(top.childCount()):
                 self._dots(top.child(k))
         if not self._blocks:
-            it = QTreeWidgetItem([tr("Nothing to export yet: place IPs in the address map (Address Map Editor) "
+            it = QTreeWidgetItem([tr("Nothing to export yet: place IPs in the address map (System Builder) "
                                      "or add a block.")])
             it.setFlags(Qt.ItemFlag.NoItemFlags)
             self.tree.addTopLevelItem(it)
@@ -747,8 +747,8 @@ class HdlGeneratorPage(ToolPage):
         else:
             self._act(m, tr("Configure…"), self.configure_selected,
                       {"slave": tr("made from the register map"), "source": tr("ready-made HDL, no settings"),
-                       "external": tr("no HDL generator"), "xbar": tr("set up in the Interconnect Configurator"),
-                       "seq": tr("set up in the Address Map")}.get(b.kind, ""))
+                       "external": tr("no HDL generator"), "xbar": tr("set up in the System Builder"),
+                       "seq": tr("set up in the System Builder")}.get(b.kind, ""))
         if b.ip:
             m.addAction(tr("Edit register map"), self._edit_regmap)
         ip = self.slave_ip()
@@ -1034,7 +1034,7 @@ class HdlGeneratorPage(ToolPage):
 
 class AddBlockDialog(QDialog):
     """What to add: an IP with a register map (placed in the address map), a generator block, or a
-    ready-made module to wrap. Slaves of the Address Map and masters of the Interconnect Configurator
+    ready-made module to wrap. Slaves of the System Builder and masters of the System Builder
     are listed by themselves and not added here."""
 
     def __init__(self, page):
@@ -1046,7 +1046,7 @@ class AddBlockDialog(QDialog):
         lay.setContentsMargins(20, 18, 20, 16)
         lay.setSpacing(10)
         lay.addWidget(ui.label(tr("Add block"), "cardTitle"))
-        lay.addWidget(ui.label(tr("Blocks placed in the Address Map and masters of the Interconnect Configurator are "
+        lay.addWidget(ui.label(tr("Blocks placed in the System Builder and masters of the System Builder are "
                                   "listed by themselves; add here what they do not bring."), "muted", wrap=True))
         self.group = QButtonGroup(self)
         self.opts = {}
@@ -1194,7 +1194,7 @@ class AddBlockDialog(QDialog):
             return
         from axil_studio.core import addrmap
         self.name.setText(addrmap.unique_name(self.page.proj, name))
-        self.files.setText(tr("Placed in the address map at the next free address (the Address Map Editor shows it); "
+        self.files.setText(tr("Placed in the address map at the next free address (the System Builder shows it); "
                               "its files go to ip/{0}/.").format(name))
 
     def gen_id(self):

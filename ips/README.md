@@ -33,7 +33,7 @@ comes with AXIL Studio (`@studio/hdl/v2005/common/skidbuffer.v`, the wbuart32 fi
 ## What uses which folder
 | Folder | Used by |
 |---|---|
-| `<id>.axlib.json` | IP Library (open), Address Map Editor, Register Map Editor (structure locked when the IP brings its own HDL: descriptions, data types and value meanings stay editable) |
+| `<id>.axlib.json` | IP Library (open), System Builder, Register Map Editor (structure locked when the IP brings its own HDL: descriptions, data types and value meanings stay editable) |
 | `hdl/` | HDL export: copied to `ip/<id>/` with the blocks |
 | `generator/` | HDL Generator: *Configure…* and the `<instance>_pk.v` / `<instance>_axi.v` blocks |
 | `interface/` | UART-to-AXI Debug Bridge: the IP's own window |

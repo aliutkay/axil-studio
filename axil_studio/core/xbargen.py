@@ -440,7 +440,7 @@ def gen_xbar_markdown(spec: XbarSpec):
         L.append(f"`{spec.module}_pk.v` (HDL Designer): `MASTER<i>_AXI_REQ/RSP`, `SLAVE<j>_AXI_REQ/RSP`; no "
                  "parameters, the address map is fixed in it (generate again after a change).")
     L += [f"Move a slave by changing `SLAVE<j>_ADDR` / `SLAVE<j>_MASK` of `{spec.module}.v`; unmapped addresses return DECERR.",
-          "Keep the project's address map (Address Map Editor) in sync.", ""]
+          "Keep the project's address map (System Builder) in sync.", ""]
     return "\n".join(L)
 
 

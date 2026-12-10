@@ -13,7 +13,7 @@ whose IP names a generator, plus blocks added by hand (a bus master such as the 
 - *Export all*: runs every generator again without a window, with the settings kept in the project,
   and writes the export folder: the blocks with the module's `sources` (see below), one copy each.
 
-The Address Map Editor's context menu has *Configure HDL block* for such instances.
+The System Builder's context menu has *Configure HDL block* for such instances.
 
 ## Generators that come with AXIL Studio
 | id | IP | Settings | Parameters |
@@ -26,7 +26,7 @@ An IP names its generator in its library entry: `"hdl_gen": "axiluart_phy"` next
 map (`ips/axiluart_phy/axiluart_phy.axlib.json`, `ips/axilgpio/axilgpio.axlib.json`). The generators
 of `axiluart_phy` and `axilgpio` live in their IP packages (`ips/<id>/generator`, see `ips/README.md`);
 this folder keeps `hexbus_axil_top` (part of AXIL Studio) and the SDK.
-Command sequencers are not listed here: the Interconnect Configurator writes their blocks
+Command sequencers are not listed here: the System Builder writes their blocks
 (`<subsystem>_cmd_seq_pk.v`, SELF_ID from the address map).
 
 ## Writing a generator

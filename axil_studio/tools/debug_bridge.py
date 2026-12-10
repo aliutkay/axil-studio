@@ -1,10 +1,10 @@
 """UART-to-AXI Debug Bridge: register access on the board over the ZipCPU hexbus bridge.
 
-The address map comes from the project (every IP instance of the Address Map Editor with its
+The address map comes from the project (every IP instance of the System Builder with its
 IP's register map); IPs that are not in the project can be added here for debugging only, from a
 register spec, another project file or an IP library, and any address can be accessed raw.
 Register maps and project addresses are not edited here: the Register Map Editor and the
-Address Map Editor open for that. Every bit field gets an input that matches its data type and kind: a number box
+System Builder open for that. Every bit field gets an input that matches its data type and kind: a number box
 in the field's format, a switch for booleans, a list for defined values, a button for PULSE
 commands and for clearing W1C flags.
 
@@ -424,7 +424,7 @@ class DebugBridgePage(ToolPage):
         self.more_btn = left.add_action(more)
         more_menu = QMenu(self)
         add_menu = more_menu.addMenu(tr("Add extra IP"))
-        add_menu.setToolTip(tr("An IP that is not in the project, for debugging only (to add an IP to the project: Address Map Editor)"))
+        add_menu.setToolTip(tr("An IP that is not in the project, for debugging only (to add an IP to the project: System Builder)"))
         add_menu.addAction(tr("From a register spec (.regspec.json)…"), self.add_from_spec)
         add_menu.addAction(tr("From another project file (.axproj.json)…"), self.add_from_project)
         add_menu.addAction(tr("From an IP library…"), self.add_from_library)
@@ -937,7 +937,7 @@ class DebugBridgePage(ToolPage):
         ips = self.ctx.address_ips()
         g = group_item(tr("PROJECT"))
         if not ips:
-            e = QTreeWidgetItem([tr("Address map is empty (Address Map Editor)"), "", ""])
+            e = QTreeWidgetItem([tr("Address map is empty (System Builder)"), "", ""])
             e.setForeground(0, muted)
             e.setFlags(Qt.ItemFlag.ItemIsEnabled)
             g.addChild(e)
@@ -2068,7 +2068,7 @@ class DebugBridgePage(ToolPage):
             m.addSeparator()
             m.addAction(tr("Edit register map (Register Map Editor)…"),
                         lambda: self.edit_register_map(ip.ref, reg_name))
-            m.addAction(tr("Edit its address (Address Map Editor)…"), lambda: self.edit_address_map(ip.name))
+            m.addAction(tr("Edit its address (System Builder)…"), lambda: self.edit_address_map(ip.name))
         if key[0] == "extra":
             m.addSeparator()
             m.addAction(tr("Remove extra IP"), self.remove_extra)

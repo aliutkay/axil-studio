@@ -541,7 +541,7 @@ def size_text(n):
 
 
 class SlaveDialog(FormDialog):
-    """One address-map entry (Address Map Editor): name, base and window; external slaves also
+    """One address-map entry (System Builder): name, base and window; external slaves also
     the used size (an IP's comes from its register map)."""
 
     def __init__(self, parent, slave, title, min_window=0x1000, auto=False):
@@ -620,7 +620,7 @@ class SlaveDialog(FormDialog):
 
 
 class BridgeDialog(FormDialog):
-    """A subsystem (Address Map Editor): name, type (group of slaves or command sequencer),
+    """A subsystem (System Builder): name, type (group of slaves or command sequencer),
     its own window at the start, the window size (grows with the contents unless chosen), the
     address (automatic or fixed) and, for a command sequencer, the cmd_seq parameters."""
 

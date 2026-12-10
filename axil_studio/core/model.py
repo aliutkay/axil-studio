@@ -283,7 +283,7 @@ class IPInstance:
         if self.bridge:
             if self.self_window:
                 d["self_window"] = f"0x{self.self_window:X}"
-            if self.xbar and (self.xbar.get("module") or self.xbar.get("masters")):
+            if self.xbar and (self.xbar.get("module") or self.xbar.get("masters") or self.xbar.get("connect", "auto") != "auto"):
                 d["xbar"] = self.xbar
             if self.kind:
                 d["type"] = self.kind
@@ -308,12 +308,12 @@ class Project:
     name: str = "Untitled"
     ips: List[IPBlock] = field(default_factory=list)          # IP definitions (register maps)
     path: Optional[str] = None
-    interconnect: Optional[dict] = None   # Interconnect Configurator settings (module, style, masters)
+    interconnect: Optional[dict] = None   # System Builder settings (module, style, masters)
     debug: Optional[dict] = None          # UART-to-AXI Debug Bridge settings (extra IPs ...)
     libraries: List[str] = field(default_factory=list)   # IP library files used (relative to the project)
     generator: str = ""                   # program and version that wrote the file
     instances: List[IPInstance] = field(default_factory=list)   # address map, in slave port order
-    address_map: Optional[dict] = None    # Address Map Editor settings ({"start": "0x00000000"})
+    address_map: Optional[dict] = None    # System Builder settings ({"start": "0x00000000"})
     hdl_gen: Optional[dict] = None        # HDL Generator: {"outdir": "...", "blocks": {name: {"generator": id,
                                           #   "settings": {...}, "params": {...}, "summary": "", "free": bool}}}
 

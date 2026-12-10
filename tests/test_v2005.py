@@ -63,7 +63,7 @@ def test_system_simulation(tmp_path):
 
 @pytest.mark.skipif(not IVERILOG, reason="needs Icarus Verilog")
 def test_generated_interconnect_has_no_localparam(tmp_path):
-    """The Interconnect Configurator's wrappers (signals and packed) need no localparam and compile
+    """The System Builder's wrappers (signals and packed) need no localparam and compile
     as Verilog-2005 with the cores of hdl/v2005."""
     from axil_studio.core import xbargen as X
     spec = X.XbarSpec(module="ic", masters=[X.XbarMaster("m0"), X.XbarMaster("m1")],

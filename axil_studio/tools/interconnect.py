@@ -1,14 +1,14 @@
-"""Interconnect Configurator: the crossbars of the project's address map.
+"""Interconnect half of the System Builder: the crossbars of the project's address map.
 
 Every bus of the address map that needs one is a crossbar: the top bus and every subsystem with
 more than one slave or extra masters (a subsystem with a single slave connects straight to it).
-The slave ports come from the Address Map Editor (port j = entry j of that bus, with its base and
+The slave ports come from the System Builder (port j = entry j of that bus, with its base and
 window; a subsystem is one port with its whole window); this tool sets each crossbar itself:
 module name and masters (in a subsystem MASTER0 carries the requests from the upper bus, more can
 be added), the port style (all of them) and shows the whole system's or one crossbar's block
 diagram. The wrappers (one per crossbar) are made and exported by the HDL Generator. The top's
 settings are stored in the project file ("interconnect"), a subsystem's on the subsystem ("xbar");
-addresses are only edited in the Address Map Editor.
+addresses are only edited in the System Builder.
 """
 
 import os
@@ -37,8 +37,8 @@ STYLE_SHORT = {"packed": tr("Separate + HDL Designer (_pk)"), "signals": tr("Sep
 # ============================================================================ page
 class InterconnectPage(ToolPage):
     tool_id = "interconnect"
-    title = "Interconnect Configurator"
-    short_title = "Interconnect Configurator"
+    title = "System Builder"
+    short_title = "System Builder"
     subtitle = tr("Configure the system's AXI4-Lite crossbars; the HDL Generator makes their HDL.")
     description = tr("Crossbar configuration for every bus of the address map: masters, module names and port style, with slave ports and address decoding that follow the address map, system and crossbar block diagrams (PDF, draw.io); the HDL Generator writes the ZipCPU axilxbar wrappers.")
     icon_name = "interconnect"
@@ -53,7 +53,7 @@ class InterconnectPage(ToolPage):
                                                  tr("The crossbar wrappers are made and exported by the HDL Generator")))
         bar = self.header       # the tool's commands sit in the top bar
         bar.add(tr("Edit address map…"), "addrmap", lambda: self.edit_address_map(),
-                tr("Slaves, subsystems, their addresses and order are edited in the Address Map Editor"))
+                tr("Slaves, subsystems, their addresses and order are edited in the System Builder"))
         bar.sep()
         bar.add(tr("Import (.xbar.json)…"), "folder", self.import_xbar,
                 tr("Take the selected interconnect's settings from an .xbar.json file (settings are kept in the project)"))
@@ -137,7 +137,7 @@ class InterconnectPage(ToolPage):
         srow = QHBoxLayout()
         self.slave_note = ui.note("")
         srow.addWidget(self.slave_note, 1)
-        srow.addWidget(ui.button("Address Map Editor", "addrmap", "ghost", lambda: self.edit_address_map()))
+        srow.addWidget(ui.button("System Builder", "addrmap", "ghost", lambda: self.edit_address_map()))
         st.addLayout(srow)
         self.slave_tbl = QTableWidget(0, 5)
         self.slave_tbl.setHorizontalHeaderLabels(["Port", tr("Name"), tr("Type / IP"), tr("Address"), tr("Size")])
@@ -221,7 +221,7 @@ class InterconnectPage(ToolPage):
     def build_menus(self, menubar):
         m = menubar.addMenu("&Interconnect")
         win = self.window()
-        for text, slot in ((tr("Edit address map (Address Map Editor)…"), lambda: self.edit_address_map()),
+        for text, slot in ((tr("Edit address map (System Builder)…"), lambda: self.edit_address_map()),
                            (tr("Add master"), self.add_master), (None, None),
                            (tr("Slave ports"), lambda: self.tabs.show_page(self.sl_tab)),
                            (tr("Block diagram"), lambda: self.tabs.show_page(self.dia_tab)),
@@ -318,12 +318,13 @@ class InterconnectPage(ToolPage):
         def add(parent_item, bridge):
             sp = self.spec(bridge)
             if A.has_xbar(self.proj, bridge):
-                label = sp.module + (tr("  (top)") if bridge is None else "")
-                it = QTreeWidgetItem([label, f"{sp.nm}M · {sp.ns}S"])
-                it.setToolTip(0, tr("The top bus's interconnect") if bridge is None else
-                              tr("Crossbar of the subsystem {0} · {1} – {2}").format(bridge.name, hex32(bridge.base), hex32(bridge.base + A.window_of(self.proj, bridge) - 1)))
+                it = QTreeWidgetItem([A.level_name(self.proj, bridge), f"{sp.nm}M · {sp.ns}S"])
+                it.setToolTip(0, (tr("The top bus's interconnect") if bridge is None else
+                                  tr("Crossbar of the subsystem {0} · {1} – {2}").format(bridge.name, hex32(bridge.base), hex32(bridge.base + A.window_of(self.proj, bridge) - 1)))
+                              + f"\n{sp.module}")
             else:
-                it = QTreeWidgetItem([tr("{0}  (direct)").format(bridge.name), "1S"])
+                it = QTreeWidgetItem([tr("{0}  (direct)").format(A.level_name(self.proj, bridge)),
+                                      f"{sp.nm}M · {sp.ns}S"])
                 for c in (0, 1):
                     it.setForeground(c, muted)
                 it.setToolTip(0, self._direct_text(bridge))
@@ -346,7 +347,7 @@ class InterconnectPage(ToolPage):
         self._loading = True
         self._fill_levels()
         direct = not A.has_xbar(self.proj, b)
-        self.level_title.setText((tr("SUBSYSTEM · ") if direct else tr("CROSSBAR · ")) + (tr("TOP BUS") if b is None else b.name))
+        self.level_title.setText((tr("TOP BUS") if b is None else b.name) + " · " + (tr("DIRECT LINK") if direct else tr("CROSSBAR")))
         self.module_ed.setEnabled(not direct)
         self.module_ed.setText(spec.module)
         self.module_ed.setPlaceholderText(f"axil_xbar_{b.name}" if b else "axil_xbar")
@@ -375,14 +376,14 @@ class InterconnectPage(ToolPage):
                                      edit_tip=tr("Rename master"), delete_tip=tr("Delete master"))
         if direct:
             self.master_note.label.setText(tr("No crossbar: the single slave is connected directly."))
-            self.master_note.help.set_text(self._direct_text(b) + tr("\nAdding a master (e.g. a local DMA) gives the subsystem a crossbar."))
+            self.master_note.help.set_text(self._direct_text(b) + tr("\nAdding a master (e.g. a local DMA) gives the bus a crossbar (Auto)."))
         else:
             self.master_note.label.setText("" if b is None else tr("MASTER0 is {0} (requests from the upper bus).").format(b.name))
             self.master_note.help.set_text("" if b is None else tr("MASTER0 is always {0} (requests from the upper bus). Added masters (e.g. a local DMA) reach only this interconnect's slaves.").format(b.name))
-        self.master_note.setVisible(b is not None)
+        self.master_note.setVisible(b is not None or direct)
         if b is None:
             short = tr("Slave ports come from the address map (port j = row j).")
-            more = tr("The top bus's slave ports come from the address map (port j = row j). Name, address, size and order are changed in the Address Map Editor; double-click a row (a subsystem row selects that subsystem).")
+            more = tr("The top bus's slave ports come from the address map (port j = row j). Name, address, size and order are changed in the System Builder; double-click a row (a subsystem row selects that subsystem).")
         else:
             short = tr("Slaves inside the {0} window; addresses are global.").format(b.name)
             more = tr("Subsystem {0}: its slaves are inside its window ({1} – {2}); addresses are global.").format(b.name, hex32(b.base + b.self_window), hex32(b.base + A.window_of(self.proj, b) - 1))
@@ -403,7 +404,7 @@ class InterconnectPage(ToolPage):
                     it.setFont(mono)
                 it.setToolTip(f"{hex32(s.base)} – {hex32(s.base + s.window - 1)}\nMASK {hex32(s.mask)}\n"
                               + (tr("Double-click: select the subsystem") if inst.bridge
-                                 else tr("Double-click: edit in the Address Map Editor")))
+                                 else tr("Double-click: edit in the System Builder")))
                 if col == 2 and inst.bridge:
                     it.setForeground(QColor(t["accent"]))
                 if col == 3 and j in bad:
@@ -426,7 +427,7 @@ class InterconnectPage(ToolPage):
     def all_errors(self):
         """Errors of every interconnect and of the address map."""
         if not self.proj.instances:
-            return [tr("Address map is empty: add IPs in the Address Map Editor.")]
+            return [tr("Address map is empty: add IPs in the System Builder.")]
         errs = []
         for b in A.xbar_levels(self.proj):
             sp = self.spec(b)
@@ -467,6 +468,10 @@ class InterconnectPage(ToolPage):
         return self.view_cb.currentData() == "system" or not A.has_xbar(self.proj, self.level)
 
     def _direct_text(self, b):
+        if b is None:
+            items = self.proj.level(None)
+            child = items[0].name if items else "—"
+            return tr("The top bus has one master and one slave ({0}): no crossbar is generated; the master is wired straight to {0}.").format(child)
         child = b.children[0].name if b.children else "—"
         return tr("{0} has a single slave ({1}) and no extra masters: no crossbar is generated; the port of {0} on the upper bus connects straight to {1}.").format(b.name, child)
 
@@ -610,7 +615,7 @@ class InterconnectPage(ToolPage):
             b.xbar = {"module": spec.module, "masters": names[1:]}     # MASTER0 stays the bridge
         self.proj.interconnect = d
         self._after_change()
-        self.status(tr("Crossbar settings taken from {0} (slaves and addresses come from the Address Map Editor)").format(path))
+        self.status(tr("Crossbar settings taken from {0} (slaves and addresses come from the System Builder)").format(path))
 
     def export_xbar(self):
         spec = self.spec()

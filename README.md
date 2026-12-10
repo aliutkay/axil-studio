@@ -7,8 +7,7 @@ görünüm, açık/koyu tema):
 | Araç | Ne yapar |
 |---|---|
 | **Register Map Editor** | AXI4-Lite IP'ler için register haritası tasarımı: registerlar, bit alanları, erişim türleri, reset değerleri ve değer kodlamaları; Verilog / VHDL'den port aktarma ve Excel'e aktarma |
-| **Address Map Editor** | Sistem adres haritası: bus hiyerarşisinde IP örnekleri, harici slave'ler ve alt sistemler; otomatik / sabit taban adres, pencere boyutlandırma, hizalama ve çakışma denetimi, Excel'e aktarma |
-| **Interconnect Configurator** | Adres haritasındaki her bus için crossbar yapılandırması (master'lar, modül adları, port stili), sistem ve crossbar blok diyagramları |
+| **System Builder** | Adres haritası ve interconnect tek araçta: bus hiyerarşisinde IP örnekleri, harici slave'ler ve alt sistemler; otomatik / sabit taban adres, pencere, hizalama ve çakışma denetimi; her bus'ın master'ları ve bağlantısı (Auto / Crossbar / Direct), sistem ve pin blok diyagramları, Excel / C header / assembler include |
 | **HDL Generator** | Projenin tüm HDL'i tek export klasöründe: IP'lerin kendi kaynakları, register haritalarından AXI4-Lite slave'ler, üreticiyle ayarlanan parametresiz HDL Designer blokları, axilxbar crossbar'ları ve komut sıralayıcı blokları; her dosyadan tek kopya, `files.f` derleme listesi |
 | **UART-to-AXI Debug Bridge** | UART hexbus köprüsü üzerinden donanımda register erişimi: çözümlenmiş register görünümleri, periyodik okuma, yerleşik simülatör; kendi arayüzü olan IP'ler için **IP arayüzü** (ör. axiluart_phy'nin UART arayüzü) |
 | **IP Library** | Proje ve paylaşılan IP kütüphaneleri için IP yönetimi: sürümlü IP'ler, adres haritasındaki örnekleri, projeler ile kütüphaneler arasında aktarım |
@@ -25,10 +24,10 @@ kutusu (sil) ikonu vardır; üzerine gelince belirginleşir. IP Library, Proje k
 yok; kırmızı: hata sayısı ve ilki — üzerine gelince hepsi, tıklayınca liste). Araçlar aynı projeyi
 (`.axproj.json`) paylaşır ve birbirini açar:
 
-- Register haritası nerede düzenlenirse düzenlensin (Wrapper, Address Map Editor, IP Library, Debug Bridge)
+- Register haritası nerede düzenlenirse düzenlensin (Wrapper, System Builder, IP Library, Debug Bridge)
   **Register Map Editor** açılır.
-- Adres nerede düzenlenirse düzenlensin (Interconnect, IP Library, Debug Bridge) **Address Map Editor** açılır.
-- IP seçilen / eklenen her yerde (Address Map Editor *IP ekle*, Register Map Editor *IP aç*, Wrapper *IP seç*)
+- Adres nerede düzenlenirse düzenlensin (HDL Generator, IP Library, Debug Bridge) **System Builder** açılır.
+- IP seçilen / eklenen her yerde (System Builder *IP ekle*, Register Map Editor *IP aç*, Wrapper *IP seç*)
   **IP Library** seçici olarak açılır; kütüphanedeki bir IP seçilirse önce projeye alınır.
 
 Arayüz varsayılan olarak **İngilizce**dir; **View → Language** menüsünden **Türkçe** seçilebilir (bkz.
@@ -80,7 +79,7 @@ dosyaları açılırken IP'ler ve interconnect slave listesi otomatik olarak IP 
   yapısı kilitlidir: register / bit alanı eklenmez, silinmez, taşınmaz; ad, ofset, genişlik, tip değişmez.
   Açıklamalar, veri tipleri ve değer anlamları düzenlenir (belgeye, C header'a ve arayüzlere gider).
 - **HDL'i göster**: IP'nin slave'ini HDL Generator'da açar (önizleme, testbench, export). HDL Generator adres
-  haritasına yerleşmiş IP'leri üretir; IP adres haritasına Address Map Editor'da (ya da IP Library'de) yerleştirilir.
+  haritasına yerleşmiş IP'leri üretir; IP adres haritasına System Builder'da (ya da IP Library'de) yerleştirilir.
 - **Excel'e aktar…** register haritasını `.xlsx` olarak yazar (IP projede yerleşmişse ilk adresi, değilse 0 base
   olarak; Özet sayfasındaki sarı hücreden değiştirilebilir).
 - Sağda üstte seçili registerın kartı (bit haritası ve bit alanları), altında ayrı **Yerleştirilmemiş bit alanları**
@@ -126,7 +125,7 @@ görülebilir. `FORMAL` bölümü yalnızca formal doğrulama araçlarında (Sym
 onu görmez. Proje dışındaki bir `.regspec.json` önce Register Map Editor'da açılıp projeye IP olarak kaydedilir ve
 adres haritasına yerleştirilir. HDL Generator'da dosya seçilince önizlenir; **Testbench çalıştır** seçili slave'in
 kendini denetleyen testbench'ini iverilog ile geçici bir klasörde çalıştırır (C header adres haritasından üretilir:
-Address Map Editor → *C header…*).
+System Builder → *C header…*).
 
 ```
 python -m axil_studio.core.axilgen my_ip.regspec.json -o out --project bench.axproj.json   # komut satırı
@@ -154,7 +153,7 @@ Register seçenekleri: `o_<reg>_wr` / `o_<reg>_rd` strobe'ları (FIFO push/pop i
 **Export'a girenler:** `ip/<IP>/<ip>.v` (normal S_AXI_* portlu IP) ve `ip/<IP>/<ip>_pk.v` (HDL Designer wrapper'ı).
 Komut satırı `axilgen` ayrıca `<ip>_tb.v`, `<ip>_inst.v`, `<ip>_pk_inst.v`, `<ip>_regs.md`, `<ip>.hdlspec.json`
 (Verilog dosyalarının tek girdisi) ve `<ip>.regspec.json` (register haritasının tamamı) yazar. Excel register haritası Register Map Editor'dan
-(ya da tüm harita için Address Map Editor'dan) aktarılır; komut satırı `axilgen` ayrıca `<ip>_regmap.xlsx` yazar.
+(ya da tüm harita için System Builder'dan) aktarılır; komut satırı `axilgen` ayrıca `<ip>_regmap.xlsx` yazar.
 
 **Spec** (Register Map Editor, salt okunur): IP'nin **HDL spec**'ini gösterir, yani Verilog'u üreten koda giden verinin tamamını
 ve yalnızca onu: modül adı, HDL Designer wrapper'ı, registerlar (ad, offset, strobe'lar) ve bit alanları (ad, konum,
@@ -168,13 +167,13 @@ Her alana bir değer tablosu eklenebilir: her satırda değer, *okunursa anlamı
 Hangi sütunların kullanılacağı alan tipine bağlıdır: RO/CONST için sadece okuma, PULSE için sadece yazma,
 RW/W1C için ikisi de. HDL ve C yorumlarına açıklamanın yalnızca ilk satırı yazılır.
 
-**Excel kütük haritası** (Register Map Editor'da tek IP, Address Map Editor'da tüm adres haritası için `Excel'e aktar…`):
+**Excel kütük haritası** (Register Map Editor'da tek IP, System Builder'da tüm adres haritası için `Excel'e aktar…`):
 - *Özet*: IP açıklaması ve register listesi (haritaya bağlantılı)
 - *Kütük Haritası*: register ve alan satırları, ayrılmış bitler, reset değerleri, davranış, okuma/yazma anlamları
 - *Bit Görünümü*: 32 bitlik yerleşim, tipe göre renkli
 
 **Notlar**
-- Adres çözümü yalnızca alt bitlerle yapılır; interconnect'in tam adresi bağlanabilir. Register haritasında base adres yoktur; adresler yalnızca Address Map Editor'da verilir (Excel IP'nin adres haritasındaki ilk adresini kullanır, yerleşmemişse 0; komut satırında `--base` ile verilir, varsayılan 0). Eski `.regspec.json` dosyalarındaki `base` okunurken yok sayılır. Excel'de Özet sayfasındaki sarı hücre değişince tüm adresler formülle güncellenir.
+- Adres çözümü yalnızca alt bitlerle yapılır; interconnect'in tam adresi bağlanabilir. Register haritasında base adres yoktur; adresler yalnızca System Builder'da verilir (Excel IP'nin adres haritasındaki ilk adresini kullanır, yerleşmemişse 0; komut satırında `--base` ile verilir, varsayılan 0). Eski `.regspec.json` dosyalarındaki `base` okunurken yok sayılır. Excel'de Özet sayfasındaki sarı hücre değişince tüm adresler formülle güncellenir.
 - `i_reset` ve `o_irq` port adları ayrılmıştır (easyaxil'in iç reset sinyali ve kesme çıkışı); bunları üretecek register / alan adları doğrulamada reddedilir (ör. `RESET` registerında `RESET` RO alanı).
 - Libero: `C_AXI_ADDR_WIDTH` parametresini interconnect slave adres genişliğine eşitle; BIF tipi AXI4, slave slotu AXI4-Lite.
 - Tüm registerlar `S_AXI_ARESETN` ile resetlenir (PolarFire `initial` bloğunu yok sayar).
@@ -183,7 +182,27 @@ RW/W1C için ikisi de. HDL ve C yorumlarına açıklamanın yalnızca ilk satır
 
 
 
-## Address Map Editor
+## System Builder
+
+Eski **Address Map Editor** ile **Interconnect Configurator** tek araçta birleşti (eski bağlantılar da bunu açar).
+
+- **Düzen**: solda **Bus'lar** (üst bus ve her alt sistem; crossbar ise `nM · nS`, değilse *(direct)*), başlangıç
+  adresi, varsayılan pencere ve renk açıklaması. Ortada aynı sistemin üç görünümü: **Adres haritası** (şerit ve
+  düzenlenebilir adres ağacı), **Diyagram** (tüm sistem), **Pinler** (seçili bus'ın crossbar'ı, üretilen HDL'in
+  pinleriyle). Sağda seçili bus: **Bağlantı**, modül adı, wrapper stili, master'lar ve slave portları.
+- Seçim her yerde aynıdır: ağaçta bir slave seçilince onun bus'ı, bir alt sistem seçilince kendi bus'ı seçilir;
+  bus listesinde ya da diyagramda seçilen alt sistem ağaçta da seçilir.
+- **Bağlantı** (her bus için ayrı): **Auto** (varsayılan) bus'ta birden fazla master ya da slave varsa crossbar
+  üretir, bir master ve bir slave varsa master'ı doğrudan slave'e bağlar (crossbar yok). Bu üst bus için de
+  geçerlidir: hexbus'ın arkasında tek slave varsa `axil_xbar` üretilmez. **Crossbar** her zaman crossbar üretir
+  (adres çözülür, pencere dışı erişim decode hatası alır, sonradan port eklemeye yer). **Direct** yalnızca bir
+  master ve bir slave ile seçilebilir. Direkt bağlantıda adres çözülmez: slave'in penceresi dışındaki bir erişim de
+  o slave'e gider. Ayar üst bus için projenin `interconnect.connect`, alt sistem için `xbar.connect` alanında saklanır.
+- Üst çubuk: *IP Kütüphanesinden slave ekle…*, *Harici slave ekle…*, *Alt sistem ekle…*, *Master ekle*, *Register
+  haritasını düzenle*, *İçe aktar (.xbar.json)…*, **Dışa aktar** menüsü (Excel, C header, assembler include,
+  .xbar.json, diyagram PDF / draw.io) ve **HDL'i göster**.
+
+### Adres haritası
 
 - Adres haritası bir **ağaçtır**: üst seviyedeki her satır üst interconnect'in bir slave portudur, sıra port
   numarasıdır (SLAVE0, SLAVE1 …). Bir **alt sistemin** (Subsystem) altındaki satırlar onun slave'leridir (her bus
@@ -223,7 +242,7 @@ RW/W1C için ikisi de. HDL ve C yorumlarına açıklamanın yalnızca ilk satır
   Debug Bridge'den **Komut sıralayıcı** arayüzü açılır. cmd_seq IP kütüphanesine slave olarak eklenmez (hata verir).
   Örnek proje: `examples/cmd_seq/cmd_seq_demo.axproj.json`.
 - Üstteki şerit haritayı adres sırasıyla çizer; alt sistemler çerçeveli blok olarak, kendi penceresi taralı, içindekiler
-  içinde gösterilir. Renkler blok diyagramıyla aynıdır: IP mavi, harici slave gri, alt sistem şeftali.
+  içinde gösterilir. Renkler blok diyagramıyla aynıdır: IP mavi, harici slave gri, alt sistem teal.
 - **Varsayılan pencere** (başlangıç adresinin altında): boyutu elle seçilmemiş her slave'in adres aralığı, 4 KB ile
   başlar. **Boyut** hücresinden seçilen boyut ya da boyutun yanındaki **kilit düğmesi** o slave'in
   boyutunu kilitler, varsayılan değişse de değişmez; kilit açılınca (ya da *varsayılan* seçilince) yeniden bu ayarı
@@ -243,10 +262,10 @@ RW/W1C için ikisi de. HDL ve C yorumlarına açıklamanın yalnızca ilk satır
   register adresleri mutlak, bit alanları `_SHIFT` / `_MASK`). Programda `.include "<proje>_map.inc"`. Komut
   sıralayıcı arayüzü bu adları dosyaya gerek kalmadan doğrudan projeden alır.
 
-## Interconnect Configurator
+### Bus bağlantıları ve diyagram
 
-- Crossbar gereken her bus bir interconnect'tir: üst bus ve birden fazla slave'i ya da ek master'ı olan her alt
-  sistem. Solda **Interconnect'ler** listesi hiyerarşiyi gösterir; tek slave'li alt sistemler listede soluk ve
+- Crossbar gereken her bus bir interconnect'tir: birden fazla master'ı ya da slave'i olan üst bus ve alt sistemler
+  (ya da bağlantısı *Crossbar* seçilenler). Solda **Interconnect'ler** listesi hiyerarşiyi gösterir; tek slave'li alt sistemler listede soluk ve
   *(doğrudan)* olarak görünür, seçilince crossbar üretilmediği ve slave'in doğrudan bağlandığı yazar (modül adı
   kapalıdır, blok diyagramı tüm sistemi gösterir). Seçilen interconnect'in **modül adı** (alt sistemlerde varsayılan
   `axil_xbar_<alt sistem>`) ve **master'ları** ayarlanır. Bir alt sistemin crossbar'ında MASTER0 her zaman üst bus'tan
@@ -256,15 +275,16 @@ RW/W1C için ikisi de. HDL ve C yorumlarına açıklamanın yalnızca ilk satır
   geçer). HDL Generator her biri için ayarları gömülü `<alt sistem>_cmd_seq_pk.v` bloğunu ve cmd_seq RTL'ini
   (`hdl/cmd_seq/rtl`) `ip/cmd_seq/` altına export eder (S_AXI üst bus'taki SLAVE portuna, M_AXI alt sistemin
   MASTER0'ına ya da tek slave'ine bağlanır).
-- Slave portları adres haritasından gelir (salt okunur liste; satıra çift tık Address Map Editor'u açar, alt sistem
+- Slave portları adres haritasından gelir (salt okunur liste; satıra çift tık System Builder'ı açar, alt sistem
   satırına çift tık o alt sistemi seçer). Master'larda satırdaki kalem adı değiştirir, çöp kutusu siler;
   ada çift tık da olur.
 - **Blok diyagramı**: *Tüm sistem* görünümü bütün hiyerarşiyi soldan sağa çizer: master'lar → interconnect →
   slave'ler; alt sistem ayrı bir bloktur (üst bus'ın slave'i; kendi crossbar'ının MASTER0'ı ya da tek slave'ine
   doğrudan bağlı), ek master'lar onun altında durur. Bir interconnect'e ya da master'a tıklamak onu seçer, alt
   sisteme çift tık onu seçer. *Seçili interconnect (pinlerle)* görünümü tek crossbar'ı üretilen HDL'deki pin adları,
-  genişlikleri ve yönleriyle çizer. Bloklar türüne göre pastel renklidir (master yeşil, interconnect lila, IP mavi,
-  harici slave gri, alt sistem şeftali), zemin beyazdır. **Gösterim** seçimi bağlantıların ayrıntısını belirler: *Master / slave*
+  genişlikleri ve yönleriyle çizer. Bloklar rolüne göre ayrı renklidir (master mor, crossbar kehribar, IP mavi,
+  harici slave gri, alt sistem teal), zemin beyazdır. Her bağlantının master ucunda dolu **M**, slave ucunda boş **S**
+  rozeti vardır; direkt bağlantılar yeşil *direkt* etiketiyle gösterilir. **Gösterim** seçimi bağlantıların ayrıntısını belirler: *Master / slave*
   (bağlantı başına tek ok, varsayılan), *AXI Lite (Basitleştirilmiş Görünüm)* (tüm sistemde AW / W / B / AR / R
   kanalları, tek crossbar'da yöne göre gruplu sinyaller), *AXI Lite (Detaylı Görünüm)* (tüm pinler) ve *HDL
   Designer (REQ / RSP)*; üretilen dosyaları değiştirmez. **PDF…** ve **draw.io…** gösterilen diyagramı o anki görünüm
@@ -303,7 +323,7 @@ sinyalleri adlandırır ve dilimler:
 İki wrapper'da da slave başına `SLAVE<j>_ADDR` / `SLAVE<j>_MASK` generic'leri vardır ve axilxbar'ın
 `SLAVE_ADDR` / `SLAVE_MASK` parametresine olduğu gibi geçer: `(adres & MASK) == ADDR` ise slave j seçilir.
 Haritada olmayan adrese axilxbar kendisi DECERR döner. Port sayısı adres haritasından gelir; slave eklemek ya
-da çıkarmak için Address Map Editor'da değiştirip yeniden üret. Generic'i HDL tarafında değiştirirsen projedeki
+da çıkarmak için System Builder'da değiştirip yeniden üret. Generic'i HDL tarafında değiştirirsen projedeki
 adres haritasını da güncelle.
 
 Komut satırı arayüzün **Üret…** düğmesiyle aynı dosyaları üretir (arayüz olmadan doğrulamak için): projedeki
@@ -357,10 +377,10 @@ HDL Designer'da: hexbus `MASTER_AXI_REQ/RSP` ↔ xbar `_pk` `MASTER0_AXI_REQ/RSP
 
 ## UART-to-AXI Debug Bridge
 
-- Adres haritası Address Map Editor'dan gelir: aynı IP birden çok kez yerleştirildiyse her örnek kendi adı ve adresiyle ayrı listelenir. Projede olmayan IP'ler yalnızca hata ayıklama için **Ek IP** ile bir `.regspec.json`, başka bir `.axproj.json` ya da IP kütüphanesinden eklenir (projede `debug` altında saklanır, adres haritasını ve interconnect'i etkilemez). **Ham adres erişimi** ile haritası olmayan herhangi bir adres okunup yazılır.
+- Adres haritası System Builder'dan gelir: aynı IP birden çok kez yerleştirildiyse her örnek kendi adı ve adresiyle ayrı listelenir. Projede olmayan IP'ler yalnızca hata ayıklama için **Ek IP** ile bir `.regspec.json`, başka bir `.axproj.json` ya da IP kütüphanesinden eklenir (projede `debug` altında saklanır, adres haritasını ve interconnect'i etkilemez). **Ham adres erişimi** ile haritası olmayan herhangi bir adres okunup yazılır.
 - Her bit alanının "Yazılacak" girişi tipine göre seçilir: tanımlı yazma değerleri varsa liste, bool / 1 bit için anahtar, diğerleri için alanın veri tipinde (uint, int, hex, binary, fixed point, ASCII …) sayı kutusu. **PULSE** alanları için *Darbe gönder*, **W1C** bayrakları için *Temizle* düğmesi anında yazar; RO / CONST salt okunurdur.
 - Yazma read-modify-write'tır: okunan değer temel alınır, PULSE ve W1C bitleri 0 yazılır; salt yazılır registerlarda son yazılan değer temel alınır.
-- Her bit alanının **⋯** menüsü (ya da sağ tık): **Özel değer yaz…** istenen veri tipinde değeri yazılacağa ekler ya da hemen yazar, **Register Map Editor'da düzenle…** IP'nin register haritasını o bit alanı seçili olarak açar. Ağaçta sağ tık: *Register haritasını düzenle* (Register Map Editor), *Adresini düzenle* (Address Map Editor). Register haritası ve proje adresleri Debug Bridge'de değiştirilmez.
+- Her bit alanının **⋯** menüsü (ya da sağ tık): **Özel değer yaz…** istenen veri tipinde değeri yazılacağa ekler ya da hemen yazar, **Register Map Editor'da düzenle…** IP'nin register haritasını o bit alanı seçili olarak açar. Ağaçta sağ tık: *Register haritasını düzenle* (Register Map Editor), *Adresini düzenle* (System Builder). Register haritası ve proje adresleri Debug Bridge'de değiştirilmez.
 - Sağ tarafta üstte sekmeler: **Register**, **Canlı izleme**, **Config**; **Trafik** altta, yüksekliği ayarlanabilir. Hangi ekrandan okunursa okunsun (register paneli, canlı izleme, config) son okunan değer ve saati her ekranda gösterilir.
 - **Canlı izleme**: İzle düğmesi ya da ağaçta sağ tık ile eklenen registerlar seçilen periyotta (ms) okunur; değişen değerler vurgulanır. Register satırına tıklayınca bit alanları alt satırlarda değer ve anlamlarıyla açılır. Seçili registerın **geçmişi** (milisaniye zaman damgalı her okuma ya da yalnızca değişimler, değişen bit alanlarıyla) altta listelenir; tüm kayıt **CSV'ye aktar** ile dışa alınır.
 - **Config**: Config'e ekle ile register panelindeki yazılacak değer listeye eklenir; satıra çift tıklayınca bit alanlarıyla düzenlenip güncellenir. Satıra tıklayınca bit alanları açılır; *Cihazda* sütunu son okunan değeri gösterir, config'ten farklı alanlar kırmızıdır. Sıralama, Cihazdan oku, Karşılaştır, Cihaza gönder (sırayla yazar ve geri okur), `.axcfg.json` aç / kaydet.
@@ -515,7 +535,7 @@ blok generic görmez, 32 bitlik değerler taşmaz.
 - **Yapılandır…:** IP'nin üretici penceresini açar (bloğun satırı, IP'nin başlık satırı ya da dosyalarından biri
   seçiliyken; birden çok örnek varsa hangisi olduğu sorulur; çift tık ve sağ tık menüsü de açar). Hesaplanan değerler yazarken güncellenir (baud
   böleni, gerçek baud ve hata %, DE çevrimleri …); hata varsa Tamam kapalıdır.
-- Address Map Editor'da örneğe sağ tık → *HDL bloğunu yapılandır*.
+- System Builder'da örneğe sağ tık → *HDL bloğunu yapılandır*.
 
 | Üretici | Ayarlar | Parametreler |
 |---|---|---|
@@ -531,7 +551,7 @@ IP, üreticisini kütüphane kaydında belirtir (`"hdl_gen": "axiluart_phy"`). Y
 - **Bu projedeki IP'ler**: projedeki tüm IP tanımları; altlarında adres haritasındaki örnekleri ve adresleri.
   Projedeki IP için: *Adres haritasına ekle*, *Register Map Editor'da aç*, *HDL'i göster*, *Kaynak dosyalar…*
   (IP'nin kendi HDL dosyaları, derleme sırasıyla; HDL Generator export'a kopyalar), *Kütüphaneye kaydet…*,
-  *Projeden kaldır* (örnekleri de çıkar). Bir örneğe çift tık Address Map Editor'u açar.
+  *Projeden kaldır* (örnekleri de çıkar). Bir örneğe çift tık System Builder'ı açar.
 - **Kütüphaneler**: IP kütüphaneleri `.axlib.json` dosyalarıdır; aynı anda birden fazla kütüphane açılabilir,
   açık kütüphaneler projeler arasında açık kalır. Her değişiklik dosyaya hemen yazılır. Kütüphanedeki IP
   *Projeye al* ile adres verilmeden projenin IP'lerine kopyalanır, *Adres haritasına ekle* ile ayrıca

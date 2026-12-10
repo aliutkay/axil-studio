@@ -28,11 +28,11 @@ LIGHT = {
     # list rows: white with a faint second tone; lists are framed by a thin border
     "row": "#FFFFFF", "row_alt": "#F7F8FA", "list_bg": "#FFFFFF",
     # block colours (block diagram, memory strip): pastel fill / border / title per block kind
-    "blk_ip": "#DDEBFB", "blk_ip_b": "#7FA8DA", "blk_ip_t": "#1F4E86",
+    "blk_ip": "#E6EFFC", "blk_ip_b": "#2F6DB5", "blk_ip_t": "#0F2A4D",
     "blk_ext": "#ECEEF2", "blk_ext_b": "#A3ABB8", "blk_ext_t": "#465063",
-    "blk_xbar": "#E8E1F7", "blk_xbar_b": "#9B88D3", "blk_xbar_t": "#4A3A8C",
-    "blk_master": "#DDF2E3", "blk_master_b": "#7FBF92", "blk_master_t": "#245C35",
-    "blk_bridge": "#FDEBD6", "blk_bridge_b": "#E0A766", "blk_bridge_t": "#8A5414",
+    "blk_xbar": "#FFE7AE", "blk_xbar_b": "#A86A0F", "blk_xbar_t": "#5E3B00",
+    "blk_master": "#EBDDF7", "blk_master_b": "#6B3FA0", "blk_master_t": "#43206E",
+    "blk_bridge": "#DDF3EE", "blk_bridge_b": "#00796B", "blk_bridge_t": "#0D3B34",
     "diagram_bg": "#FFFFFF",
     # register access colours (Debug Bridge lists, pills) and status tints
     "acc_RW": "#1D5FCC", "acc_RO": "#1A7A43", "acc_WO": "#5A6475", "acc_PULSE": "#8A5F00", "acc_W1C": "#B4232A",
@@ -52,11 +52,11 @@ DARK = {   # black / graphite, not navy; the corporate blue stays on buttons and
     "hover": "#232328", "selection": "#2C3A57", "danger": "#EF6B6B", "success": "#5CBF73",
     "warning": ORANGE, "highlight": ORANGE, "input": "#101013",
     "row": "#151518", "row_alt": "#1A1A1E", "list_bg": "#151518",
-    "blk_ip": "#1C2A3D", "blk_ip_b": "#4F7DB5", "blk_ip_t": "#A9C8EE",
+    "blk_ip": "#17283F", "blk_ip_b": "#4F86C6", "blk_ip_t": "#B5D2F2",
     "blk_ext": "#24262B", "blk_ext_b": "#646C7A", "blk_ext_t": "#C2C8D2",
-    "blk_xbar": "#2A2440", "blk_xbar_b": "#7D6BC0", "blk_xbar_t": "#CBBEF2",
-    "blk_master": "#1D3125", "blk_master_b": "#5A9E6E", "blk_master_t": "#B3E0C0",
-    "blk_bridge": "#3A2B19", "blk_bridge_b": "#C08A47", "blk_bridge_t": "#F2CB98",
+    "blk_xbar": "#3A2C0E", "blk_xbar_b": "#A87318", "blk_xbar_t": "#F5D58F",
+    "blk_master": "#2E1F42", "blk_master_b": "#9A6FD0", "blk_master_t": "#DCC7F4",
+    "blk_bridge": "#0F2E2A", "blk_bridge_b": "#2FA191", "blk_bridge_t": "#A6E3D8",
     "diagram_bg": "#151518",
     "acc_RW": "#7FAEF5", "acc_RO": "#6CCB8F", "acc_WO": "#A3ABB8", "acc_PULSE": "#E3B341", "acc_W1C": "#F08080",
     "changed": "#F2A33C", "op_read": "#B4A0F0", "watch_dot": "#5CBF73",
@@ -208,6 +208,12 @@ QPushButton:disabled, QToolButton:disabled {{ color: {muted}; background: {surfa
 QPushButton[variant="primary"] {{ background: {primary}; border-color: {primary}; color: {accent_text}; font-weight: 600; }}
 QPushButton[variant="primary"]:hover {{ background: {primary_hover}; border-color: {primary_hover}; }}
 QPushButton[variant="primary"]:disabled {{ background: {accent_soft}; border-color: {accent_soft}; color: {muted}; }}
+/* segmented choice (System Builder: Auto / Crossbar / Direct) */
+QPushButton[segment] {{ border-radius: 0; padding: 6px 8px; }}
+QPushButton[segment="first"] {{ border-top-left-radius: 6px; border-bottom-left-radius: 6px; }}
+QPushButton[segment="last"] {{ border-top-right-radius: 6px; border-bottom-right-radius: 6px; }}
+QPushButton[segment]:checked {{ background: {primary}; border-color: {primary}; color: {accent_text}; font-weight: 600; }}
+QPushButton[segment]:checked:disabled {{ background: {danger}; border-color: {danger}; color: {accent_text}; }}
 /* secondary buttons: a light outline, so text-only ones never read as plain text; disabled ones fade out */
 QPushButton[variant="ghost"], QToolButton[variant="ghost"] {{ background: transparent; border-color: {border}; }}
 QPushButton[variant="ghost"]:hover, QToolButton[variant="ghost"]:hover {{ background: {hover}; border-color: {accent}; }}

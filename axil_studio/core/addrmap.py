@@ -5,9 +5,10 @@ slave ports in order (SLAVE0, SLAVE1 …). A subsystem (inst.bridge) is one slav
 groups the entries behind it (inst.children, in port order, any depth); its window starts with
 `self_window` bytes of its own, the rest is forwarded unchanged to its contents.
 
-A subsystem gets an interconnect of its own only when it needs one (has_xbar): more than one
-slave behind it, or extra masters. With a single slave and no extra master, the upper bus port
-connects straight to that slave and no crossbar is generated.
+Every bus (the top one and each subsystem) gets a crossbar only when it needs one (has_xbar):
+more than one slave or more than one master, unless its connection mode says "xbar" (always a
+crossbar). With one master and one slave the master port connects straight to that slave and no
+crossbar is generated.
 
 Addresses are global: every bus decodes the whole address and a subsystem forwards it
 unchanged, so its contents always lie inside its window.
@@ -16,8 +17,8 @@ An entry is either automatic (consecutive, window-aligned, in list order: from t
 address on the top bus, after the subsystem's own window inside a subsystem) or fixed (base
 typed by hand). A subsystem's window grows with its contents unless its size was chosen by hand
 (then contents that do not fit are an error). The same IP definition can be placed any number of
-times. The Address Map Editor edits the tree, the Interconnect Configurator turns every bus that
-needs one into a crossbar, the Debug Bridge reads registers through it.
+times. The System Builder edits the tree and the connection of every bus, the HDL Generator writes
+the crossbars, the Debug Bridge reads registers through them.
 """
 
 from . import xbargen as X
@@ -149,7 +150,7 @@ def xbar_slaves(project, bridge=None):
 
 
 def xbar_masters(project, bridge=None):
-    """Masters of a level's interconnect: the top's come from the Interconnect Configurator
+    """Masters of a level's interconnect: the top's come from the System Builder
     settings, a bridge's interconnect has the bridge as MASTER0 plus its extra masters."""
     if bridge is None:
         ms = (project.interconnect or {}).get("masters") or [{"name": "hexbus"}]
@@ -174,12 +175,30 @@ def levels(project):
     return [None] + project.bridges()
 
 
+CONNECT_MODES = ("auto", "xbar", "direct")
+
+
+def connect_mode(project, bridge=None):
+    """How a bus is connected: "auto" (a crossbar only when it is needed), "xbar" (always a
+    crossbar) or "direct" (the master port wired straight to the one slave). The top bus's mode
+    is in the project's interconnect settings, a subsystem's on the subsystem."""
+    d = (project.interconnect if bridge is None else bridge.xbar) or {}
+    mode = d.get("connect", "auto")
+    return mode if mode in CONNECT_MODES else "auto"
+
+
+def needs_xbar(project, bridge=None):
+    """True when a bus cannot be a direct link: more than one slave or more than one master."""
+    return len(project.level(bridge)) > 1 or len(xbar_masters(project, bridge)) > 1
+
+
 def has_xbar(project, bridge=None):
-    """True when a bus is a crossbar: always the top bus; a subsystem only with more than one
-    slave behind it or extra masters (otherwise its port connects straight to its one slave)."""
-    if bridge is None:
+    """True when a bus is generated as a crossbar: always with the mode "xbar", otherwise only
+    when it is needed (more than one slave or master); with one master and one slave the master
+    port connects straight to that slave and no crossbar is generated."""
+    if connect_mode(project, bridge) == "xbar":
         return True
-    return len(bridge.children) > 1 or bool(bridge.xbar_masters)
+    return needs_xbar(project, bridge)
 
 
 def xbar_levels(project):
@@ -194,6 +213,8 @@ def xbar_of(project, inst):
         parent = project.parent_of(inst)
         if has_xbar(project, parent):
             return parent, project.level(parent).index(inst)
+        if parent is None:                 # a direct top bus: no crossbar on the way
+            return None, None
         inst = parent
 
 
@@ -350,6 +371,8 @@ def validate(project):
         if bridge is not None and bridge.sequencer:
             from . import cmdseq
             errs += cmdseq.check(project, bridge, window_of(project, bridge))
+        if connect_mode(project, bridge) == "direct" and needs_xbar(project, bridge):
+            errs.append(tr("{0}: a direct link needs one master and one slave ({1} masters, {2} slaves); choose Auto or Crossbar").format(level_name(project, bridge), len(xbar_masters(project, bridge)), len(items)))
         if has_xbar(project, bridge):
             bname = level_name(project, bridge)
             mod = xbar_module(project, bridge)

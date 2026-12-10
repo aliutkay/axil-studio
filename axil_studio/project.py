@@ -4,7 +4,7 @@ The common file is the project (.axproj.json, model.Project). It holds
   * IP definitions (register maps): Register Map Editor writes them, HDL Generator
     generates and exports their HDL, IP Library moves them to and from library files,
   * the address map (IP instances with base addresses; one IP may be placed several times):
-    Address Map Editor edits it, Interconnect Configurator builds the crossbar from it,
+    System Builder edits it, System Builder builds the crossbar from it,
   * UART-to-AXI Debug Bridge reads and writes the registers of the instances on the board.
 """
 
@@ -124,7 +124,7 @@ class ProjectContext(QObject):
         try:
             addrmap.readdress(self.project)
         except ValueError:
-            pass                    # reported by the Address Map Editor
+            pass                    # reported by the System Builder
         self.history.push(self._snapshot())
         self.dirty = not self.history.is_saved()
         self.modified.emit(source)

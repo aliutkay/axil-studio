@@ -1128,7 +1128,7 @@ def main():
     ap.add_argument("--xbar", metavar="AXPROJ",
                     help="generate the axilxbar wrappers of a project (.axproj.json: every interconnect, the top one "
                          "and the one of each subsystem with more than one slave, with the project's module names and masters, "
-                         "exactly as the Interconnect Configurator does) or of one .xbar.json")
+                         "exactly as the System Builder does) or of one .xbar.json")
     ap.add_argument("--nm", type=int, default=None, help="--xbar: override the top interconnect's masters with "
                                                          "this many (hexbus, master1, ...)")
     ap.add_argument("--xbar-name", default=None, help="--xbar: override the top interconnect's module name")

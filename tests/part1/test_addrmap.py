@@ -125,7 +125,7 @@ def test_validation_errors():
 def test_module_name_clashes(module, clash):
     p = project()
     A.add_instance(p, "ip")
-    p.interconnect = {"module": module}
+    p.interconnect = {"module": module, "connect": "xbar"}
     assert bool(A.module_clashes(p)) == clash
 
 

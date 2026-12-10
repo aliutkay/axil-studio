@@ -135,7 +135,8 @@ def test_tool_page(qapp, no_dialogs, monkeypatch, tmp_path):
     sec = _sections(page)
     assert list(sec) == ["slaves", "masters", "xbars", "seqs"]
     assert sec["slaves"] == ["GPIO", "UART1", "UART2"] and sec["masters"] == ["hexbus"]     # hexbus by itself
-    assert sec["seqs"] == ["SEQ_MAIN", "SEQ_GPIO", "SEQ_UART"] and "axil_xbar" in sec["xbars"]
+    # the top bus has one slave (SEQ_MAIN): Auto wires hexbus straight to it, no top crossbar
+    assert sec["seqs"] == ["SEQ_MAIN", "SEQ_GPIO", "SEQ_UART"] and sec["xbars"] == ["axil_xbar_SEQ_MAIN", "axil_xbar_SEQ_UART"]
     assert page.todo_pill.text().startswith("4") and not page.todo_pill.isHidden()
     uart1 = page.block("instance:UART1")
     assert [f.name for f in uart1.files][-2:] == ["uart1_pk.v", "uart1_axi.v"] and not uart1.configured
@@ -155,7 +156,7 @@ def test_tool_page(qapp, no_dialogs, monkeypatch, tmp_path):
     # the menu says why a block cannot be removed
     texts = [a.text() for a in page.context_menu().actions()]
     rm = next(a for a in page.context_menu().actions() if a.text().startswith("Remove from project"))
-    assert not rm.isEnabled() and "Address Map" in rm.text() and any(t.startswith("Configure UART2") for t in texts)
+    assert not rm.isEnabled() and "System Builder" in rm.text() and any(t.startswith("Configure UART2") for t in texts)
     # a generator block added by hand
     assert page.add_generator_block("hexbus_axil_top", "DBG") == "DBG"
     assert page.select("DBG") and page.rm_btn.isEnabled() and "DBG" in _sections(page)["hand"]
@@ -188,7 +189,7 @@ def test_tool_page(qapp, no_dialogs, monkeypatch, tmp_path):
 
 
 def test_hand_added_master_becomes_the_interconnect_master():
-    """A hexbus block added by hand earlier is the Interconnect Configurator's master now (same settings)."""
+    """A hexbus block added by hand earlier is the System Builder's master now (same settings)."""
     p = Project.load(RS485)
     GN.blocks(p)["hexbus"] = {"generator": "hexbus_axil_top", "settings": {"baud": 9600}, "free": True}
     assert [r for r in GN.rows(p) if r[0] == "hexbus"] == [("hexbus", "hexbus_axil_top", "master")]

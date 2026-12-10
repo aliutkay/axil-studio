@@ -1,8 +1,8 @@
 """AXIL Studio: hub for the AXI4-Lite tools.
 
   Register Map Editor        registers, bit fields and value meanings of one IP (no address)
-  Address Map Editor         IP instances placed at base addresses (an IP may be used many times)
-  Interconnect Configurator  crossbar settings of the address map (masters, names, port style)
+  System Builder         IP instances placed at base addresses (an IP may be used many times)
+  System Builder  crossbar settings of the address map (masters, names, port style)
   HDL Generator              every HDL file of the project in one export folder
   UART-to-AXI Debug Bridge   live register access over hexbus/UART
   IP Library                 project IPs and reusable IP library files
@@ -15,7 +15,7 @@ import os
 
 APP_NAME = "AXIL Studio"
 RELEASE_STAGE = "early-alpha"     # early-alpha → alpha → beta → release
-APP_VERSION = "0.1.58"
+APP_VERSION = "0.1.59"
 ORG_NAME = "AXIL"
 
 

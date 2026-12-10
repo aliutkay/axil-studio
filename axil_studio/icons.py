@@ -17,7 +17,7 @@ PATHS = {
     "wrapper": '<rect x="3.5" y="3.5" width="17" height="17" rx="2.5"/><rect x="8.5" y="8.5" width="7" height="7" rx="1"/>',
     # table with a bit row: Register Map Editor
     "regmap": '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18M3 14h18M9 9v11M15 9v11"/>',
-    # stacked address blocks with a pointer: Address Map Editor
+    # stacked address blocks with a pointer: System Builder
     "addrmap": '<rect x="8" y="3" width="13" height="5" rx="1"/><rect x="8" y="10" width="13" height="5" rx="1"/>'
                '<rect x="8" y="17" width="13" height="4" rx="1"/><path d="M2 12.5h4M4.5 10.5l2 2-2 2"/>',
     # crossbar, every input to every output: Interconnect

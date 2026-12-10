@@ -579,7 +579,7 @@ class SystemDiagram(BlockDiagram):
     no extra master, connected straight to that slave. Each
     connection shows its AXI4-Lite channels or the HDL Designer REQ / RSP pair. Click an
     interconnect or a master to pick that interconnect, a slave to select it; double-click a
-    subsystem to pick it, any other slave to edit it in the Address Map Editor."""
+    subsystem to pick it, any other slave to edit it in the System Builder."""
 
     levelClicked = Signal(str)
     instClicked = Signal(str)
@@ -632,7 +632,16 @@ class SystemDiagram(BlockDiagram):
             self._items.append(("m", r, ("", i, m.name, False)))
             mrects.append(r)
             y += self.MASTER_H + self.VGAP
-        bottom = self._level(A, None, TOP - 40, 0, mrects)
+        if A.has_xbar(proj, None) or not proj.level(None):
+            bottom = self._level(A, None, TOP - 40, 0, mrects)
+        else:                                    # a direct top bus: the master wired to its one slave
+            inst = proj.level(None)[0]
+            s = A.xbar_slaves(proj, None)[0]
+            bad = 0 in A.overlapping(proj, None)
+            r0 = mrects[0]
+            cy = r0.top() + (r0.height() - (self.BRIDGE_H if inst.bridge else self.LEAF_H)) / 2
+            _, bottom = self._entry(A, inst, s, 0, bad, 0, cy)
+            self._wires.append((r0.right(), self._colx(1), r0.center().y(), "", "d"))
         w = self._colx(self._maxdepth + 1) + self.SW + MARGIN
         self._size = QSize(int(w), int(max(bottom, y) + 30))
         self._fit()
@@ -707,7 +716,7 @@ class SystemDiagram(BlockDiagram):
         tiny.setPixelSize(8)
         base = QFont(self.font())
         cv.text(QRectF(MARGIN, 8, 1400, 20),
-                tr("Display: {0} · requests flow left to right (master → interconnect → slave) · subsystem: a slave of the upper bus, MASTER0 of its own crossbar or connected straight to its single slave").format(MODE_TEXT[self.mode]), t["muted"], base,
+                tr("Display: {0} · every link runs from a master port (M) to a slave port (S) · a subsystem is a slave of the upper bus and the master of its own bus · a bus with one master and one slave is a direct link").format(MODE_TEXT[self.mode]), t["muted"], base,
                 elide=False)
         # legend: one swatch per block kind
         x = MARGIN
@@ -734,12 +743,33 @@ class SystemDiagram(BlockDiagram):
                 cv.rect(lab, t["diagram_bg"], None, 0, 2)          # the label cuts its line
                 cv.text(lab, name, color, f, Qt.AlignmentFlag.AlignCenter, elide=False)
         self._blocks(cv, t, bold, small)
+        for a, b, y, label, side in self._wires:      # every link: M at the master end, S at the slave end
+            self._badge(cv, t, QPointF(a + 12, y), "M")
+            self._badge(cv, t, QPointF(b - 12, y), "S")
         for a, b, y, label, side in self._wires:
             if side == "m":
                 cv.text(QRectF(b + 4, y - 8, 40, 16), label, t["muted"], small)
             elif side == "s":
                 cv.text(QRectF(a - 44, y - 8, 40, 16), label, t["muted"], small,
                         Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+            elif side == "d":
+                chip = QRectF(a + (b - a) / 2 - 24, y - 26, 48, 16)
+                cv.rect(chip, t["ok_bg"], t["ok_b"], 1, 8)
+                cv.text(chip, tr("direct"), t["ok_t"], small, Qt.AlignmentFlag.AlignCenter, elide=False)
+
+    def _badge(self, cv, t, c, letter):
+        """A port marker on a link: M (filled) where the master drives it, S (hollow) where the slave takes it."""
+        f = theme.mono_font()
+        f.setPixelSize(10)
+        f.setBold(True)
+        r = QRectF(c.x() - 8, c.y() - 8, 16, 16)
+        if letter == "M":
+            cv.rect(r, t["text"], t["text"], 1, 8)
+            cv.text(r, "M", t["diagram_bg"], f, Qt.AlignmentFlag.AlignCenter, elide=False)
+        else:
+            cv.rect(r, t["diagram_bg"], t["text"], 1.5, 8)
+            cv.text(r, "S", t["text"], f, Qt.AlignmentFlag.AlignCenter, elide=False)
+        self._hits.append((r, "pin", -1, tr("Master port (drives the link)") if letter == "M" else tr("Slave port (answers the link)")))
 
     def _blocks(self, cv, t, bold, small):
         for kind, r, data in self._items:
@@ -799,7 +829,7 @@ class SystemDiagram(BlockDiagram):
         elif is_bridge:
             tip = (tr("{0} · {1}\n{2}\nSLAVE{3} on the upper bus, connected straight to its single slave\nDouble-click: select the subsystem").format(inst.name, A.BRIDGE_LABEL, rng, j))
         else:
-            tip = tr("SLAVE{0} · {1}\n{2}\nDouble-click: edit in the Address Map Editor").format(j, inst.name, rng)
+            tip = tr("SLAVE{0} · {1}\n{2}\nDouble-click: edit in the System Builder").format(j, inst.name, rng)
         self._hits.append((r, "b" if is_bridge else "s", inst.name, tip))
 
     # ------------------------------------------------------------ mouse

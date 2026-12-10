@@ -49,7 +49,7 @@ def test_programs_assemble_in_the_window():
 
 
 def test_generated_hdl_is_current():
-    """examples/cmd_seq_rs485/hdl = what the Interconnect Configurator writes for the project."""
+    """examples/cmd_seq_rs485/hdl = what the System Builder writes for the project."""
     p = _project()
     want = {}
     for b in A.xbar_levels(p):

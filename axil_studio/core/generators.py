@@ -161,12 +161,12 @@ def blocks(project):
     return project.hdl_gen.setdefault("blocks", {})
 
 
-# bus masters of the Interconnect Configurator whose name says which generator makes them
+# bus masters of the System Builder whose name says which generator makes them
 MASTER_GENERATORS = {"hexbus": "hexbus_axil_top"}
 
 
 def masters(project):
-    """[(name, generator id or "", where)] of the bus masters the Interconnect Configurator lists:
+    """[(name, generator id or "", where)] of the bus masters the System Builder lists:
     the top bus's (where = "") and the extra masters of subsystems (where = subsystem name). The
     generator: the master's own "generator", a block stored for it, or MASTER_GENERATORS."""
     stored = (project.hdl_gen or {}).get("blocks", {})
@@ -194,7 +194,7 @@ def masters(project):
 
 def rows(project):
     """[(name, generator id, kind)] the HDL Generator makes blocks for: address-map instances whose IP
-    has a generator ("instance"), the bus masters of the Interconnect Configurator that have one
+    has a generator ("instance"), the bus masters of the System Builder that have one
     ("master", e.g. the hexbus Debug Bridge), then the blocks added by hand ("block")."""
     out = []
     for inst, _ in project.walk():

@@ -63,6 +63,8 @@ class ToolPage(QWidget):
         """Open (or raise) another tool's window that shares this page's project; returns the window."""
         from PySide6.QtWidgets import QApplication
         from axil_studio.hub import HubWindow, ToolWindow
+        from axil_studio.tools import resolve
+        tool_id = resolve(tool_id)
         hub = next((w for w in QApplication.topLevelWidgets() if isinstance(w, HubWindow) and w.ctx is self.ctx),
                    None)
         if hub is not None:
@@ -85,10 +87,9 @@ class ToolPage(QWidget):
         return w
 
     def edit_address_map(self, instance=None):
-        """Every address edit goes through the Address Map Editor."""
-        w = self.open_tool("addrmap")
-        if instance:
-            w.page.select_instance(instance)
+        """Every address edit goes through the System Builder (its address map view)."""
+        w = self.open_tool("system")
+        w.page.select_instance(instance)
         return w
 
     def pick_ip(self, title=tr("Select IP"), note=""):

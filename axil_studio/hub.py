@@ -12,7 +12,7 @@ from PySide6.QtWidgets import (QApplication, QFileDialog, QFrame,
 
 from axil_studio import APP_NAME, ORG_NAME, ROOT, icons, theme, ui, version_text
 from axil_studio.project import PROJECT_FILTER, ProjectContext
-from axil_studio.tools import TOOLS, TOOLS_BY_ID
+from axil_studio.tools import TOOLS, TOOLS_BY_ID, resolve
 from axil_studio import errors, i18n
 from axil_studio.i18n import tr
 
@@ -464,6 +464,7 @@ class HubWindow(QMainWindow):
         self._update_title()
 
     def open_tool_window(self, tool_id):
+        tool_id = resolve(tool_id)
         w = self.tool_windows.get(tool_id)
         if w is None:
             w = ToolWindow(self.ctx, tool_id, owned=False)
@@ -516,7 +517,7 @@ class ToolWindow(QMainWindow):
     def __init__(self, ctx: ProjectContext, tool_id, owned=True):
         super().__init__()
         self.ctx, self.owned = ctx, owned
-        cls = TOOLS_BY_ID[tool_id]
+        cls = TOOLS_BY_ID[resolve(tool_id)]
         self.page = cls(ctx)
         self.tool_title = f"{cls.title} {version_text()}"
         self.setCentralWidget(self.page)
