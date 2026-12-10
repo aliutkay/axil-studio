@@ -832,7 +832,7 @@ class RegMapEditorPage(ToolPage):
     subtitle = tr("Define the registers, bit fields, access types and value encodings of an AXI4-Lite IP.")
     description = tr("Register map design for AXI4-Lite IPs: registers, bit fields, access types, reset values and value encodings, with port import from Verilog and VHDL and Excel export.")
     icon_name = "regmap"
-    hub_text = tr("Define registers and bit fields")
+    hub_text = tr("Registers and bit fields of an IP")
 
     def __init__(self, ctx, parent=None):
         super().__init__(ctx, parent)

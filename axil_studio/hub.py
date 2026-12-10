@@ -157,6 +157,43 @@ class _ThemeMenu(QObject):
             a.setChecked(theme.manager().mode == mode)
 
 
+def build_tools_menu(window, menubar, open_cb):
+    """Every tool (Ctrl+1 …): the hub opens them, a tool window jumps to another one."""
+    m = menubar.addMenu(tr("&Tools"))
+    for i, tool in enumerate(TOOLS):
+        a = m.addAction(icons.icon(tool.icon_name, "accent", 16), tool.title,
+                        lambda *_, t=tool: open_cb(t.tool_id))
+        a.setShortcut(QKeySequence(f"Ctrl+{i + 1}"))
+    return m
+
+
+def build_help_menu(window, menubar):
+    m = menubar.addMenu(tr("&Help"))
+    m.addAction(tr("About {0}").format(APP_NAME), lambda: show_about(window))
+    m.addAction(tr("Open log folder"), open_logs)
+    return m
+
+
+def open_logs():
+    from PySide6.QtCore import QUrl
+    from PySide6.QtGui import QDesktopServices
+    os.makedirs(errors.log_dir(), exist_ok=True)
+    QDesktopServices.openUrl(QUrl.fromLocalFile(errors.log_dir()))
+
+
+def show_about(parent):
+    QMessageBox.about(parent, tr("About {0}").format(APP_NAME),
+                      f"<b>{APP_NAME}</b> {version_text()}<br><br>"
+                      + tr("Register maps, the system's addresses and connections, HDL export and on-hardware testing for AXI4-Lite IPs.")
+                      + "<br><br>" + tr("Includes ZipCPU wb2axip cores (Apache 2.0, Gisselquist Technology LLC)."))
+
+
+def window_title(ctx, tool=None):
+    """“project — tool — AXIL Studio” (no project open: without the project)."""
+    parts = ([ctx.display_name] if ctx.is_open else []) + ([tool] if tool else []) + [APP_NAME]
+    return " — ".join(parts)
+
+
 def build_view_menu(window, menubar):
     m = menubar.addMenu(tr("&View"))
     window._theme_menu = _ThemeMenu(window, m.addMenu(tr("Theme")))
@@ -618,13 +655,8 @@ class HubWindow(QMainWindow):
         self.actions.build_menu(mb)
         self.actions.build_edit_menu(mb)
         build_view_menu(self, mb)
-        tm = mb.addMenu(tr("&Tools"))
-        for i, tool in enumerate(TOOLS):
-            a = tm.addAction(tool.title, lambda *_, t=tool: self.open_tool_window(t.tool_id))
-            a.setShortcut(QKeySequence(f"Ctrl+{i + 1}"))
-        hm = mb.addMenu(tr("&Help"))
-        hm.addAction(tr("About {0}").format(APP_NAME), self._about)
-        hm.addAction(tr("Open log folder"), self._open_logs)
+        build_tools_menu(self, mb, self.open_tool_window)
+        build_help_menu(self, mb)
         self.statusBar().showMessage(tr("Ready"))
         ctx.state_changed.connect(self._update_title)
         self._update_title()
@@ -653,19 +685,7 @@ class HubWindow(QMainWindow):
         self.tool_windows.pop(tool_id, None)
 
     def _update_title(self):
-        self.setWindowTitle(f"{self.ctx.display_name} — {APP_NAME}" if self.ctx.is_open else APP_NAME)
-
-    def _open_logs(self):
-        from PySide6.QtCore import QUrl
-        from PySide6.QtGui import QDesktopServices
-        os.makedirs(errors.log_dir(), exist_ok=True)
-        QDesktopServices.openUrl(QUrl.fromLocalFile(errors.log_dir()))
-
-    def _about(self):
-        QMessageBox.about(self, tr("About {0}").format(APP_NAME),
-                          f"<b>{APP_NAME}</b> {version_text()}<br><br>"
-                          + tr("Register maps, address maps and on-hardware testing for AXI4-Lite slave IPs.")
-                          + "<br><br>" + tr("Includes ZipCPU wb2axip cores (Apache 2.0, Gisselquist Technology LLC)."))
+        self.setWindowTitle(window_title(self.ctx))
 
     def closeEvent(self, ev):
         wins = list(self.tool_windows.values())
@@ -689,7 +709,7 @@ class ToolWindow(QMainWindow):
         self.ctx, self.owned = ctx, owned
         cls = TOOLS_BY_ID[resolve(tool_id)]
         self.page = cls(ctx)
-        self.tool_title = f"{cls.title} {version_text()}"
+        self.tool_title = cls.title
         self.setCentralWidget(self.page)
         self.resize(1180, 780)
         self.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
@@ -699,6 +719,8 @@ class ToolWindow(QMainWindow):
         self.actions.build_edit_menu(self.menuBar(), self.page)
         self.page.build_menus(self.menuBar())
         build_view_menu(self, self.menuBar())
+        build_tools_menu(self, self.menuBar(), self.page.open_tool)
+        build_help_menu(self, self.menuBar())
         issues = getattr(self.page, "issues", None)
         if issues is not None:            # validation lives in the bottom line, not in a panel
             self.statusBar().addPermanentWidget(issues)
@@ -707,7 +729,7 @@ class ToolWindow(QMainWindow):
         self._update_title()
 
     def _update_title(self):
-        self.setWindowTitle(f"{APP_NAME} {self.tool_title} | {self.ctx.display_name}")
+        self.setWindowTitle(window_title(self.ctx, self.tool_title))
 
     def force_close(self):
         """Close without asking (the hub already asked)."""

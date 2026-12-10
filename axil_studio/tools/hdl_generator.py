@@ -45,15 +45,15 @@ from axil_studio.tools.base import ToolPage
 ROLE = Qt.ItemDataRole.UserRole
 SECTION_TEXT = {"slaves": tr("Slaves · System Builder"),
                 "masters": tr("Masters · System Builder"),
-                "xbars": tr("Crossbars · System Builder → ip/interconnect/"),
-                "seqs": tr("Sequencers · System Builder subsystems → ip/cmd_seq/"),
+                "xbars": tr("Interconnects · System Builder → ip/interconnect/"),
+                "seqs": tr("Command sequencers · System Builder bridges → ip/cmd_seq/"),
                 "hand": tr("Added by hand")}
 FILE_KIND = {"source": tr("IP source"), "slave": tr("generated slave"), "block": tr("generated block"),
              "xbar": tr("generated crossbar"), "cmd_seq": tr("generated block")}
 STATE_TEXT = {"new": tr("new"), "changed": tr("changed"), "same": tr("up to date")}
 REMOVE_WHY = {"slaves": tr("placed in the System Builder: remove it there"),
               "masters": tr("a master of the System Builder: remove it there"),
-              "xbars": tr("made from the Interconnect settings"),
+              "xbars": tr("made from the System Builder's connections"),
               "seqs": tr("a subsystem of the System Builder: remove it there")}
 
 
@@ -61,10 +61,10 @@ class HdlGeneratorPage(ToolPage):
     tool_id = "hdlgen"
     title = "HDL Generator"
     short_title = "HDL Generator"
-    subtitle = tr("Every block of the design and its HDL: slaves, masters, crossbars, sequencers; exported together or one by one.")
-    description = tr("Makes and exports all of the project's HDL: each IP's own sources, the AXI4-Lite slaves of the register maps, parameterless HDL Designer blocks set up in each IP's generator, the crossbars and the command sequencer blocks, one copy of every file.")
+    subtitle = tr("Every block of the design and its HDL: slaves, interconnects, command sequencers; exported together or one by one.")
+    description = tr("Makes and exports all of the project's HDL: each IP's own sources, the AXI4-Lite slaves of the register maps, parameterless HDL Designer blocks set up in each IP's generator, the interconnects (axilxbar) and the command sequencer blocks, one copy of every file.")
     icon_name = "generator"
-    hub_text = tr("Export all of the project's HDL")
+    hub_text = tr("Make and export the project's HDL")
 
     def __init__(self, ctx, parent=None):
         super().__init__(ctx, parent)
@@ -164,7 +164,7 @@ class HdlGeneratorPage(ToolPage):
         self.tb_btn = ui.button(tr("Run testbench"), "play", None, self.run_testbench,
                                 tr("Self-checking testbench of the slave, with iverilog") if self.has_iverilog
                                 else tr("iverilog not found"))
-        self.d_ic = ui.button(tr("Interconnect settings…"), "interconnect", None, lambda: self.open_tool("interconnect"))
+        self.d_ic = ui.button(tr("Connections in the System Builder…"), "system", None, lambda: self.open_tool("interconnect"))
         self.rm_btn = ui.button(tr("Remove"), "trash", "ghost", self.remove_block)
         for b in (self.d_regmap, self.d_export, self.tb_btn, self.d_ic, self.rm_btn):
             arow.addWidget(b)
@@ -212,6 +212,19 @@ class HdlGeneratorPage(ToolPage):
     def _project_dir(self):
         return os.path.dirname(os.path.abspath(self.ctx.path)) if self.ctx.path else ""
 
+    def build_menus(self, menubar):
+        m = menubar.addMenu(tr("&HDL"))
+        for text, slot in ((tr("Add block…"), self.add_block), (tr("Configure…"), self.configure_selected),
+                           (tr("Open in editor"), lambda: self.open_in_editor()), (None, None),
+                           (tr("Export selected"), self.export_selected), (tr("Export all"), self.export_all),
+                           (tr("Export folder…"), self.choose_outdir), (None, None),
+                           (tr("Reload generators"), self.reload),
+                           (tr("Connections in the System Builder…"), lambda: self.open_tool("system"))):
+            if text is None:
+                m.addSeparator()
+            else:
+                m.addAction(text, slot)
+
     def reload(self):
         from axil_studio.interfaces.host import settings_folders
         libs = [lib.path for lib in getattr(self.ctx, "libraries", []) if getattr(lib, "path", None)]
@@ -244,7 +257,7 @@ class HdlGeneratorPage(ToolPage):
         if b.kind == "external":
             return tr("Interconnect master")
         if b.kind == "xbar":
-            return tr("Crossbar")
+            return tr("Interconnect")
         if b.kind == "seq":
             return tr("Command sequencer") + where
         return ""
@@ -481,7 +494,7 @@ class HdlGeneratorPage(ToolPage):
             return
         data = self.spec_data()
         self.spec_view.set_data(data if data is not None else
-                                tr("Select a slave (register map) or a crossbar to see its HDL spec."))
+                                tr("Select a slave (register map) or an interconnect to see its HDL spec."))
 
     def save_hdlspec(self):
         d = self.spec_data()
@@ -758,7 +771,7 @@ class HdlGeneratorPage(ToolPage):
             a.setChecked(self.packed_cb.isChecked())
             self._act(m, tr("Run testbench"), self.run_testbench, "" if self.has_iverilog else tr("iverilog not found"))
         if b.section in ("masters", "xbars"):
-            m.addAction(tr("Interconnect settings…"), lambda: self.open_tool("interconnect"))
+            m.addAction(tr("Connections in the System Builder…"), lambda: self.open_tool("interconnect"))
         m.addSeparator()
         self._act(m, tr("Open in editor"), lambda: self.open_in_editor(), "" if f is not None else tr("no file"))
         self._act(m, tr("Export this block"), lambda: self.export_selected(b),

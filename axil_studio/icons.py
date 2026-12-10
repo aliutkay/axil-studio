@@ -20,6 +20,9 @@ PATHS = {
     # stacked address blocks with a pointer: System Builder
     "addrmap": '<rect x="8" y="3" width="13" height="5" rx="1"/><rect x="8" y="10" width="13" height="5" rx="1"/>'
                '<rect x="8" y="17" width="13" height="4" rx="1"/><path d="M2 12.5h4M4.5 10.5l2 2-2 2"/>',
+    # one block driving two: System Builder (masters, bridges and the slaves they reach)
+    "system": '<rect x="2.5" y="9" width="6" height="6" rx="1.2"/><rect x="15.5" y="3" width="6" height="6" rx="1.2"/>'
+              '<rect x="15.5" y="15" width="6" height="6" rx="1.2"/><path d="M8.5 12h3.5M12 6v12M12 6h3.5M12 18h3.5"/>',
     # crossbar, every input to every output: Interconnect
     "interconnect": '<circle cx="4" cy="6" r="1.8"/><circle cx="4" cy="18" r="1.8"/><circle cx="20" cy="6" r="1.8"/>'
                     '<circle cx="20" cy="18" r="1.8"/><path d="M5.8 6h12.4M5.8 18h12.4M5.6 7.2l12.8 9.6M5.6 16.8l12.8-9.6"/>',
@@ -34,9 +37,9 @@ PATHS = {
     "moon": '<path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z"/>',
     "auto": '<circle cx="12" cy="12" r="8.5"/><path d="M12 3.5v17" /><path d="M12 3.5a8.5 8.5 0 0 1 0 17z" fill="{c}"/>',
     "play": '<path d="M7 5l12 7-12 7z"/>',
-    # sliders: HDL Generator (settings -> parameter values)
-    "generator": '<path d="M4 6h9M17 6h3M4 12h3M11 12h9M4 18h11M19 18h1"/>'
-                 '<circle cx="15" cy="6" r="2"/><circle cx="9" cy="12" r="2"/><circle cx="17" cy="18" r="2"/>',
+    # a source file with </> on it: HDL Generator (makes and exports the HDL)
+    "generator": '<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/>'
+                 '<path d="M10 11.5l-2.5 2.75L10 17M14 11.5l2.5 2.75L14 17"/>',
     "plug": '<path d="M9 2v5M15 2v5M6 7h12v4a6 6 0 0 1-12 0zM12 17v5"/>',
     "refresh": '<path d="M20 11a8 8 0 0 0-14.6-4.5L3 9"/><path d="M3 4v5h5"/><path d="M4 13a8 8 0 0 0 14.6 4.5L21 15"/>'
                '<path d="M21 20v-5h-5"/>',

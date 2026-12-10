@@ -7,12 +7,12 @@ görünüm, açık/koyu tema):
 | Araç | Ne yapar |
 |---|---|
 | **Register Map Editor** | AXI4-Lite IP'ler için register haritası tasarımı: registerlar, bit alanları, erişim türleri, reset değerleri ve değer kodlamaları; Verilog / VHDL'den port aktarma ve Excel'e aktarma |
-| **System Builder** | Adres haritası ve interconnect tek araçta: bus hiyerarşisinde IP örnekleri, harici slave'ler ve alt sistemler; otomatik / sabit taban adres, pencere, hizalama ve çakışma denetimi; her bus'ın master'ları ve bağlantısı (Auto / Crossbar / Direct), sistem ve pin blok diyagramları, Excel / C header / assembler include |
+| **System Builder** | Tüm sistem tek araçta: IP örnekleri, harici slave'ler ve bridge'ler (adres haritasında alt sistem); otomatik / sabit taban adres, pencere, hizalama ve çakışma denetimi; master'lardan slave'lere her bağlantı (Auto / Interconnect / Direct link), sistem ve pin blok diyagramları, Excel / C header / assembler include |
 | **HDL Generator** | Projenin tüm HDL'i tek export klasöründe: IP'lerin kendi kaynakları, register haritalarından AXI4-Lite slave'ler, üreticiyle ayarlanan parametresiz HDL Designer blokları, axilxbar crossbar'ları ve komut sıralayıcı blokları; her dosyadan tek kopya, `files.f` derleme listesi |
 | **UART-to-AXI Debug Bridge** | UART hexbus köprüsü üzerinden donanımda register erişimi: çözümlenmiş register görünümleri, periyodik okuma, yerleşik simülatör; kendi arayüzü olan IP'ler için **IP arayüzü** (ör. axiluart_phy'nin UART arayüzü) |
 | **IP Library** | Proje ve paylaşılan IP kütüphaneleri için IP yönetimi: sürümlü IP'ler, adres haritasındaki örnekleri, projeler ile kütüphaneler arasında aktarım |
 
-Ana pencere bir başlatıcıdır; her araç kendi penceresinde açılır (Ctrl+1 … Ctrl+6). Başlatıcının en üstündeki **proje kartı** neyin
+Ana pencere bir başlatıcıdır; her araç kendi penceresinde açılır (Ctrl+1 … Ctrl+5; araç pencerelerinde de **Araçlar** menüsüyle bir araçtan ötekine geçilir, **Yardım** menüsü her pencerede vardır). Başlatıcının en üstündeki **proje kartı** neyin
 açık olduğunu söyler: proje yokken *Açık proje yok* yazar, Yeni / Aç düğmeleri kartın üzerindedir; araçlar ve
 **IP'leri yönet** proje açmadan da kullanılır. Proje açıkken kartın üst kenarı mavidir; *AÇIK PROJE*
 etiketi, büyük harfle adı (kalem düğmesi ya da çift tıkla **yeniden adlandırılır**, geri alınabilir), kayıt yolu,
@@ -20,7 +20,7 @@ kaydedilmemiş değişiklik rozeti ve **Kaydet** / **Projeyi kapat** düğmeleri
 başlığı *Araçlar · bu projede* olur ve her aracın altında projedeki durumu yazar: IP ve register sayısı, blok ve
 bağlantı sayısı, export edilecek dosya sayısı (sorun varsa turuncu), Debug Bridge'in bağlı olup olmadığı. Açık proje
 Son kullanılanlar listesinde tekrar görünmez; pencere başlığı *proje — AXIL Studio* olur. Araç pencerelerinin üstünde tek
-bir bar vardır: solda ikon ve ad (sürüm pencere başlığında: *AXIL Studio Register Map Editor early-alpha … | proje*),
+bir bar vardır: solda ikon ve ad (pencere başlığı *proje — araç — AXIL Studio*; sürüm başlatıcıda ve Hakkında'da),
 hemen yanında aracın komutları (sığmayanlar » menüsüne geçer), sağda durum
 ve ana düğme (**Kaydet** mavi kalır). Uzun açıklamalar panellerde paragraf olarak değil, başlıkların yanındaki **?**
 düğmesinde durur (üzerine gelince ya da tıklayınca görünür). İkincil düğmelerin ince bir çerçevesi vardır, devre dışı
@@ -205,7 +205,7 @@ Eski **Address Map Editor** ile **Interconnect Configurator** tek araçta birle�
   **Adres haritası** (şerit ve düzenlenebilir adres ağacı), **Diyagram** (tüm sistem), **Pinler** (seçili
   interconnect'in üretilen HDL pinleri).
 - **Sağ panel seçime göre değişir**: **proje** → otomatik adreslerin başlangıcı ve varsayılan pencere, bağlantı
-  listesi; **bağlantı** → türü (Auto / Crossbar / Direct), interconnect ise modül adı ve wrapper, master'lar ve
+  listesi; **bağlantı** → türü (Auto / Interconnect / Direct link), interconnect ise modül adı ve wrapper, master'lar ve
   slave'ler; **bridge** → penceresi, iki tarafı (hangi bağlantının slave'i, hangi bağlantıyı sürdüğü), HDL
   Generator; **slave** → adresi (taban / boyut / bitiş, kilit), hangi bağlantının hangi portu olduğu, *Register Map
   Editor* / *HDL Generator* kısayolları.
@@ -217,7 +217,7 @@ Eski **Address Map Editor** ile **Interconnect Configurator** tek araçta birle�
   üretir, bir master ve bir slave varsa master'ı doğrudan slave'e bağlar (crossbar yok). **En üst seviyede** (hexbus'ın
   sürdüğü bağlantı) Auto bunu yalnızca tek slave adresin tamamını kendisi çözüyorsa yapar: komut sıralayıcı alt
   sistem (cmd_seq) böyledir, düz bir IP değildir (onun önüne `axil_xbar` konur). Böylece yanlış bir adres her
-  zaman decode hatası alır, başka bir register'a düşmez. **Crossbar** her zaman crossbar üretir (sonradan port
+  zaman decode hatası alır, başka bir register'a düşmez. **Interconnect** her zaman interconnect (axilxbar) üretir (sonradan port
   eklemeye yer). **Direct** yalnızca bir master ve bir slave ile seçilebilir. Ayar en üst seviye için projenin
   `interconnect.connect`, alt sistem için `xbar.connect` alanında saklanır.
 - **cmd_seq adresin tamamını çözer** (`ADDR_CHECK = 1`, üretilen `_pk` ve şablonlarda): kendi penceresi

@@ -38,7 +38,7 @@ from axil_studio.tools.base import ToolPage
 from axil_studio.tools.interconnect import InterconnectPage
 
 VIEWS = ("map", "system", "pins")
-MODES = (("auto", tr("Auto")), ("xbar", tr("Crossbar")), ("direct", tr("Direct")))
+MODES = (("auto", tr("Auto")), ("xbar", tr("Interconnect")), ("direct", tr("Direct link")))
 NODE = Qt.ItemDataRole.UserRole          # ("proj",) | ("conn", bridge) | ("inst", name) | ("master", bridge, index)
 
 
@@ -259,10 +259,10 @@ class SystemBuilderPage(ToolPage):
     tool_id = "system"
     title = "System Builder"
     short_title = "System Builder"
-    subtitle = tr("The system's buses in one place: addresses, subsystems, masters and how every bus is connected.")
-    description = tr("Address map and interconnect together: IP instances, external slaves and subsystems with automatic or fixed base addresses and windows, the masters of every bus and its connection (a crossbar only where one is needed, or a direct link), with overlap checks, a whole-system and a per-bus pin diagram (PDF, draw.io), Excel, C header and assembler include exports; the HDL Generator writes the crossbars.")
-    icon_name = "interconnect"
-    hub_text = tr("Addresses, masters and bus connections")
+    subtitle = tr("The whole system in one place: masters, slaves and bridges, their addresses and the connections between them.")
+    description = tr("Address map and connections together: IP instances, external slaves and bridges (subsystems in the address map) with automatic or fixed base addresses and windows; every connection from its masters to its slaves (an interconnect where one is needed, otherwise a direct link); overlap checks; whole-system and pin diagrams (PDF, draw.io); Excel, C header and assembler include exports. The HDL Generator writes the interconnects.")
+    icon_name = "system"
+    hub_text = tr("Addresses, blocks and connections")
 
     def __init__(self, ctx, parent=None):
         super().__init__(ctx, parent)
@@ -295,7 +295,7 @@ class SystemBuilderPage(ToolPage):
         self.export_btn.setMenu(em)
         ic.gen_btn = self.gen_btn = bar.add_right(ui.button(
             tr("Show HDL"), "generator", "primary", ic.show_hdl,
-            tr("The crossbar wrappers are made and exported by the HDL Generator")))
+            tr("The interconnect wrappers are made and exported by the HDL Generator")))
 
         split = QSplitter(Qt.Orientation.Horizontal)
         split.setChildrenCollapsible(False)
@@ -324,7 +324,7 @@ class SystemBuilderPage(ToolPage):
         head.addWidget(self.count_lbl)
         head.addStretch(1)
         self.add_btn = ui.button(tr("Add"), "plus", "ghost", None,
-                                 tr("Add a slave, a subsystem or a master to the selected bus"))
+                                 tr("Add a slave, a bridge or a master to the selected connection"))
         self.add_menu = QMenu(self.add_btn)
         self.add_menu.aboutToShow.connect(lambda: self._fill_add_menu(self.add_menu, True))
         self.add_btn.setMenu(self.add_menu)
@@ -368,8 +368,8 @@ class SystemBuilderPage(ToolPage):
         for text in (tr("Address map"), tr("Diagram"), tr("Pins")):
             self.views.addTab(text)
         self.views.setTabToolTip(0, tr("Memory strip and the address tree: names, addresses, sizes, port order and subsystems"))
-        self.views.setTabToolTip(1, tr("The whole system: every bus, crossbar and direct link; M marks the master end of a link, S the slave end"))
-        self.views.setTabToolTip(2, tr("The selected bus's crossbar with the pins of the generated HDL"))
+        self.views.setTabToolTip(1, tr("The whole system: every interconnect and direct link; M marks the master end of a link, S the slave end"))
+        self.views.setTabToolTip(2, tr("The selected interconnect with the pins of the generated HDL"))
         vrow = QHBoxLayout()
         vrow.setContentsMargins(12, 8, 12, 0)
         vrow.addWidget(self.views)

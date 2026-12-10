@@ -11,6 +11,16 @@ Geliştirme aşamaları: **early-alpha → alpha → beta → release**. AXIL St
 - Her sürüm için bu dosyaya bir bölüm eklenir ve `early-alpha-<hub sürümü>` etiketi atılır.
 - early-alpha boyunca eski dosya biçimleriyle geriye dönük uyumluluk yoktur; alpha'dan itibaren sağlanır.
 
+## early-alpha 0.1.66 — İkonlar, adlar ve menüler bir arada
+- **System Builder** ikonu bir bloğun iki bloğu sürdüğü şema; **HDL Generator** için yeni ikon (üzerinde `</>` olan
+  kaynak dosyası). Yeni ikonlar hub'da, araç pencerelerinde ve *HDL'i göster* düğmelerinde aynı.
+- Araç açıklamaları güncel adlarla yazıldı (bridge, bağlantı, interconnect, doğrudan bağlantı); bağlantı türü her
+  yerde **Auto / Interconnect / Direct link** (önceden yer yer *Crossbar / Direct*). HDL Generator'daki *Interconnect
+  ayarları…* düğmesi artık *System Builder'da bağlantılar…*; dosya grupları *Interconnect'ler* ve *Komut sıralayıcılar*.
+- Her araç penceresinde **Araçlar** (Ctrl+1 … Ctrl+5, diğer araca geç) ve **Yardım** menüsü; HDL Generator'a kendi
+  **HDL** menüsü (blok ekle, ayarla, editörde aç, dışa aktar, export klasörü, üreticileri yenile).
+- Pencere başlıkları tek biçimde: *proje — araç — AXIL Studio* (proje yokken proje adı yazmaz).
+
 ## early-alpha 0.1.65 — Araçlarda proje bilgisi
 - Araçlar proje açmadan da açılır (soluk / kapalı değil).
 - Proje açıkken araç listesi *Araçlar · bu projede* olur; her aracın altında projedeki durumu: Register Map Editor

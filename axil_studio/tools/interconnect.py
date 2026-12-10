@@ -50,7 +50,7 @@ class InterconnectPage(ToolPage):
         self._loading = False
 
         self.gen_btn = self.header.add_right(ui.button(tr("Show HDL"), "generator", "primary", self.show_hdl,
-                                                 tr("The crossbar wrappers are made and exported by the HDL Generator")))
+                                                 tr("The interconnect wrappers are made and exported by the HDL Generator")))
         bar = self.header       # the tool's commands sit in the top bar
         bar.add(tr("Edit address map…"), "addrmap", lambda: self.edit_address_map(),
                 tr("Slaves, subsystems, their addresses and order are edited in the System Builder"))

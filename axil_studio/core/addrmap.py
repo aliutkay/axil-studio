@@ -384,7 +384,7 @@ def validate(project):
             from . import cmdseq
             errs += cmdseq.check(project, bridge, window_of(project, bridge))
         if connect_mode(project, bridge) == "direct" and needs_xbar(project, bridge):
-            errs.append(tr("{0}: a direct link needs one master and one slave ({1} masters, {2} slaves); choose Auto or Crossbar").format(level_name(project, bridge), len(xbar_masters(project, bridge)), len(items)))
+            errs.append(tr("{0}: a direct link needs one master and one slave ({1} masters, {2} slaves); choose Auto or Interconnect").format(level_name(project, bridge), len(xbar_masters(project, bridge)), len(items)))
         if has_xbar(project, bridge):
             bname = level_name(project, bridge)
             mod = xbar_module(project, bridge)
