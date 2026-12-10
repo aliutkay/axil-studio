@@ -605,7 +605,7 @@ class SystemDiagram(BlockDiagram):
         self.project, self.level_sel, self.inst_sel = project, level_sel, inst_sel
         self.mode = mode if mode in CHANNELS else "simple"
         span = (len(CHANNELS[self.mode]) - 1) * STEP[self.mode] + 16      # the lines of one connection
-        self.LEAF_H, self.BRIDGE_H, self.MASTER_H = max(58, span), max(66, span), max(42, span)
+        self.LEAF_H, self.BRIDGE_H, self.MASTER_H = max(58, span), max(78, span), max(42, span)
         self.spec = project          # "something to draw" for the base class
         try:
             self._build()
@@ -716,12 +716,12 @@ class SystemDiagram(BlockDiagram):
         tiny.setPixelSize(8)
         base = QFont(self.font())
         cv.text(QRectF(MARGIN, 8, 1400, 20),
-                tr("Display: {0} · every link runs from a master port (M) to a slave port (S) · a subsystem is a slave of the upper bus and the master of its own bus · a bus with one master and one slave is a direct link").format(MODE_TEXT[self.mode]), t["muted"], base,
+                tr("Display: {0} · every link runs from a master port (M) to a slave port (S) · a bridge is a slave on one link and the master of the next · one master and one slave make a direct link, more an interconnect").format(MODE_TEXT[self.mode]), t["muted"], base,
                 elide=False)
         # legend: one swatch per block kind
         x = MARGIN
         for kind, text in (("master", "master"), ("xbar", "interconnect"), ("ip", "IP"), ("ext", tr("external slave")),
-                           ("bridge", A.BRIDGE_LABEL)):
+                           ("bridge", tr("Bridge"))):
             f, b, _ = theme.block_colors(kind, t)
             cv.rect(QRectF(x, 32, 16, 12), f, b, 1.2, 3)
             w = QFontMetrics(base).horizontalAdvance(text) + 6
@@ -799,7 +799,7 @@ class SystemDiagram(BlockDiagram):
         cv.text(head.adjusted(8, 0, -8, 0), module, tc, bold, Qt.AlignmentFlag.AlignCenter)
         cv.text(QRectF(r.left(), r.bottom() - 22, r.width(), 16), f"axilxbar · {nm}M × {ns}S", tc, small,
                 Qt.AlignmentFlag.AlignCenter)
-        self._hits.append((r, "x", lvl, tr("{0}\n{1} interconnect · {2} masters, {3} slaves\nClick: select").format(module, tr("main bus") if not lvl else lvl + tr(" behind"), nm, ns)))
+        self._hits.append((r, "x", lvl, tr("{0}\ninterconnect · {1} masters, {2} slaves\nClick: select").format(module, nm, ns)))
 
     def _slave(self, cv, t, bold, small, r, is_bridge, inst, s, j, bad):
         from axil_studio.core import addrmap as A
@@ -807,6 +807,11 @@ class SystemDiagram(BlockDiagram):
         f, b, tc = theme.block_colors("bridge" if is_bridge else "ext" if inst.external else "ip", t)
         cv.rect(r, f, t["danger"] if bad else t["text"] if sel else b, 2.5 if sel or bad else 1.4, 8)
         inner = r.adjusted(10, 5, -10, -4)
+        if is_bridge:                  # a bridge: slave on the upper link, master of its own
+            band = QRectF(r.left(), r.top(), r.width(), 15)
+            cv.head(band, b, 8)
+            cv.text(band, tr("BRIDGE"), "#FFFFFF", small, Qt.AlignmentFlag.AlignCenter, elide=False)
+            inner = r.adjusted(10, 17, -10, -4)
         cv.text(QRectF(inner.left(), inner.top(), inner.width() - 60, 18), inst.name, tc, bold)
         cv.text(QRectF(inner.left(), inner.top(), inner.width(), 18), f"SLAVE{j}", t["muted"], small,
                 Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
@@ -814,20 +819,20 @@ class SystemDiagram(BlockDiagram):
         cv.text(QRectF(inner.left(), inner.top() + 19, inner.width(), 15), rng,
                 t["danger"] if bad else t["muted"], small)
         if is_bridge and inst.sequencer:
-            kind = tr("Command sequencer · cmd_seq")
+            kind = tr("Command Sequencer")
         elif is_bridge:
-            kind = A.BRIDGE_LABEL + (tr(" · own {0}").format(size_text(inst.self_window)) if inst.self_window else "")
+            kind = tr("Bridge") + (tr(" · own {0}").format(size_text(inst.self_window)) if inst.self_window else "")
         else:
             kind = tr("external") if inst.external else inst.ip
         cv.text(QRectF(inner.left(), inner.top() + 34, inner.width() - 60, 15), kind, t["muted"], small)
         cv.text(QRectF(inner.left(), inner.top() + 34, inner.width(), 15), size_text(s.window), t["muted"], small,
                 Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
         if is_bridge and inst.sequencer:
-            tip = (tr("{0} · command sequencer (cmd_seq)\n{1}\nSLAVE{2} on the upper bus; cmd_seq registers in the first 64 KB, the rest forwarded; its master drives {3}\nDouble-click: select the subsystem").format(inst.name, rng, j, tr("MASTER0 of its own crossbar") if A.has_xbar(self.project, inst) else tr("its single slave")))
+            tip = (tr("{0} · command sequencer (cmd_seq)\n{1}\nSLAVE{2} on the upper bus; cmd_seq registers in the first 64 KB, the rest forwarded; its master drives {3}\nDouble-click: select the bridge").format(inst.name, rng, j, tr("MASTER0 of its own crossbar") if A.has_xbar(self.project, inst) else tr("its single slave")))
         elif is_bridge and A.has_xbar(self.project, inst):
-            tip = (tr("{0} · {1}\n{2}\nSLAVE{3} on the upper bus, MASTER0 of its own crossbar\nDouble-click: select the subsystem").format(inst.name, A.BRIDGE_LABEL, rng, j))
+            tip = (tr("{0} · {1}\n{2}\nSLAVE{3} on the upper bus, MASTER0 of its own crossbar\nDouble-click: select the bridge").format(inst.name, tr("Bridge"), rng, j))
         elif is_bridge:
-            tip = (tr("{0} · {1}\n{2}\nSLAVE{3} on the upper bus, connected straight to its single slave\nDouble-click: select the subsystem").format(inst.name, A.BRIDGE_LABEL, rng, j))
+            tip = (tr("{0} · {1}\n{2}\nSLAVE{3} on the upper bus, connected straight to its single slave\nDouble-click: select the bridge").format(inst.name, tr("Bridge"), rng, j))
         else:
             tip = tr("SLAVE{0} · {1}\n{2}\nDouble-click: edit in the System Builder").format(j, inst.name, rng)
         self._hits.append((r, "b" if is_bridge else "s", inst.name, tip))

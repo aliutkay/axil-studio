@@ -186,22 +186,27 @@ RW/W1C için ikisi de. HDL ve C yorumlarına açıklamanın yalnızca ilk satır
 
 Eski **Address Map Editor** ile **Interconnect Configurator** tek araçta birleşti (eski bağlantılar da bunu açar).
 
-- **Düzen**: solda **Sistem** ağacı: ana bus, master'ları, her alt sistem (crossbar ise `xbar`, değilse `direct`
-  etiketiyle) kendi master'ları ve slave'leriyle, her satırda rol rengi ve adres. Üstünde arama (ad ya da adres),
-  altında renk açıklaması. Ortada aynı sistemin üç görünümü: **Adres haritası** (şerit ve düzenlenebilir adres
-  ağacı), **Diyagram** (tüm sistem), **Pinler** (seçili bus'ın crossbar'ı, üretilen HDL'in pinleriyle). Sağdaki
-  panel seçime göre değişir: bir **bus** seçiliyse adresi (ana bus için başlangıç adresi ve varsayılan pencere, alt
-  sistem için penceresi), **Bağlantı**, modül adı, wrapper stili, master'lar ve slave portları; bir **slave**
-  seçiliyse adresi (taban / boyut / bitiş, kilit), nasıl bağlandığı (hangi crossbar'ın hangi portu ya da direkt
-  bağlantı) ve *Register Map Editor* / *HDL Generator*'da açma kısayolları.
-- Seçim her yerde aynıdır: ağaçta bir slave seçilince onun bus'ı, bir alt sistem seçilince kendi bus'ı seçilir;
-  bus listesinde ya da diyagramda seçilen alt sistem ağaçta da seçilir.
-- **Bağlantı** (her bus için ayrı): **Auto** (varsayılan) bus'ta birden fazla master ya da slave varsa crossbar
-  üretir, bir master ve bir slave varsa master'ı doğrudan slave'e bağlar (crossbar yok). **Ana bus**'ta (hexbus'ın
-  sürdüğü en üst bus) Auto bunu yalnızca tek slave adresin tamamını kendisi çözüyorsa yapar: komut sıralayıcı alt
+- **Düzen**: solda **Sistem** ağacı. En üstte **proje**, altında master'lar, bloklar ve bridge'ler. Her slave
+  grubunun başında onlara ulaşan **bağlantı** bir şerit olarak durur (ayrı bir derinlik değil): turuncu şerit bir
+  **interconnect** (`⇉ axil_xbar_SEQ_MAIN 1×2`), yeşil şerit bir **doğrudan bağlantı** (`↦ hexbus → SEQ_MAIN`).
+  Üstünde arama (ad ya da adres) ve **Ekle** menüsü, altında renk açıklaması. Ortada aynı sistemin üç görünümü:
+  **Adres haritası** (şerit ve düzenlenebilir adres ağacı), **Diyagram** (tüm sistem), **Pinler** (seçili
+  interconnect'in üretilen HDL pinleri).
+- **Sağ panel seçime göre değişir**: **proje** → otomatik adreslerin başlangıcı ve varsayılan pencere, bağlantı
+  listesi; **bağlantı** → türü (Auto / Crossbar / Direct), interconnect ise modül adı ve wrapper, master'lar ve
+  slave'ler; **bridge** → penceresi, iki tarafı (hangi bağlantının slave'i, hangi bağlantıyı sürdüğü), HDL
+  Generator; **slave** → adresi (taban / boyut / bitiş, kilit), hangi bağlantının hangi portu olduğu, *Register Map
+  Editor* / *HDL Generator* kısayolları.
+- **Adlar**: adres haritasında içinde slave'ler olan pencereye **alt sistem** denir; aynı giriş diyagramda bir
+  **BRIDGE** bloğudur (bir bağlantının slave'i, sonrakinin master'ı), komut sıralayıcıysa *Command Sequencer*
+  yazar. Bus'lara ayrıca ad verilmez; bağlantılar ya interconnect'in modül adıyla ya da `master → slave` diye anılır.
+- Seçim her yerde aynıdır: ağaç, adres haritası ve diyagram birbirini izler.
+- **Bağlantı türü** (her bağlantı için ayrı): **Auto** (varsayılan) bağlantıda birden fazla master ya da slave varsa crossbar
+  üretir, bir master ve bir slave varsa master'ı doğrudan slave'e bağlar (crossbar yok). **En üst seviyede** (hexbus'ın
+  sürdüğü bağlantı) Auto bunu yalnızca tek slave adresin tamamını kendisi çözüyorsa yapar: komut sıralayıcı alt
   sistem (cmd_seq) böyledir, düz bir IP değildir (onun önüne `axil_xbar` konur). Böylece yanlış bir adres her
   zaman decode hatası alır, başka bir register'a düşmez. **Crossbar** her zaman crossbar üretir (sonradan port
-  eklemeye yer). **Direct** yalnızca bir master ve bir slave ile seçilebilir. Ayar ana bus için projenin
+  eklemeye yer). **Direct** yalnızca bir master ve bir slave ile seçilebilir. Ayar en üst seviye için projenin
   `interconnect.connect`, alt sistem için `xbar.connect` alanında saklanır.
 - **cmd_seq adresin tamamını çözer** (`ADDR_CHECK = 1`, üretilen `_pk` ve şablonlarda): kendi penceresi
   `[31:16] = {SELF_HI, SELF_ID}`; yalnızca alt sistemin penceresi (arkasında crossbar varsa) ya da tek slave'inin

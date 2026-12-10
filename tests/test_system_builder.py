@@ -55,6 +55,7 @@ def test_main_bus_auto_needs_a_decoding_slave():
 
 
 def test_page(qapp, no_dialogs):
+    from PySide6.QtCore import Qt
     from PySide6.QtWidgets import QPushButton
     from axil_studio import hub
     from axil_studio.project import ProjectContext
@@ -104,6 +105,22 @@ def test_page(qapp, no_dialogs):
     walk(page.tree.topLevelItem(0))
     assert "UART2" in shown and "GPIO" not in shown
     page.search.clear()
+    # the tree: the project on top, connections beside the slaves they reach (not one level deeper)
+    root = page.tree.topLevelItem(0)
+    assert root.data(0, Qt.ItemDataRole.UserRole) == ("proj",)
+    kids = [root.child(k).data(0, Qt.ItemDataRole.UserRole) for k in range(root.childCount())]
+    assert kids == [("master", "", 0), ("conn", ""), ("inst", "SEQ_MAIN")]
+    main = root.child(2)
+    assert [main.child(k).data(0, Qt.ItemDataRole.UserRole) for k in range(main.childCount())] == [
+        ("conn", "SEQ_MAIN"), ("inst", "SEQ_GPIO"), ("inst", "SEQ_UART")]
+    assert "hexbus → SEQ_MAIN" in root.child(1).text(0) and "axil_xbar_SEQ_MAIN" in main.child(0).text(0)
+    page.select_node(("proj",))
+    assert page.inspector.currentIndex() == 2
+    page.select_node(("inst", "SEQ_MAIN"))
+    assert page.inspector.currentIndex() == 3 and "axil_xbar_SEQ_MAIN" in page.br_conn.text()
+    page._select_own_conn()
+    assert page.node == ("conn", "SEQ_MAIN") and page.inspector.currentIndex() == 0
+    assert page.bus_title.text() == "axil_xbar_SEQ_MAIN" and page.xbar_form.isVisibleTo(page)
     # views
     page.show_view("pins")
     assert page.stack.currentIndex() == 1 and page.ic.view_cb.currentData() == "level"

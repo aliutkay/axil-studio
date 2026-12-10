@@ -394,7 +394,7 @@ class InterconnectPage(ToolPage):
         insts = self.proj.level(b)
         self.slave_tbl.setRowCount(spec.ns)
         for j, (inst, s) in enumerate(zip(insts, spec.slaves)):
-            kind = (A.BRIDGE_LABEL + (tr(" · crossbar") if A.has_xbar(self.proj, inst) else tr(" · direct"))
+            kind = ((tr("Bridge · Command Sequencer") if inst.sequencer else tr("Bridge"))
                     if inst.bridge else tr("external") if inst.external else inst.ip)
             cells = [(f"SLAVE{j}", True), (s.name, False), (kind, False), (hex32(s.base), True),
                      (size_text(s.window), False)]

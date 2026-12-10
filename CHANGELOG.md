@@ -11,6 +11,14 @@ Geliştirme aşamaları: **early-alpha → alpha → beta → release**. AXIL St
 - Her sürüm için bu dosyaya bir bölüm eklenir ve `early-alpha-<hub sürümü>` etiketi atılır.
 - early-alpha boyunca eski dosya biçimleriyle geriye dönük uyumluluk yoktur; alpha'dan itibaren sağlanır.
 
+## early-alpha 0.1.62 — Bağlantılar ve bridge'ler
+- System Builder ağacı **projeyle** başlar; bus düğümleri yok. Her slave grubunun başında ona ulaşan **bağlantı**
+  şerit olarak durur (interconnect: modül adı, doğrudan bağlantı: `master → slave`); derinlik eklemez.
+- Bağlantı seçilince sağda türü, modülü, master'ları ve slave'leri; bridge seçilince penceresi ve iki tarafı;
+  proje seçilince adres başlangıcı ve bağlantı listesi.
+- Diyagramda alt sistemler **BRIDGE** başlıklı bloklar; komut sıralayıcılar *Command Sequencer* yazar. Adres
+  haritasında aynı giriş alt sistem olarak kalır.
+
 ## early-alpha 0.1.61 — Ana bus, adres çözme, palet
 - "Top bus" adı **Main bus / Ana bus** oldu.
 - **cmd_seq adresin tamamını çözer** (`ADDR_CHECK`, `SELF_HI`, `FWD_BASE`, `FWD_MASK`; üretilen `_pk` dosyaları
