@@ -105,19 +105,23 @@ def test_page(qapp, no_dialogs):
     walk(page.tree.topLevelItem(0))
     assert "UART2" in shown and "GPIO" not in shown
     page.search.clear()
-    # the tree: the project on top, every block under the block that drives it; a connection is
-    # the knot under its driver (no row of its own)
-    from axil_studio.tools.system_builder import CONN
+    # the tree: the project on top, every block under the block that drives it; a connection is a
+    # knot on a row of its own under its driver, before the slaves
+    from axil_studio.tools.system_builder import CONN, KNOT
     U = Qt.ItemDataRole.UserRole
     root = page.tree.topLevelItem(0)
     assert root.data(0, U) == ("proj",)
     hexbus = root.child(0)
     assert root.childCount() == 1 and hexbus.data(0, U) == ("master", "", 0)
     assert hexbus.data(0, CONN) == ("", False)                # hexbus → SEQ_MAIN: a direct link
-    main = hexbus.child(0)
+    link = hexbus.child(0)
+    assert link.data(0, U) == ("conn", "") and link.data(0, KNOT) == ("", False)
+    assert link.text(0).strip() == "direct link"
+    main = hexbus.child(1)
     assert main.data(0, U) == ("inst", "SEQ_MAIN") and main.data(0, CONN) == ("SEQ_MAIN", True)
     assert [main.child(k).data(0, U) for k in range(main.childCount())] == [
-        ("inst", "SEQ_GPIO"), ("inst", "SEQ_UART")]
+        ("conn", "SEQ_MAIN"), ("inst", "SEQ_GPIO"), ("inst", "SEQ_UART")]
+    assert main.child(0).text(0).strip() == "axil_xbar_SEQ_MAIN · 1×2"
     knots = {name: xbar for _, name, xbar in page.tree._knots()}
     assert knots == {"": False, "SEQ_MAIN": True, "SEQ_GPIO": False, "SEQ_UART": True}
     # the knot (tree) and the badge (diagram) open the same menu; picking a type sets it

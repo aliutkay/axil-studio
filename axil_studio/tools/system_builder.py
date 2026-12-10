@@ -109,9 +109,9 @@ class SystemTree(QTreeWidget):
     """The system tree: every block hangs from the block that drives it on a line that starts at
     that block and ends at the child (no guides past the last child). The line has the colour of
     the connection: orange for an interconnect, green for a direct link; a small knot under the
-    driving block (the interconnect mark / →) is the connection itself: click it to set its type.
-    With several masters the knot gets a row of its own, named after the interconnect: the other
-    masters hang above it and merge into the first one's line, the slaves fan out below it."""
+    driving block, on a row of its own (the interconnect mark and its name, or → direct link), is
+    the connection itself: click it to set its type. Other masters of the connection hang above it
+    and merge into the first one's line; the slaves fan out below it."""
 
     linkClicked = Signal(str, QPoint)
     ICON_X = 18                           # icon centre from the left of the cell
@@ -145,9 +145,6 @@ class SystemTree(QTreeWidget):
         def walk(it):
             c = it.data(0, CONN)
             kids = self._shown(it)
-            if c is not None and kids and it.isExpanded() and not any(k.data(0, KNOT) for k in kids):
-                r = self.visualItemRect(it)
-                out.append((QPointF(r.left() + self.ICON_X, r.bottom() + 1), c[0], c[1]))
             c = it.data(0, KNOT)
             if c is not None and it.parent() is not None:
                 r = self.visualItemRect(it)
@@ -850,32 +847,30 @@ class SystemBuilderPage(ToolPage):
         found = {}
 
         def own(it, bridge):
-            """`it` drives the connection of `bridge` (None = the main bus); with several masters
-            the connection gets a row of its own under it, after the other masters."""
+            """`it` drives the connection of `bridge` (None = the main bus); the connection gets a
+            row of its own under it, after the other masters and before the slaves."""
             if not proj.level(bridge):
                 return
             bus = bridge.name if bridge else ""
             xbar = A.has_xbar(proj, bridge)
             it.setData(0, CONN, (bus, xbar))
-            found[("conn", bus)] = it
-            if len(A.xbar_masters(proj, bridge)) > 1:
-                ns = len(proj.level(bridge))
-                nm = len(A.xbar_masters(proj, bridge))
-                name = A.xbar_module(proj, bridge) if xbar else tr("Direct link")
-                k = QTreeWidgetItem([f" {name} · {nm}×{ns}", "", ""])
-                k.setData(0, NODE, ("conn", bus))
-                k.setData(0, KNOT, (bus, xbar))
-                k.setForeground(0, QColor(theme.block_colors("xbar", t)[2] if xbar else t["ok_t"]))
-                kf = QFont(mono)
-                kf.setBold(True)
-                kf.setPixelSize(11)
-                k.setFont(0, kf)
-                k.setToolTip(0, (tr("Interconnect") if xbar else tr("Direct link")) + "\n"
-                             + tr("Click: change the connection type"))
-                it.addChild(k)
-                k.setFirstColumnSpanned(True)
-                found[("conn", bus)] = k
-                found[("knot", bus)] = k
+            ns = len(proj.level(bridge))
+            nm = len(A.xbar_masters(proj, bridge))
+            label = f"{A.xbar_module(proj, bridge)} · {nm}×{ns}" if xbar else tr("direct link")
+            k = QTreeWidgetItem([" " + label, "", ""])
+            k.setData(0, NODE, ("conn", bus))
+            k.setData(0, KNOT, (bus, xbar))
+            k.setForeground(0, QColor(theme.block_colors("xbar", t)[2] if xbar else t["ok_t"]))
+            kf = QFont(mono)
+            kf.setBold(True)
+            kf.setPixelSize(11)
+            k.setFont(0, kf)
+            k.setToolTip(0, (tr("Interconnect") if xbar else tr("Direct link")) + "\n"
+                         + tr("Click: change the connection type"))
+            it.addChild(k)
+            k.setFirstColumnSpanned(True)
+            found[("conn", bus)] = k
+            found[("knot", bus)] = k
 
         def masters(parent, bridge):
             """The masters of `bridge`'s connection: the first drives it (the bridge itself, or the

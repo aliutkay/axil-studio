@@ -11,6 +11,10 @@ Geliştirme aşamaları: **early-alpha → alpha → beta → release**. AXIL St
 - Her sürüm için bu dosyaya bir bölüm eklenir ve `early-alpha-<hub sürümü>` etiketi atılır.
 - early-alpha boyunca eski dosya biçimleriyle geriye dönük uyumluluk yoktur; alpha'dan itibaren sağlanır.
 
+## early-alpha 0.1.69 — Her bağlantının kendi satırı
+- Tek master'lı bağlantılar da çok master'lılar gibi görünür: düğüm süren bloğun altında kendi satırındadır ve
+  bağlantının adını taşır (`axil_xbar_SEQ_MAIN · 1×2` ya da `→ direct link`); slave'ler onun altından ayrılır.
+
 ## early-alpha 0.1.68 — Birden fazla master System Builder ağacında
 - Bir bağlantıda birden fazla master varsa ağaç hepsini gösterir: ilk master bağlantıyı sürer, diğerleri
   (örn. *DMA0*, bir bridge'in ek master'ı *UART_DMA*) onun altında durur ve oku onun çizgisine dönük olarak katılır.

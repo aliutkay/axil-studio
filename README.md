@@ -194,14 +194,14 @@ RW/W1C için ikisi de. HDL ve C yorumlarına açıklamanın yalnızca ilk satır
 Eski **Address Map Editor** ile **Interconnect Configurator** tek araçta birleşti (eski bağlantılar da bunu açar).
 
 - **Düzen**: solda **Sistem** ağacı. En üstte **proje**; her blok onu süren bloğun altında durur (ana bus'ın
-  slave'leri ilk master'ın, örn. hexbus'ın; bir bridge'in slave'leri bridge'in altında). Bağlantı ayrı bir satır
-  değildir: üst bloktan çıkıp alt blokta biten **dirsek çizgi** ve süren bloğun altındaki küçük **düğüm** bağlantıdır.
-  Turuncu çizgi ve çapraz çizgili interconnect işaretli düğüm bir **interconnect**, yeşil çizgi / `→` düğüm bir
-  **doğrudan bağlantı**. Düğüme tıklayınca bağlantı seçilir ve türü (Auto / Interconnect / Direct link) bir menüden
-  değiştirilir.
+  slave'leri ilk master'ın, örn. hexbus'ın; bir bridge'in slave'leri bridge'in altında). Bloklar üst bloktan
+  çıkıp alt blokta biten **dirsek çizgilerle** bağlıdır; bağlantının kendisi süren bloğun altında, kendi satırındaki
+  **düğümdür**. Çapraz çizgili interconnect işareti ve adıyla (`axil_xbar_SEQ_MAIN · 1×2`, turuncu çizgi) bir
+  **interconnect**, `→ direct link` (yeşil çizgi) bir **doğrudan bağlantı**. Düğüme tıklayınca bağlantı seçilir ve türü
+  (Auto / Interconnect / Direct link) bir menüden değiştirilir.
 - **Birden fazla master**: bağlantıyı ilk master (ana bus'ta örn. hexbus, alt sistemde bridge) sürer; diğer
-  master'lar onun altında durur ve oku onun çizgisine dönük olarak bağlantıya katılır. Düğüm o zaman kendi satırına
-  iner ve interconnect'in adını taşır (`axil_xbar · 2×1`); slave'ler düğümün altından ayrılır.
+  master'lar onun altında, düğümden önce durur ve oku onun çizgisine dönük olarak bağlantıya katılır
+  (`axil_xbar · 2×1`); slave'ler düğümün altından ayrılır.
 - **Diyagramda** da her bağlantının bir rozeti vardır: doğrudan bağlantıda kablonun üstünde `→ direct`,
   interconnect'te bloğun üst kenarında interconnect işareti ve `1×2`. Rozete tıklamak aynı menüyü açar; bloğa tıklamak yalnızca bloğu
   seçer. Bir bağlantıda birden fazla slave ya da master varsa *Direct link* soluk durur ve nedeni yazar.
