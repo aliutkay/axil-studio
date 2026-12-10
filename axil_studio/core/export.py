@@ -167,7 +167,7 @@ def plan(project, gens=None, project_dir=""):
         if gen is None:
             p.errors.append(tr("{0}: generator '{1}' not found").format(name, gid))
             continue
-        if kind == "block":
+        if kind in ("block", "master"):
             add_sources(grp, name, gen.sources, gen.folder)
         e = stored.get(name, {})
         if not e.get("params"):
@@ -248,16 +248,29 @@ def read_manifest(root):
         return None
 
 
-def write(pl: Plan, root, generator=""):
+def write(pl: Plan, root, generator="", only=None):
     """Write the planned files into `root`. Returns {"written", "unchanged", "removed", "kept"}:
     paths relative to `root`; `kept`: files of the previous export that are no longer produced but
-    were changed by hand, so they stay."""
+    were changed by hand, so they stay.
+    `only`: the paths (Item.rel) to write, for an export of some blocks: the other files of the folder
+    stay as they are (nothing is removed) and keep their place in export.json and files.f."""
     if pl.errors:
         raise ExportError("\n".join(pl.errors))
     res = {"written": [], "unchanged": [], "removed": [], "kept": []}
     files = []
     os.makedirs(root, exist_ok=True)
+    old = read_manifest(root)
+    if only is not None:
+        only = set(only)
+        before = {e.get("path"): e for e in (old or {}).get("files", [])}
+        for it in pl.items:
+            if it.rel not in only:
+                e = before.get(it.rel)
+                if e is not None and os.path.isfile(os.path.join(root, *it.rel.split("/"))):
+                    files.append(e)
     for it in pl.items:
+        if only is not None and it.rel not in only:
+            continue
         data = it.data()
         path = os.path.join(root, *it.rel.split("/"))
         os.makedirs(os.path.dirname(path), exist_ok=True)
@@ -277,8 +290,7 @@ def write(pl: Plan, root, generator=""):
             e["source"] = it.entry
         files.append(e)
     new = {it.rel for it in pl.items}
-    old = read_manifest(root)
-    for e in (old or {}).get("files", []):
+    for e in ((old or {}).get("files", []) if only is None else []):
         rel = e.get("path", "")
         if not rel or rel in new or ".." in rel.split("/") or os.path.isabs(rel):
             continue
@@ -297,8 +309,10 @@ def write(pl: Plan, root, generator=""):
     for dirpath, _dirs, _files in sorted(os.walk(ipdir), key=lambda w: -len(w[0])):
         if dirpath != ipdir and not os.listdir(dirpath):
             os.rmdir(dirpath)
+    order = {it.rel: k for k, it in enumerate(pl.items)}
+    files.sort(key=lambda e: order.get(e["path"], len(order)))
     with open(os.path.join(root, FILELIST), "w", encoding="utf-8", newline="\n") as fh:
-        fh.write("".join(it.rel + "\n" for it in pl.items))
+        fh.write("".join(e["path"] + "\n" for e in files))
     manifest = {"format": FORMAT, "version": 1, "files": files}
     if generator:
         manifest["generator"] = generator
@@ -323,4 +337,87 @@ def status(pl: Plan, root):
             out[it.rel] = "same" if old == it.data() else "changed"
         except (OSError, ValueError):
             out[it.rel] = "changed"
+    return out
+
+
+# ============================================================================ blocks (HDL Generator list)
+SECTIONS = ("slaves", "masters", "xbars", "seqs", "hand")
+
+
+@dataclass
+class Block:
+    """One block of the design as the HDL Generator lists it, with the export files that belong to it
+    (shared sources included, so exporting the block alone gives everything it needs)."""
+    key: str                    # unique: "<kind>:<name>"
+    section: str                # SECTIONS
+    name: str
+    kind: str                   # slave | source | instance | master | external | xbar | seq | block
+    group: str = ""             # folder under ip/
+    gen: str = ""               # generator id
+    base: Optional[int] = None  # address in the address map
+    configured: bool = True     # a generator block with stored settings
+    ip: str = ""                # project IP it comes from
+    files: List[Item] = field(default_factory=list)
+
+    @property
+    def rels(self):
+        return [f.rel for f in self.files]
+
+
+def blocks(project, pl: Plan):
+    """[Block] of the project, in section order (SECTIONS)."""
+    stored = (project.hdl_gen or {}).get("blocks", {})
+    rows = {n: (g, k) for n, g, k in GN.rows(project)}
+
+    def of(groups, owners=None):
+        """Items of `groups` (and of ip/common/ used by them), optionally only those of `owners`
+        among the generated ones."""
+        out = []
+        for it in pl.items:
+            if it.group in groups:
+                if owners is None or it.kind == "source" or it.owner in owners:
+                    out.append(it)
+            elif it.group == COMMON and any(u in groups for u in it.users):
+                out.append(it)
+        return out
+
+    out: List[Block] = []
+    used = []
+    for inst, _ in project.walk():
+        d = project.definition_of(inst)
+        if d is not None and not inst.bridge:
+            used.append((inst, d))
+    done = set()
+    for inst, ip in used:
+        if ip.name in done:
+            continue
+        insts = [i for i, d in used if d is ip]
+        gen_insts = [i for i in insts if rows.get(i.name, ("", ""))[1] == "instance"]
+        if gen_insts:
+            for i in gen_insts:
+                out.append(Block(f"instance:{i.name}", "slaves", i.name, "instance", ip.name, rows[i.name][0], i.base,
+                                 bool(stored.get(i.name, {}).get("params")), ip.name, of({ip.name}, {ip.name, i.name})))
+            done.add(ip.name)
+            continue
+        kind = "slave" if _has_slave(ip) else "source"
+        out.append(Block(f"{kind}:{ip.name}", "slaves", ip.name, kind, ip.name, "", insts[0].base, True, ip.name,
+                         of({ip.name})))
+        done.add(ip.name)
+    for name, gid, _where in GN.masters(project):
+        kind = "master" if gid else "external"
+        out.append(Block(f"{kind}:{name}", "masters", name, kind, name if gid else "", gid, None,
+                         bool(stored.get(name, {}).get("params")) if gid else True, "",
+                         of({name}) if gid else []))
+    xb = [it for it in pl.items if it.kind == "xbar"]
+    for mod in dict.fromkeys(it.owner for it in xb):
+        out.append(Block(f"xbar:{mod}", "xbars", mod, "xbar", XBAR_GROUP, files=of({XBAR_GROUP}, {mod})))
+    for b in (x for x in project.bridges() if x.sequencer):
+        out.append(Block(f"seq:{b.name}", "seqs", b.name, "seq", CMD_SEQ_GROUP, base=b.base,
+                         files=of({CMD_SEQ_GROUP}, {b.name})))
+    for name, (gid, kind) in rows.items():
+        if kind == "block":
+            out.append(Block(f"block:{name}", "hand", name, "block", name, gid, None,
+                             bool(stored.get(name, {}).get("params")), "", of({name})))
+    order = {s: k for k, s in enumerate(SECTIONS)}
+    out.sort(key=lambda b: order[b.section])
     return out

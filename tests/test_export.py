@@ -77,9 +77,10 @@ def test_one_copy_of_every_file_and_compile_order():
     assert not pl.errors
     names = [i.name for i in pl.items]
     assert len(names) == len(set(names))                     # no file twice
-    assert pl.groups == ["common", "axilgpio", "axiluart_phy", "interconnect", "cmd_seq"]
+    assert pl.groups == ["common", "axilgpio", "axiluart_phy", "hexbus", "interconnect", "cmd_seq"]
     shared = {i.name for i in pl.in_group("common")}
-    assert shared == {"skidbuffer.v"}                         # GPIO, UART PHY and axilxbar use it
+    # skidbuffer: GPIO, UART PHY and axilxbar; rxuartlite / txuartlite: UART PHY and the hexbus master
+    assert shared == {"skidbuffer.v", "rxuartlite.v", "txuartlite.v"}
     uart = [i.name for i in pl.in_group("axiluart_phy")]
     assert uart.index("axiluart_phy.v") < uart.index("uart1_pk.v")     # sources before the blocks
     assert not any(n.endswith(("_inst.v", "_tb.v", ".md", ".json")) for n in names)

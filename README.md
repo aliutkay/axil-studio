@@ -485,14 +485,24 @@ Projede kullanılan tüm HDL tek **export klasöründe** toplanır; her dosya bi
   silinir; klasöre elle konan dosyalara dokunulmaz. Doküman, testbench ve örnekleme şablonları export'a girmez.
 - **IP kaynakları:** her IP kendi HDL dosyalarını derleme sırasıyla `sources` alanında listeler (IP Library →
   *Kaynak dosyalar…*). Yol, listeyi tutan dosyaya (kütüphane ya da proje) göredir; AXIL Studio ile gelen dosyalar
-  `@studio/hdl/...` yazılır. IP kütüphaneden projeye alınınca ya da proje başka yere kaydedilince yollar taşınır.
+  `@studio/...` yazılır. IP kütüphaneden projeye alınınca ya da proje başka yere kaydedilince yollar taşınır.
   Yerleşik IP'ler (GPIO, UART PHY, cmd_seq) ve üreticiler (`axil-generator.json` → `sources`) listelerini getirir.
-- **Liste:** sol tarafta export klasörünün grupları ve dosyaları (tür, export durumu: yeni / değişti / güncel,
-  üretici ayarı ya da kaynak yolu), sağda seçili dosyanın önizlemesi. Hata ve uyarılar listenin altında.
-- **Tümünü export et:** her üreticiyi projede saklanan ayarlarla penceresiz yeniden çalıştırır, sonra klasörü yazar.
-  Export klasörü projede saklanır (proje dosyasına göre).
-- **Testbench çalıştır:** seçili slave'in testbench'i (iverilog). **Hazır modülü sar…:** hazır bir AXI4-Lite modülü
-  için parametresiz `<modül>_pk.v` HDL Designer bloğu.
+- **Bloklar:** sol tarafta projenin blokları bölümler hâlinde: *Masters* (Interconnect'teki hexbus ve sıralayıcı
+  köprüleri; ayarlanmamışsa işaretli), *Slaves* (register haritalı IP'ler ve üretici örnekleri), *Interconnect*
+  (her crossbar), *Sequencers* ve *Elle eklenen*. Her blok satırı işaretlenebilir; altında export edeceği dosyalar.
+  Sağda seçili bloğun kartı (ayar, register haritası, export durumu) ve dosya önizlemesi / Spec sekmesi.
+- **Seçilenleri export et / Tümünü export et:** üreticiler penceresiz, projede saklanan ayarlarla çalışır.
+  Kısmi export diğer dosyalara ve `export.json` kayıtlarına dokunmaz; `files.f` sırası korunur.
+- **Editörde aç:** `.v` / `.vhd` dosyası Notepad++ ile (kuruluysa), yoksa yerleşik editörde (kaydet, geri al,
+  bul, satıra git) açılır. Üretilen dosya için önce export önerilir; elle değişiklik bir sonraki export'ta ezilir.
+- **Blok ekle…:** kütüphaneden IP, üreticili blok ya da hazır AXI4-Lite modülünü sarma tek pencerede.
+- **Bloğu kaldır:** yalnızca elle eklenen bloklar; diğerlerinde menü nedenini gösterir (adres haritasından,
+  Interconnect'ten ya da sıralayıcıdan gelir).
+- **`<örnek>_axi.v`:** hazır HDL'li IP'ler için `_pk.v`'nin yanına düz AXI portlu sarmalayıcı da yazılır; Libero /
+  Vivado'da isteyen onu kullanır. Üst blok dışındaki tüm bloklar export klasöründen doğrudan eklenebilir.
+- **Register kilidi:** üreticisi ya da hazır HDL'i olan IP'lerin register yapısı kilitlidir; açıklamalar ve değer
+  anlamları düzenlenebilir.
+- **Testbench çalıştır:** seçili slave'in testbench'i (iverilog).
 
 ### Üreticiler
 
@@ -505,7 +515,6 @@ blok generic görmez, 32 bitlik değerler taşmaz.
 - **Yapılandır…:** IP'nin üretici penceresini açar (bloğun satırı, IP'nin başlık satırı ya da dosyalarından biri
   seçiliyken; birden çok örnek varsa hangisi olduğu sorulur; çift tık ve sağ tık menüsü de açar). Hesaplanan değerler yazarken güncellenir (baud
   böleni, gerçek baud ve hata %, DE çevrimleri …); hata varsa Tamam kapalıdır.
-- **Blok ekle…:** adres haritasında olmayan bir bus master (ör. hexbus) için blok.
 - Address Map Editor'da örneğe sağ tık → *HDL bloğunu yapılandır*.
 
 | Üretici | Ayarlar | Parametreler |

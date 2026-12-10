@@ -108,15 +108,22 @@ def test_uart_defaults_equal_the_ready_block(tmp_path):
 
 def test_rows_store_and_generate_all(tmp_path):
     p = Project.load(RS485)
-    assert [(n, g) for n, g, _ in GN.rows(p)] == [("GPIO", "axilgpio"), ("UART1", "axiluart_phy"), ("UART2", "axiluart_phy")]
+    assert GN.rows(p) == [("GPIO", "axilgpio", "instance"), ("UART1", "axiluart_phy", "instance"),
+                          ("UART2", "axiluart_phy", "instance"), ("hexbus", "hexbus_axil_top", "master")]
     GN.blocks(p)["DBG"] = {"generator": "hexbus_axil_top", "settings": {"clock_mhz": 50}, "free": True}
     GN.blocks(p)["UART1"] = {"generator": "axiluart_phy", "settings": {"line": "rs485_4w", "baud": 57600}}
     paths, errors = GN.generate_all(p, _gens(), str(tmp_path))
-    assert not errors and sorted(os.path.basename(x) for x in paths) == ["dbg_pk.v", "gpio_pk.v", "uart1_pk.v", "uart2_pk.v"]
+    assert not errors and sorted(os.path.basename(x) for x in paths) == ["dbg_pk.v", "gpio_pk.v", "hexbus_pk.v", "uart1_pk.v",
+                                                                                    "uart2_pk.v"]
     e = p.hdl_gen["blocks"]["UART1"]
     assert e["summary"].startswith("57600 8N1") and e["params"]["DEF_CTRL"] == "32'h000000C2"
     again = Project.from_data(p.to_data())               # kept in the project file
     assert again.hdl_gen["blocks"]["DBG"]["free"] and again.hdl_gen["blocks"]["UART1"]["settings"]["baud"] == 57600
+
+
+def _sections(page):
+    return {page.tree.topLevelItem(i).data(0, 0x0100)[1]: [page.tree.topLevelItem(i).child(k).text(0)
+            for k in range(page.tree.topLevelItem(i).childCount())] for i in range(page.tree.topLevelItemCount())}
 
 
 def test_tool_page(qapp, no_dialogs, monkeypatch, tmp_path):
@@ -125,11 +132,13 @@ def test_tool_page(qapp, no_dialogs, monkeypatch, tmp_path):
     ctx = ProjectContext(qapp)
     ctx.project = Project.load(RS485)
     page = HdlGeneratorPage(ctx)
-    groups = [page.tree.topLevelItem(i).text(0) for i in range(page.tree.topLevelItemCount())]
-    assert groups == ["ip/common/", "ip/axilgpio/", "ip/axiluart_phy/", "ip/interconnect/", "ip/cmd_seq/"]
-    uart = page.tree.topLevelItem(2)
-    files = [uart.child(k).text(0) for k in range(uart.childCount())]
-    assert files[-4:] == ["uart1_pk.v", "uart1_axi.v", "uart2_pk.v", "uart2_axi.v"] and "axiluart_phy.v" in files
+    sec = _sections(page)
+    assert list(sec) == ["slaves", "masters", "xbars", "seqs"]
+    assert sec["slaves"] == ["GPIO", "UART1", "UART2"] and sec["masters"] == ["hexbus"]     # hexbus by itself
+    assert sec["seqs"] == ["SEQ_MAIN", "SEQ_GPIO", "SEQ_UART"] and "axil_xbar" in sec["xbars"]
+    assert page.todo_pill.text().startswith("4") and not page.todo_pill.isHidden()
+    uart1 = page.block("instance:UART1")
+    assert [f.name for f in uart1.files][-2:] == ["uart1_pk.v", "uart1_axi.v"] and not uart1.configured
     # configure: the generator's window is replaced by its batch run with chosen settings
     gens = page.gens
 
@@ -139,31 +148,75 @@ def test_tool_page(qapp, no_dialogs, monkeypatch, tmp_path):
         page.apply_result(name, row[1], res, row[2] == "block")
     monkeypatch.setattr(page, "configure", fake_configure)
     assert page.select("UART2")
+    assert "uart2_pk" in page.preview.toPlainText()          # the block's own file is shown
     page.configure_selected()
-    assert page.tree.currentItem().text(3).startswith("230400 8N1, RS-485 2-wire")
-    # a block added by hand, then generate all into the chosen folder
-    monkeypatch.setattr("axil_studio.tools.hdl_generator.QInputDialog.getItem",
-                        lambda *a, **k: (next(x for x in a[3] if "hexbus_axil_top" in x), True))
-    monkeypatch.setattr("axil_studio.tools.hdl_generator.QInputDialog.getText", lambda *a, **k: ("DBG", True))
-    page.add_block()
-    assert page.select("DBG") and page.rm_btn.isEnabled()
-    assert page.select("UART2") and "uart2_pk" in page.preview.toPlainText()     # the selected file is shown
+    assert page.tree.currentItem().text(2).startswith("230400 8N1, RS-485 2-wire")
+    assert page.block("instance:UART2").configured
+    # the menu says why a block cannot be removed
+    texts = [a.text() for a in page.context_menu().actions()]
+    rm = next(a for a in page.context_menu().actions() if a.text().startswith("Remove from project"))
+    assert not rm.isEnabled() and "Address Map" in rm.text() and any(t.startswith("Configure UART2") for t in texts)
+    # a generator block added by hand
+    assert page.add_generator_block("hexbus_axil_top", "DBG") == "DBG"
+    assert page.select("DBG") and page.rm_btn.isEnabled() and "DBG" in _sections(page)["hand"]
+    # export the ticked blocks only: what they need, nothing else
     monkeypatch.setattr("axil_studio.tools.hdl_generator.QFileDialog.getExistingDirectory", lambda *a, **k: str(tmp_path))
+    assert page.check("instance:UART2")
+    assert page.export_sel_btn.text().endswith("(1)")
+    res = page.export_selected()
+    assert res is not None
+    assert (tmp_path / "ip" / "axiluart_phy" / "uart2_pk.v").exists()
+    assert (tmp_path / "ip" / "common" / "skidbuffer.v").exists()
+    assert not (tmp_path / "ip" / "axiluart_phy" / "uart1_pk.v").exists() and not (tmp_path / "ip" / "DBG").exists()
+    assert "230400" in (tmp_path / "ip" / "axiluart_phy" / "uart2_pk.v").read_text()
+    # then everything
     res = page.export_all()
     assert res is not None and not res["kept"]
-    assert "230400" in (tmp_path / "ip" / "axiluart_phy" / "uart2_pk.v").read_text()
-    assert (tmp_path / "ip" / "DBG" / "dbg_pk.v").exists() and (tmp_path / "ip" / "DBG" / "hbexecaxi.v").exists()
-    # rxuartlite / txuartlite: the UART PHY and the hexbus block both use them, one copy
-    assert (tmp_path / "ip" / "common" / "rxuartlite.v").exists()
-    assert not (tmp_path / "ip" / "DBG" / "rxuartlite.v").exists()
+    assert (tmp_path / "ip" / "DBG" / "dbg_pk.v").exists() and (tmp_path / "ip" / "hexbus" / "hexbus_pk.v").exists()
+    assert (tmp_path / "ip" / "common" / "rxuartlite.v").exists()       # UART PHY + hexbus: one copy
     listed = (tmp_path / "files.f").read_text().split()
     assert listed[0] == "ip/common/skidbuffer.v" and "ip/DBG/dbg_pk.v" in listed
+    # a selected export later keeps the other files and their place in files.f
+    page.export_selected(page.block("seq:SEQ_MAIN"))
+    assert (tmp_path / "files.f").read_text().split() == listed
     assert page.select("DBG")
     page.remove_block()
     assert not page.select("DBG")
-    res = page.export_all()                       # the block's files go, the shared ones move back
+    res = page.export_all()                       # the block's files go
     assert "ip/DBG/dbg_pk.v" in res["removed"] and not (tmp_path / "ip" / "DBG").exists()
     page.shutdown()
+
+
+def test_hand_added_master_becomes_the_interconnect_master():
+    """A hexbus block added by hand earlier is the Interconnect Configurator's master now (same settings)."""
+    p = Project.load(RS485)
+    GN.blocks(p)["hexbus"] = {"generator": "hexbus_axil_top", "settings": {"baud": 9600}, "free": True}
+    assert [r for r in GN.rows(p) if r[0] == "hexbus"] == [("hexbus", "hexbus_axil_top", "master")]
+    p.interconnect = {"masters": [{"name": "hexbus"}, {"name": "dma"}]}
+    assert ("dma", "", "") in GN.masters(p) and all(r[0] != "dma" for r in GN.rows(p))
+    from axil_studio.core import export as E
+    pl = E.plan(p, _gens(), os.path.dirname(RS485))
+    kinds = {b.name: b.kind for b in E.blocks(p, pl)}
+    assert kinds["dma"] == "external" and kinds["hexbus"] == "master"
+
+
+def test_open_in_editor_builtin(qapp, no_dialogs, monkeypatch, tmp_path):
+    from axil_studio.tools import hdl_editor
+    monkeypatch.setattr(hdl_editor, "notepadpp", lambda settings=None: "")
+    f = tmp_path / "a.v"
+    f.write_text("module a;\nendmodule\n")
+    from PySide6.QtWidgets import QWidget
+    host = QWidget()
+    dlg = hdl_editor.open_file(host, str(f), generated=True)
+    assert isinstance(dlg, hdl_editor.TextEditor) and not dlg.note.isHidden()
+    dlg.find_ed.setText("endmodule")
+    assert dlg.find()
+    dlg.goto_line(1)
+    assert dlg.text.textCursor().blockNumber() == 0
+    dlg.text.setPlainText("module b;\nendmodule\n")
+    assert dlg.save() and f.read_text().startswith("module b")
+    dlg.close()
+    host.deleteLater()
 
 
 def test_window_runs(qapp, tmp_path):
@@ -192,36 +245,34 @@ def test_window_runs(qapp, tmp_path):
 
 
 def test_tool_page_ip_settings(qapp, no_dialogs):
-    """An IP's header row stands for its blocks (Configure / right-click), a slave made from a
-    register map keeps the packed-wrapper option and shows its HDL spec."""
+    """A slave made from a register map keeps the packed-wrapper option and shows its HDL spec; an IP
+    can be added from the Add block dialog's choices."""
     from axil_studio.project import ProjectContext
     from axil_studio.tools.hdl_generator import HdlGeneratorPage
 
-    def tops(page):
-        return {page.tree.topLevelItem(i).text(0): page.tree.topLevelItem(i)
-                for i in range(page.tree.topLevelItemCount())}
-
-    def files(page, group):
-        top = tops(page)[group]
-        return [top.child(k).text(0) for k in range(top.childCount())]
     ctx = ProjectContext(qapp)
-    ctx.project = Project.load(RS485)
-    page = HdlGeneratorPage(ctx)
-    page.tree.setCurrentItem(tops(page)["ip/axiluart_phy/"])
-    assert page.config_targets() == ["UART1", "UART2"] and page.cfg_btn.isEnabled()
-    assert {"Configure UART1…", "Configure UART2…"} <= {a.text() for a in page.context_menu().actions()}
-    page.deleteLater()
-
     ctx.project = Project.load(os.path.join(ROOT, "examples", "gpio_demo.axproj.json"))
     gpio = ctx.project.get_ip("GPIO")
     gpio.sources, gpio.hdl_gen = [], ""             # its slave is generated from the register map
     page = HdlGeneratorPage(ctx)
-    page.tree.setCurrentItem(tops(page)["ip/GPIO/"])
+    assert page.select("GPIO")
     assert page.slave_ip() is gpio and not page.packed_cb.isHidden() and page.packed_cb.isChecked()
-    assert "GPIO_pk.v" in files(page, "ip/GPIO/")
+    assert "GPIO_pk.v" in [f.name for f in page.block("slave:GPIO").files]
     assert "Edit register map" in {a.text() for a in page.context_menu().actions()}
     page.pv_tabs.setCurrentWidget(page.spec_view)
     assert '"axil-ip-hdlspec"' in page.spec_view.text.toPlainText()
     page.packed_cb.setChecked(False)
     assert gpio.regspec["packed"] is False
-    assert "GPIO_pk.v" not in files(page, "ip/GPIO/") and "GPIO.v" in files(page, "ip/GPIO/")
+    names = [f.name for f in page.block("slave:GPIO").files]
+    assert "GPIO_pk.v" not in names and "GPIO.v" in names
+    # Add block → IP with a register map: placed once more in the address map
+    n = len(ctx.project.instances_of("GPIO"))
+    name = page.add_ip_block(("project", "GPIO"), "GPIO_B", packed=True)
+    assert name == "GPIO_B" and len(ctx.project.instances_of("GPIO")) == n + 1 and gpio.regspec["packed"] is True
+    from axil_studio.tools.hdl_generator import AddBlockDialog
+    dlg = AddBlockDialog(page)
+    assert dlg.choice() == "ip" and dlg.ip_source() is not None
+    dlg.opts["generator"].setChecked(True)
+    assert dlg.stack.currentIndex() == 1
+    dlg.deleteLater()
+    page.deleteLater()

@@ -1,15 +1,18 @@
-"""HDL Generator: every HDL file of the project, made and exported in one place.
+"""HDL Generator: every block of the design and its HDL, made and exported in one place.
 
-The list shows what an export writes (core/export.py), grouped as the export folder is: ip/<IP>/
-for each IP placed in the address map (its own sources, the slave generated from its register map,
-the blocks of its instances), ip/interconnect/ (axilxbar and the crossbar wrappers of the Interconnect
-Configurator's settings), ip/cmd_seq/ and ip/common/ (files several groups share, one copy). The
-selected file is previewed on the right.
-
-Blocks with an HDL generator (core/generators.py) are set up here in the IP's own generator
-application (clock, baud rate, line type, pins ...); "Export all" runs every generator again with
-its stored settings, then writes the folder. Blocks that are not in the address map (a bus master
-such as the hexbus Debug Bridge) are added by hand.
+The list shows the blocks the project needs, each by itself (core/export.blocks):
+  * Slaves (Address Map): an IP placed in the address map; one row per instance when its IP has an HDL
+    generator (UART1, UART2 …), else one row for the IP (its slave generated from the register map,
+    or its own HDL files);
+  * Masters (Interconnect Configurator): the bus masters, e.g. the hexbus Debug Bridge, made by their
+    generator; marked "not configured" while they run on the generator's defaults;
+  * Crossbars and Sequencers: the crossbar wrappers (ip/interconnect/) and the command sequencer
+    blocks (ip/cmd_seq/) the Interconnect Configurator and the Address Map ask for;
+  * Added by hand: a generator block nothing else brings.
+Under a block are the export files it needs (shared sources included). The details on the right
+show the selected block, its actions and the selected file. Blocks can be exported by themselves
+(tick them: "Export selected") or all together ("Export all"); every file can be opened in Notepad++
+or in a small built-in editor.
 """
 
 import copy
@@ -22,9 +25,10 @@ import tempfile
 
 from PySide6.QtCore import QPoint, QProcess, QProcessEnvironment, Qt
 from PySide6.QtGui import QColor
-from PySide6.QtWidgets import (QApplication, QCheckBox, QDialog, QDialogButtonBox, QFileDialog, QFormLayout,
-                               QHBoxLayout, QHeaderView, QInputDialog, QLabel, QLineEdit, QMenu, QMessageBox,
-                               QPlainTextEdit, QSplitter, QTabWidget, QTreeWidget, QTreeWidgetItem, QVBoxLayout,
+from PySide6.QtWidgets import (QApplication, QButtonGroup, QCheckBox, QDialog, QDialogButtonBox, QFileDialog,
+                               QFormLayout, QHBoxLayout, QHeaderView, QLabel, QLineEdit, QListWidget,
+                               QListWidgetItem, QMenu, QMessageBox, QPlainTextEdit, QRadioButton, QSplitter,
+                               QStackedWidget, QTabWidget, QToolButton, QTreeWidget, QTreeWidgetItem, QVBoxLayout,
                                QWidget)
 
 from axil_studio import ROOT, APP_NAME, theme, ui, version_text
@@ -33,20 +37,31 @@ from axil_studio.core import axilpack
 from axil_studio.core import export as E
 from axil_studio.core import generators as GN
 from axil_studio.core import hdlspec as H
+from axil_studio.core.model import hex32
 from axil_studio.i18n import language, tr
+from axil_studio.tools import hdl_editor
 from axil_studio.tools.base import ToolPage
 
 ROLE = Qt.ItemDataRole.UserRole
-KIND_TEXT = {"source": tr("source"), "slave": tr("slave (register map)"), "block": tr("block (generator)"),
-             "xbar": tr("crossbar"), "cmd_seq": tr("sequencer block")}
+SECTION_TEXT = {"slaves": tr("Slaves · Address Map"),
+                "masters": tr("Masters · Interconnect Configurator"),
+                "xbars": tr("Crossbars · Interconnect Configurator → ip/interconnect/"),
+                "seqs": tr("Sequencers · Address Map subsystems → ip/cmd_seq/"),
+                "hand": tr("Added by hand")}
+FILE_KIND = {"source": tr("IP source"), "slave": tr("generated slave"), "block": tr("generated block"),
+             "xbar": tr("generated crossbar"), "cmd_seq": tr("generated block")}
 STATE_TEXT = {"new": tr("new"), "changed": tr("changed"), "same": tr("up to date")}
+REMOVE_WHY = {"slaves": tr("placed in the Address Map: remove it there"),
+              "masters": tr("a master of the Interconnect Configurator: remove it there"),
+              "xbars": tr("made from the Interconnect settings"),
+              "seqs": tr("a subsystem of the Address Map: remove it there")}
 
 
 class HdlGeneratorPage(ToolPage):
     tool_id = "hdlgen"
     title = "HDL Generator"
     short_title = "HDL Generator"
-    subtitle = tr("Every HDL file of the project in one export folder: IP sources, slaves, generator blocks and crossbars.")
+    subtitle = tr("Every block of the design and its HDL: slaves, masters, crossbars, sequencers; exported together or one by one.")
     description = tr("Makes and exports all of the project's HDL: each IP's own sources, the AXI4-Lite slaves of the register maps, parameterless HDL Designer blocks set up in each IP's generator, the crossbars and the command sequencer blocks, one copy of every file.")
     icon_name = "generator"
     hub_text = tr("Export all of the project's HDL")
@@ -56,24 +71,27 @@ class HdlGeneratorPage(ToolPage):
         self.gens = {}
         self._procs = []
         self._plan = E.Plan()
+        self._blocks = []
+        self._states = {}
+        self._checked = set()           # keys of the blocks ticked for "Export selected"
         self._jobs = ui.Async(self)
+        self._editors = []
         self.has_iverilog = bool(shutil.which("iverilog"))
         bar = self.header
-        self.cfg_btn = bar.add(tr("Configure…"), "edit", self.configure_selected,
-                               tr("Set up the selected IP's block in its own generator application "
-                                  "(clock, baud rate, pins …); double-click a block does the same"))
         bar.add(tr("Add block…"), "plus", self.add_block,
-                tr("A block that is not in the address map (e.g. the hexbus Debug Bridge)"))
-        self.rm_btn = bar.add(tr("Remove block"), "trash", self.remove_block, tr("Only blocks added by hand"))
-        bar.sep()
-        self.tb_btn = bar.add(tr("Run testbench"), "play", self.run_testbench,
-                              tr("Self-checking testbench of the selected slave, with iverilog") if self.has_iverilog
-                              else tr("iverilog not found"), self.has_iverilog)
-        bar.add(tr("Wrap a ready-made module…"), "wrapper", self.pack_existing,
-                tr("Makes a <module>_pk.v block with packed REQ/RSP ports around an existing AXI4-Lite module"))
+                tr("An IP with a register map, a generator block or a ready-made module "
+                   "(blocks of the Address Map and the Interconnect Configurator come by themselves)"))
+        self.cfg_btn = bar.add(tr("Configure…"), "edit", self.configure_selected,
+                               tr("Set up the selected block in its generator application (clock, baud rate, pins …); "
+                                  "double-click does the same"))
+        self.edit_btn = bar.add(tr("Open in editor"), "file", lambda: self.open_in_editor(),
+                                tr("Open the selected file in Notepad++ (or the built-in editor when it is not installed)"))
         bar.sep()
         bar.add(tr("Export folder…"), "folder", self.choose_outdir)
         bar.add(tr("Reload generators"), "refresh", self.reload)
+        self.export_sel_btn = ui.button(tr("Export selected"), "play", None, self.export_selected,
+                                        tr("Write only the ticked blocks (with the files they need)"))
+        bar.add_right(self.export_sel_btn)
         self.export_btn = ui.button(tr("Export all"), "play", "primary", self.export_all,
                                     tr("Run every generator with its stored settings and write the export folder"))
         bar.add_right(self.export_btn)
@@ -84,15 +102,33 @@ class HdlGeneratorPage(ToolPage):
         ll = QVBoxLayout(left)
         ll.setContentsMargins(0, 0, 0, 0)
         ll.setSpacing(8)
+        head = QHBoxLayout()
+        col = QVBoxLayout()
+        col.setSpacing(2)
+        col.addWidget(ui.label(tr("Blocks in this project"), "cardTitle"))
+        self.summary = ui.label("", "muted")
+        col.addWidget(self.summary)
+        head.addLayout(col, 1)
+        self.todo_pill = ui.Pill("")
+        head.addWidget(self.todo_pill, 0, Qt.AlignmentFlag.AlignVCenter)
+        ll.addLayout(head)
         self.tree = QTreeWidget()
-        self.tree.setHeaderLabels([tr("File"), tr("Kind"), tr("Export"), tr("Settings")])
+        self.tree.setHeaderLabels([tr("Block"), tr("Comes from"), tr("Settings"), tr("Export"), ""])
         self.tree.setAlternatingRowColors(True)
+        self.tree.setUniformRowHeights(True)
         h = self.tree.header()
-        for i in range(3):
-            h.setSectionResizeMode(i, QHeaderView.ResizeMode.ResizeToContents)
-        h.setStretchLastSection(True)
+        h.setStretchLastSection(False)
+        h.setSectionResizeMode(0, QHeaderView.ResizeMode.Interactive)
+        h.setSectionResizeMode(1, QHeaderView.ResizeMode.Interactive)
+        h.resizeSection(0, 220)
+        h.setSectionResizeMode(2, QHeaderView.ResizeMode.Stretch)
+        h.setSectionResizeMode(3, QHeaderView.ResizeMode.ResizeToContents)
+        h.resizeSection(1, 190)
+        self.tree.setTextElideMode(Qt.TextElideMode.ElideRight)
+        ui.actions_column(h, 4)
         self.tree.itemSelectionChanged.connect(self._selection_changed)
         self.tree.itemDoubleClicked.connect(self._double_clicked)
+        self.tree.itemChanged.connect(self._item_changed)
         self.tree.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.tree.customContextMenuRequested.connect(self._tree_menu)
         ll.addWidget(self.tree, 1)
@@ -107,17 +143,46 @@ class HdlGeneratorPage(ToolPage):
         right = QWidget()
         rl = QVBoxLayout(right)
         rl.setContentsMargins(0, 0, 0, 0)
-        rl.setSpacing(6)
-        top = QHBoxLayout()
-        self.pv_title = ui.label("", "mono")
-        self.pv_title.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
-        top.addWidget(self.pv_title, 1)
+        rl.setSpacing(8)
+        card = ui.Card(margins=14, spacing=8)
+        trow = QHBoxLayout()
+        trow.setSpacing(8)
+        self.d_title = ui.label(tr("Select a block"), "cardTitle")
+        trow.addWidget(self.d_title)
+        self.d_pill = ui.Pill("")
+        trow.addWidget(self.d_pill)
+        trow.addStretch(1)
+        self.d_cfg = ui.button(tr("Configure…"), "edit", "primary", self.configure_selected)
+        trow.addWidget(self.d_cfg)
+        card.lay.addLayout(trow)
+        self.d_sub = ui.label("", "muted", wrap=True)
+        card.lay.addWidget(self.d_sub)
+        arow = QHBoxLayout()
+        arow.setSpacing(6)
+        self.d_regmap = ui.button(tr("Edit register map"), "regmap", None, lambda: self._edit_regmap())
+        self.d_export = ui.button(tr("Export this block"), "play", None, lambda: self.export_selected(self._block()))
+        self.tb_btn = ui.button(tr("Run testbench"), "play", None, self.run_testbench,
+                                tr("Self-checking testbench of the slave, with iverilog") if self.has_iverilog
+                                else tr("iverilog not found"))
+        self.d_ic = ui.button(tr("Interconnect settings…"), "interconnect", None, lambda: self.open_tool("interconnect"))
+        self.rm_btn = ui.button(tr("Remove"), "trash", "ghost", self.remove_block)
+        for b in (self.d_regmap, self.d_export, self.tb_btn, self.d_ic, self.rm_btn):
+            arow.addWidget(b)
+        arow.addStretch(1)
+        card.lay.addLayout(arow)
         self._loading = False
         self.packed_cb = QCheckBox(tr("Packed AXI wrapper for HDL Designer"))
         self.packed_cb.setToolTip(tr("Besides the IP with S_AXI_* ports, also generates a block with packed\nSLAVE_AXI_REQ / SLAVE_AXI_RSP ports (<module>_pk.v) for HDL Designer."))
         self.packed_cb.toggled.connect(self._packed_changed)
         self.packed_cb.hide()
-        top.addWidget(self.packed_cb)
+        card.lay.addWidget(self.packed_cb)
+        rl.addWidget(card)
+        top = QHBoxLayout()
+        self.pv_title = ui.label("", "mono")
+        self.pv_title.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        top.addWidget(self.pv_title, 1)
+        self.pv_edit = ui.button(tr("Open in editor"), "file", "ghost", lambda: self.open_in_editor())
+        top.addWidget(self.pv_edit)
         rl.addLayout(top)
         self.pv_tabs = QTabWidget()
         self.pv_tabs.setDocumentMode(True)
@@ -133,7 +198,9 @@ class HdlGeneratorPage(ToolPage):
         self.pv_tabs.currentChanged.connect(lambda *_: self._refresh_spec())
         rl.addWidget(self.pv_tabs, 1)
         split.addWidget(right)
-        split.setSizes([520, 680])
+        split.setSizes([760, 560])
+        split.setStretchFactor(0, 4)
+        split.setStretchFactor(1, 3)
         self.body.addWidget(split, 1)
         self.reload()
 
@@ -156,135 +223,244 @@ class HdlGeneratorPage(ToolPage):
     def plan(self):
         return E.plan(self.proj, self.gens, self._project_dir())
 
+    def blocks(self):
+        return list(self._blocks)
+
+    def block(self, key):
+        return next((b for b in self._blocks if b.key == key), None)
+
+    def _gen_label(self, gid):
+        g = self.gens.get(gid)
+        return g.label(language()) if g else gid
+
+    def _comes_from(self, b):
+        where = f" · {hex32(b.base)}" if b.base is not None else ""
+        if b.kind in ("instance", "master", "block"):
+            return self._gen_label(b.gen) + where
+        if b.kind == "slave":
+            return tr("Register map → slave") + where
+        if b.kind == "source":
+            return tr("Own HDL files") + where
+        if b.kind == "external":
+            return tr("Interconnect master")
+        if b.kind == "xbar":
+            return tr("Crossbar")
+        if b.kind == "seq":
+            return tr("Command sequencer") + where
+        return ""
+
+    def _settings_text(self, b):
+        stored = (self.proj.hdl_gen or {}).get("blocks", {})
+        if b.kind in ("instance", "master", "block"):
+            if b.gen not in self.gens:
+                return tr("generator '{0}' not found").format(b.gen)
+            return stored.get(b.name, {}).get("summary") if b.configured else tr("⚠ not configured")
+        if b.kind == "slave":
+            ip = self.proj.get_ip(b.ip)
+            try:
+                return tr("packed wrapper") if ip is not None and G.spec_from_ipblock(ip).packed else tr("plain AXI ports")
+            except (G.SpecError, ValueError):
+                return ""
+        if b.kind == "source":
+            ip = self.proj.get_ip(b.ip)
+            return tr("{0} source files").format(len(ip.sources)) if ip is not None else ""
+        if b.kind == "external":
+            return tr("no HDL generator: its HDL is not made here")
+        if b.kind == "xbar":
+            x = next((x for x in H.project_xbar_specs(self.proj) if x.module == b.name), None)
+            return tr("masters: {0} · slaves: {1}").format(x.nm, len(x.slaves)) if x is not None else ""
+        if b.kind == "seq":
+            inst = self.proj.get_instance(b.name)
+            from axil_studio.core import cmdseq
+            return f"SELF_ID {cmdseq.self_id(inst)}" if inst is not None else ""
+        return ""
+
+    def _state(self, b):
+        st = [self._states.get(r) for r in b.rels]
+        if not st or not self._states:
+            return ""
+        for s in ("new", "changed"):
+            if s in st:
+                return s
+        return "same"
+
     def refresh(self):
         sel = self._selected()
-        self.tree.clear()
         self._plan = pl = self.plan()
+        self._blocks = E.blocks(self.proj, pl)
+        keys = {b.key for b in self._blocks}
+        self._checked &= keys
         out = self.outdir()
-        states = E.status(pl, out) if out and os.path.isdir(out) else {}
-        stored = (self.proj.hdl_gen or {}).get("blocks", {})
-        free = {n for n, _, k in GN.rows(self.proj) if k == "block"}
-        gids = {n: g for n, g, _ in GN.rows(self.proj)}
-        groups = {}
-        for g in pl.groups:
-            top = QTreeWidgetItem([f"ip/{g}/", self._group_text(g, free), "", ""])
-            top.setData(0, ROLE, ("group", g))
-            f = top.font(0)
-            f.setBold(True)
-            top.setFont(0, f)
-            self.tree.addTopLevelItem(top)
-            top.setExpanded(True)
-            groups[g] = top
+        self._states = E.status(pl, out) if out and os.path.isdir(out) else {}
         muted = QColor(theme.manager().tokens["muted"])
-        for it in pl.items:
-            settings = ""
-            kind = KIND_TEXT.get(it.kind, it.kind)
-            if it.kind == "block":
-                e = stored.get(it.owner, {})
-                settings = e.get("summary") or tr("defaults (not configured yet)")
-                gen = self.gens.get(gids.get(it.owner, ""))
-                kind = f"{it.owner} · " + (gen.label(language()) if gen else kind)
-            elif it.kind == "source":
-                settings = it.entry
-            row = QTreeWidgetItem([it.name, kind, STATE_TEXT.get(states.get(it.rel), ""), settings])
-            row.setData(0, ROLE, ("file", it.rel))
-            row.setToolTip(0, it.rel)
-            if it.kind == "block":
-                tip = tr("Double-click: set up {0} in its generator application").format(it.owner)
-                for c in (1, 3):
-                    row.setToolTip(c, tip)
-            if it.kind == "source":
-                row.setToolTip(3, it.src)
-                for c in (1, 3):
-                    row.setForeground(c, muted)
-            if states.get(it.rel) == "same":
-                row.setForeground(2, muted)
-            groups[it.group].addChild(row)
-            if sel == ("file", it.rel) or (sel and sel[0] == "block" and it.kind == "block" and it.owner == sel[1]):
-                self.tree.setCurrentItem(row)
-        if sel and sel[0] == "group" and sel[1] in groups:
-            self.tree.setCurrentItem(groups[sel[1]])
-        if not pl.items:
+        warn = QColor(theme.manager().tokens.get("highlight", "#B26B00"))
+        self.tree.blockSignals(True)
+        self.tree.clear()
+        sections = {}
+        target = None
+        for b in self._blocks:
+            top = sections.get(b.section)
+            if top is None:
+                top = sections[b.section] = QTreeWidgetItem([SECTION_TEXT[b.section]])
+                top.setData(0, ROLE, ("section", b.section))
+                f = top.font(0)
+                f.setBold(True)
+                top.setFont(0, f)
+                top.setForeground(0, muted)
+                top.setFlags(Qt.ItemFlag.ItemIsEnabled)
+                self.tree.addTopLevelItem(top)
+                top.setFirstColumnSpanned(True)
+                top.setExpanded(True)
+            st = self._state(b)
+            row = QTreeWidgetItem([b.name, self._comes_from(b), self._settings_text(b) or "", STATE_TEXT.get(st, ""), ""])
+            row.setData(0, ROLE, ("block", b.key))
+            if b.files:
+                row.setFlags(row.flags() | Qt.ItemFlag.ItemIsUserCheckable)
+                row.setCheckState(0, Qt.CheckState.Checked if b.key in self._checked else Qt.CheckState.Unchecked)
+            if not b.configured:
+                row.setForeground(2, warn)
+            if st == "same":
+                row.setForeground(3, muted)
+            row.setForeground(1, muted)
+            row.setToolTip(1, row.text(1))
+            row.setToolTip(2, row.text(2))
+            row.setToolTip(0, tr("{0}: {1} files → ip/{2}/").format(b.name, len(b.files), b.group) if b.files
+                           else self._settings_text(b))
+            top.addChild(row)
+            for f in b.files:
+                fs = self._states.get(f.rel, "")
+                frow = QTreeWidgetItem([f.name, FILE_KIND.get(f.kind, f.kind) if f.group != E.COMMON
+                                        else tr("shared → common/"), "",
+                                        STATE_TEXT.get(fs, ""), ""])
+                frow.setData(0, ROLE, ("file", b.key, f.rel))
+                frow.setToolTip(0, f.rel)
+                if f.kind == "source":
+                    frow.setToolTip(0, f"{f.rel}\n{f.src}")
+                for c in (1, 2):
+                    frow.setForeground(c, muted)
+                if fs == "same":
+                    frow.setForeground(3, muted)
+                row.addChild(frow)
+                if sel == ("file", b.key, f.rel):
+                    target = frow
+            if sel and sel[:2] == ("block", b.key):
+                target = row
+        self.tree.blockSignals(False)
+        for i in range(self.tree.topLevelItemCount()):
+            top = self.tree.topLevelItem(i)
+            for k in range(top.childCount()):
+                self._dots(top.child(k))
+        if not self._blocks:
             it = QTreeWidgetItem([tr("Nothing to export yet: place IPs in the address map (Address Map Editor) "
-                                     "or add a block by hand.")])
+                                     "or add a block.")])
             it.setFlags(Qt.ItemFlag.NoItemFlags)
             self.tree.addTopLevelItem(it)
-        notes = [tr("Error: {0}").format(e) for e in pl.errors] + pl.warnings
+            it.setFirstColumnSpanned(True)
+        if target is not None:
+            self.tree.setCurrentItem(target)
+        notes = [tr("Error: {0}").format(e) for e in pl.errors]
         self.notes.setText("\n".join(notes))
         self.notes.setVisible(bool(notes))
-        self.notes.setStyleSheet(f"color: {theme.manager().tokens['danger' if pl.errors else 'muted']};")
+        self.notes.setStyleSheet(f"color: {theme.manager().tokens['danger']};")
         n = len(pl.items)
-        self.out_label.setText((tr("Export folder: {0}").format(out) if out else
-                                tr("Export folder: not chosen yet (asked at the first export)"))
-                               + "  ·  " + tr("{0} files").format(n))
+        todo = sum(1 for b in self._blocks if not b.configured)
+        self.summary.setText(tr("{0} blocks · {1} files").format(len(self._blocks), n))
+        self.todo_pill.set(tr("{0} not configured").format(todo), "warn")
+        self.todo_pill.setVisible(bool(todo))
+        self.out_label.setText(tr("Export folder: {0}").format(out) if out else
+                               tr("Export folder: not chosen yet (asked at the first export)"))
         self.export_btn.setEnabled(not pl.errors and n > 0)
+        self._update_export_sel()
         self._selection_changed()
 
-    @staticmethod
-    def _group_text(g, free):
-        if g == E.COMMON:
-            return tr("shared by several groups")
-        if g == E.XBAR_GROUP:
-            return tr("crossbars")
-        if g == E.CMD_SEQ_GROUP:
-            return tr("command sequencer")
-        return tr("block added by hand") if g in free else "IP"
+    def _dots(self, row):
+        """The ⋯ button of a block row: its menu."""
+        w = QWidget()
+        w.setObjectName("RowActions")
+        lay = QHBoxLayout(w)
+        lay.setContentsMargins(2, 0, 4, 0)
+        lay.addStretch(1)
+        b = QToolButton()
+        b.setObjectName("RowAction")
+        b.setText("⋯")
+        b.setAutoRaise(True)
+        b.setFixedSize(24, 22)
+        b.setCursor(Qt.CursorShape.PointingHandCursor)
+        b.setToolTip(tr("Actions"))
+        b.clicked.connect(lambda _=False, row=row, b=b: self._dots_clicked(row, b))
+        lay.addWidget(b)
+        self.tree.setItemWidget(row, 4, w)
+
+    def _dots_clicked(self, row, btn):
+        self.tree.setCurrentItem(row)
+        m = self.context_menu()
+        m.exec(btn.mapToGlobal(QPoint(0, btn.height())))
+
+    def _item_changed(self, item, col):
+        d = item.data(0, ROLE)
+        if col != 0 or not d or d[0] != "block":
+            return
+        if item.checkState(0) == Qt.CheckState.Checked:
+            self._checked.add(d[1])
+        else:
+            self._checked.discard(d[1])
+        self._update_export_sel()
+
+    def _update_export_sel(self):
+        n = len(self._checked)
+        self.export_sel_btn.setText(tr("Export selected ({0})").format(n) if n else tr("Export selected"))
+        self.export_sel_btn.setEnabled(bool(n) and not self._plan.errors)
+
+    def check(self, key, on=True):
+        """Tick a block for "Export selected"."""
+        for row in self._rows():
+            if row.data(0, ROLE)[1] == key:
+                row.setCheckState(0, Qt.CheckState.Checked if on else Qt.CheckState.Unchecked)
+                return True
+        return False
+
+    def _rows(self):
+        for i in range(self.tree.topLevelItemCount()):
+            top = self.tree.topLevelItem(i)
+            for k in range(top.childCount()):
+                yield top.child(k)
 
     # ------------------------------------------------------------ selection
     def _selected(self):
         it = self.tree.currentItem()
         d = it.data(0, ROLE) if it else None
-        if d and d[0] == "file":
-            f = self._plan.find(d[1])
-            if f is not None and f.kind == "block":
-                return ("block", f.owner)
         return tuple(d) if d else None
 
+    def _block(self):
+        d = self._selected()
+        return self.block(d[1]) if d and d[0] in ("block", "file") else None
+
     def _selected_item(self):
-        it = self.tree.currentItem()
-        d = it.data(0, ROLE) if it else None
-        return self._plan.find(d[1]) if d and d[0] == "file" else None
+        """The export file shown: the selected file, or the selected block's first generated file."""
+        d = self._selected()
+        if not d or d[0] not in ("block", "file"):
+            return None
+        if d[0] == "file":
+            return self._plan.find(d[2])
+        b = self.block(d[1])
+        if b is None or not b.files:
+            return None
+        own = [f for f in b.files if f.kind != "source" and f.owner in (b.name, b.ip)]
+        return (own or [f for f in b.files if f.group == b.group] or b.files)[0]
 
     def selected_name(self):
-        """Name of the selected generator block (instance or block added by hand)."""
-        d = self._selected()
-        return d[1] if d and d[0] == "block" else None
-
-    def _block_row(self):
-        name = self.selected_name()
-        return next((r for r in GN.rows(self.proj) if r[0] == name), None) if name else None
-
-    def _sel_group(self):
-        it = self.tree.currentItem()
-        d = it.data(0, ROLE) if it else None
-        if not d:
-            return None
-        if d[0] == "group":
-            return d[1]
-        f = self._plan.find(d[1]) if d[0] == "file" else None
-        return f.group if f is not None else None
+        b = self._block()
+        return b.name if b is not None and b.kind in ("instance", "master", "block") else None
 
     def config_targets(self):
-        """Generator blocks the selection stands for: the selected block, or every block of the
-        selected IP's group (its header row or any of its files)."""
-        f = self._selected_item()
-        if f is not None and f.kind == "block":
-            return [f.owner]
-        g = self._sel_group()
-        if g is None or g == E.COMMON:
-            return []
-        return list(dict.fromkeys(it.owner for it in self._plan.items if it.kind == "block" and it.group == g))
+        """Generator blocks the selection stands for."""
+        b = self._block()
+        return [b.name] if b is not None and b.kind in ("instance", "master", "block") else []
 
     def slave_ip(self):
-        """The project IP whose slave (made from its register map) the selection belongs to."""
-        f = self._selected_item()
-        if f is not None and f.kind == "slave":
-            name = f.owner
-        else:
-            g = self._sel_group()
-            name = g if g and g != E.COMMON and any(it.kind == "slave" and it.group == g
-                                                    for it in self._plan.items) else None
-        return self.proj.get_ip(name) if name else None
+        """The project IP whose slave (made from its register map) the selected block is."""
+        b = self._block()
+        return self.proj.get_ip(b.ip) if b is not None and b.kind == "slave" else None
 
     def spec_data(self):
         """HDL spec of the selected slave or crossbar (what its Verilog is made from), or None."""
@@ -292,11 +468,9 @@ class HdlGeneratorPage(ToolPage):
             ip = self.slave_ip()
             if ip is not None:
                 return H.ip_hdlspec(G.spec_from_ipblock(ip))
-            f = self._selected_item()
-            mod = f.owner if f is not None and f.kind == "xbar" else None
-            if mod or self._sel_group() == E.XBAR_GROUP:
-                specs = [x for x in H.project_xbar_specs(self.proj) if x.slaves]
-                x = next((x for x in specs if x.module == mod), specs[0] if specs else None)
+            b = self._block()
+            if b is not None and b.kind == "xbar":
+                x = next((x for x in H.project_xbar_specs(self.proj) if x.module == b.name), None)
                 return H.xbar_hdlspec(x) if x is not None else None
         except (G.SpecError, H.HdlSpecError, ValueError):
             return None
@@ -307,7 +481,7 @@ class HdlGeneratorPage(ToolPage):
             return
         data = self.spec_data()
         self.spec_view.set_data(data if data is not None else
-                                tr("Select a slave (register map) or a crossbar file to see its HDL spec."))
+                                tr("Select a slave (register map) or a crossbar to see its HDL spec."))
 
     def save_hdlspec(self):
         d = self.spec_data()
@@ -337,15 +511,23 @@ class HdlGeneratorPage(ToolPage):
         self.ctx.mark_modified(self.tool_id)
         self.refresh()
 
+    def _why_not_remove(self, b):
+        return "" if b is not None and b.section == "hand" else REMOVE_WHY.get(b.section if b else "", "")
+
     def _selection_changed(self):
-        row = self._block_row()
-        targets = [n for n in self.config_targets()
-                   if (next((r for r in GN.rows(self.proj) if r[0] == n), (0, None))[1] in self.gens)]
-        self.cfg_btn.setEnabled(bool(targets))
-        self.rm_btn.setEnabled(bool(row and row[2] == "block"))
-        f = self._selected_item()
-        self.tb_btn.setEnabled(self.has_iverilog and f is not None and f.kind == "slave")
+        b = self._block()
+        cfg = b is not None and b.kind in ("instance", "master", "block") and b.gen in self.gens
+        self.cfg_btn.setEnabled(cfg)
+        self.d_cfg.setVisible(cfg)
+        self.rm_btn.setEnabled(b is not None and b.section == "hand")
+        self.rm_btn.setToolTip(self._why_not_remove(b) or tr("Remove the block from the project"))
+        self.rm_btn.setVisible(b is not None)
+        self.d_regmap.setVisible(b is not None and bool(b.ip))
+        self.d_export.setVisible(b is not None and bool(b.files))
+        self.d_ic.setVisible(b is not None and b.section in ("masters", "xbars"))
         ip = self.slave_ip()
+        self.tb_btn.setVisible(ip is not None)
+        self.tb_btn.setEnabled(self.has_iverilog and ip is not None)
         self.packed_cb.setVisible(ip is not None)
         if ip is not None:
             self._loading = True
@@ -354,7 +536,24 @@ class HdlGeneratorPage(ToolPage):
             except (G.SpecError, ValueError):
                 pass
             self._loading = False
+        if b is None:
+            self.d_title.setText(tr("Select a block"))
+            self.d_pill.hide()
+            self.d_sub.setText(tr("Every block the project needs is listed by itself. Crossbars share ip/interconnect/ "
+                                  "and sequencers share ip/cmd_seq/, so their common sources are stored once."))
+        else:
+            self.d_title.setText(b.name)
+            st = self._state(b)
+            if not b.configured:
+                self.d_pill.set(tr("⚠ not configured"), "warn")
+            elif st:
+                self.d_pill.set(STATE_TEXT[st], "ok" if st == "same" else "accent")
+            self.d_pill.setVisible(not b.configured or bool(st))
+            self.d_sub.setText(self._details(b))
         self._refresh_spec()
+        f = self._selected_item()
+        self.edit_btn.setEnabled(f is not None)
+        self.pv_edit.setVisible(f is not None)
         if f is None:
             self.pv_title.setText("")
             self.preview.setPlainText("")
@@ -364,34 +563,41 @@ class HdlGeneratorPage(ToolPage):
             text = f.text()
         except (OSError, ValueError) as exc:
             text = tr("// cannot make the file: {0}").format(exc)
-        bar = self.preview.verticalScrollBar().value()
+        pos = self.preview.verticalScrollBar().value()
         self.preview.setPlainText(text)
-        self.preview.verticalScrollBar().setValue(bar)
+        self.preview.verticalScrollBar().setValue(pos)
+
+    def _details(self, b):
+        parts = [self._comes_from(b)]
+        if b.kind in ("instance", "master", "block"):
+            g = self.gens.get(b.gen)
+            parts.append(f"{b.gen} {g.version}" if g else tr("generator '{0}' not found").format(b.gen))
+            if not b.configured:
+                parts.append(tr("runs on the generator's defaults until it is configured"))
+        if b.kind == "external":
+            parts.append(tr("no generator is known for this master: add its HDL to the design yourself, or add a "
+                            "generator block with the same name"))
+        if b.files:
+            parts.append(tr("{0} files → ip/{1}/").format(len(b.files), b.group))
+        return " · ".join(p for p in parts if p)
 
     def select(self, name):
-        """Select generator block `name` (an instance or a block added by hand)."""
-        for i in range(self.tree.topLevelItemCount()):
-            top = self.tree.topLevelItem(i)
-            for k in range(top.childCount()):
-                it = top.child(k)
-                d = it.data(0, ROLE)
-                f = self._plan.find(d[1]) if d and d[0] == "file" else None
-                if f is not None and f.kind == "block" and f.owner == name:
-                    self.tree.setCurrentItem(it)
-                    return True
+        """Select the block called `name` (an instance, master, IP, crossbar, sequencer or hand-added block)."""
+        for row in self._rows():
+            b = self.block(row.data(0, ROLE)[1])
+            if b is not None and b.name == name:
+                self.tree.setCurrentItem(row)
+                self.tree.scrollToItem(row)
+                return True
         return False
 
     def show_group(self, group):
-        """Select the group of an IP (or interconnect / cmd_seq) and its first generated file."""
-        for i in range(self.tree.topLevelItemCount()):
-            top = self.tree.topLevelItem(i)
-            d = top.data(0, ROLE)
-            if d and d[0] == "group" and d[1] == group:
-                gen = next((top.child(k) for k in range(top.childCount())
-                            if (self._plan.find(top.child(k).data(0, ROLE)[1]) or E.Item("", "", "source", "")).kind
-                            != "source"), None)
-                self.tree.setCurrentItem(gen or top)
-                self.tree.scrollToItem(gen or top)
+        """Select the first block whose files go to ip/<group>/ (an IP, interconnect, cmd_seq)."""
+        for row in self._rows():
+            b = self.block(row.data(0, ROLE)[1])
+            if b is not None and (b.group == group or b.ip == group):
+                self.tree.setCurrentItem(row)
+                self.tree.scrollToItem(row)
                 return True
         return False
 
@@ -424,55 +630,92 @@ class HdlGeneratorPage(ToolPage):
     def on_project_modified(self):
         self.refresh()
 
-    # ------------------------------------------------------------ blocks added by hand
+    # ------------------------------------------------------------ adding and removing blocks
     def add_block(self):
-        if not self.gens:
-            return QMessageBox.information(self, self.title, tr("No HDL generator found."))
-        ids = sorted(self.gens)
-        labels = [f"{self.gens[i].label(language())} ({i})" for i in ids]
-        lab, ok = QInputDialog.getItem(self, tr("Add block"), tr("Generator"), labels, 0, False)
-        if not ok:
-            return
-        gid = ids[labels.index(lab)]
-        name, ok = QInputDialog.getText(self, tr("Add block"), tr("Block name (the module is <name>_pk)"),
-                                        text=gid.split("_")[0].upper())
-        name = (name or "").strip()
-        if not ok or not name:
-            return
+        """The Add block dialog: an IP with a register map, a generator block or a ready-made module."""
+        dlg = AddBlockDialog(self)
+        if dlg.exec() != QDialog.DialogCode.Accepted:
+            return None
+        choice = dlg.choice()
+        if choice == "wrap":
+            return self.pack_existing()
+        if choice == "generator":
+            return self.add_generator_block(dlg.gen_id(), dlg.block_name())
+        return self.add_ip_block(dlg.ip_source(), dlg.block_name(), dlg.packed())
+
+    def _name_error(self, name):
+        if not name:
+            return tr("Give the block a name.")
         if not name.replace("_", "").isalnum() or name[0].isdigit():
-            return QMessageBox.warning(self, tr("Add block"), tr("Use letters, digits and _ (not starting with a digit)."))
+            return tr("Use letters, digits and _ (not starting with a digit).")
         if any(n == name for n, _, _ in GN.rows(self.proj)) or self.proj.get_instance(name) is not None \
                 or self.proj.get_ip(name) is not None:
-            return QMessageBox.warning(self, tr("Add block"), tr("'{0}' is already used.").format(name))
+            return tr("'{0}' is already used.").format(name)
+        return ""
+
+    def add_generator_block(self, gid, name):
+        err = self._name_error(name) or ("" if gid in self.gens else tr("Generator '{0}' not found.").format(gid))
+        if err:
+            QMessageBox.warning(self, tr("Add block"), err)
+            return None
         GN.blocks(self.proj)[name] = {"generator": gid, "settings": {}, "free": True}
         self.ctx.mark_modified(self.tool_id)
         self.refresh()
         self.select(name)
+        return name
+
+    def add_ip_block(self, src, name, packed=True):
+        """Place an IP with a register map in the address map. `src`: ("project", ip name) or
+        ("library", library, entry)."""
+        if not src:
+            return None
+        if src[0] == "library":
+            lib, e = src[1], src[2]
+            old = self.proj.get_ip(e.name)
+            ip_name = old.name if old is not None else self.ctx.import_from_library(lib, e, source=self.tool_id)
+        else:
+            ip_name = src[1]
+        if name and self.proj.get_instance(name) is not None:
+            QMessageBox.warning(self, tr("Add block"), tr("'{0}' is already used.").format(name))
+            return None
+        inst = self.ctx.add_instance(ip_name, name or None, source=self.tool_id)
+        ip = self.proj.get_ip(ip_name)
+        if ip is not None and E._has_slave(ip):
+            try:
+                spec = G.spec_from_ipblock(ip)
+                if spec.packed != packed:
+                    spec.packed = packed
+                    ip.regspec = dict(ip.regspec, packed=packed) if ip.regspec else spec.to_dict()
+                    self.ctx.mark_modified(self.tool_id)
+            except (G.SpecError, ValueError):
+                pass
+        self.refresh()
+        self.select(inst.name) or self.select(ip_name)
+        self.status(tr("{0} added to the address map ({1})").format(inst.name, hex32(inst.base)))
+        return inst.name
 
     def remove_block(self):
-        row = self._block_row()
-        if not row or row[2] != "block":
+        b = self._block()
+        if b is None or b.section != "hand":
             return
-        GN.blocks(self.proj).pop(row[0], None)
+        GN.blocks(self.proj).pop(b.name, None)
         self.ctx.mark_modified(self.tool_id)
         self.refresh()
 
-    # ------------------------------------------------------------ configure (the generator's window)
+    # ------------------------------------------------------------ menus
     def configure_selected(self):
         names = self.config_targets()
-        if len(names) == 1:
+        if names:
             self.configure(names[0])
-        elif names:                     # an IP with several instances: choose one
-            m = QMenu(self)
-            for n in names:
-                m.addAction(tr("Configure {0}…").format(n), lambda n=n: self.configure(n))
-            m.exec(self.cfg_btn.mapToGlobal(QPoint(0, self.cfg_btn.height())))
 
     def _double_clicked(self, item, _col):
         d = item.data(0, ROLE)
-        f = self._plan.find(d[1]) if d and d[0] == "file" else None
-        if f is not None and f.kind == "block":
-            self.configure(f.owner)
+        if not d:
+            return
+        if d[0] == "file":
+            return self.open_in_editor()
+        if self.config_targets():
+            self.configure_selected()
 
     def _tree_menu(self, pos):
         it = self.tree.itemAt(pos)
@@ -483,32 +726,82 @@ class HdlGeneratorPage(ToolPage):
         if not m.isEmpty():
             m.exec(self.tree.viewport().mapToGlobal(pos))
 
+    @staticmethod
+    def _act(m, text, slot, why=""):
+        """A menu entry; when it cannot be used, it stays visible, disabled, with the reason."""
+        a = m.addAction(f"{text}   —   {why}" if why else text, slot)
+        a.setEnabled(not why)
+        return a
+
     def context_menu(self):
-        """Commands for the selected row (right-click)."""
+        """Commands for the selected block or file (right-click, ⋯)."""
         m = QMenu(self)
-        for n in self.config_targets():
-            row = next((r for r in GN.rows(self.proj) if r[0] == n), None)
-            a = m.addAction(tr("Configure {0}…").format(n), lambda n=n: self.configure(n))
-            a.setEnabled(bool(row and row[1] in self.gens))
-        if self.rm_btn.isEnabled():
-            m.addAction(tr("Remove block"), self.remove_block)
+        m.setToolTipsVisible(True)
+        b = self._block()
+        if b is None:
+            return m
+        f = self._selected_item()
+        if b.kind in ("instance", "master", "block"):
+            self._act(m, tr("Configure {0}…").format(b.name), self.configure_selected,
+                      "" if b.gen in self.gens else tr("generator '{0}' not found").format(b.gen))
+        else:
+            self._act(m, tr("Configure…"), self.configure_selected,
+                      {"slave": tr("made from the register map"), "source": tr("ready-made HDL, no settings"),
+                       "external": tr("no HDL generator"), "xbar": tr("set up in the Interconnect Configurator"),
+                       "seq": tr("set up in the Address Map")}.get(b.kind, ""))
+        if b.ip:
+            m.addAction(tr("Edit register map"), self._edit_regmap)
         ip = self.slave_ip()
         if ip is not None:
-            if not m.isEmpty():
-                m.addSeparator()
             a = m.addAction(self.packed_cb.text(), lambda: self.packed_cb.setChecked(not self.packed_cb.isChecked()))
             a.setCheckable(True)
             a.setChecked(self.packed_cb.isChecked())
-            m.addAction(tr("Edit register map"), lambda: self.edit_register_map(ip.name))
-            if self.tb_btn.isEnabled():
-                m.addAction(tr("Run testbench"), self.run_testbench)
-        if self._sel_group() == E.XBAR_GROUP:
-            if not m.isEmpty():
-                m.addSeparator()
+            self._act(m, tr("Run testbench"), self.run_testbench, "" if self.has_iverilog else tr("iverilog not found"))
+        if b.section in ("masters", "xbars"):
             m.addAction(tr("Interconnect settings…"), lambda: self.open_tool("interconnect"))
+        m.addSeparator()
+        self._act(m, tr("Open in editor"), lambda: self.open_in_editor(), "" if f is not None else tr("no file"))
+        self._act(m, tr("Export this block"), lambda: self.export_selected(b),
+                  "" if b.files else tr("nothing to export"))
         if self.spec_data() is not None:
             m.addAction(tr("Save (.hdlspec.json)…"), self.save_hdlspec)
+        m.addSeparator()
+        self._act(m, tr("Remove from project"), self.remove_block, self._why_not_remove(b))
         return m
+
+    def _edit_regmap(self):
+        b = self._block()
+        if b is not None and b.ip:
+            self.edit_register_map(b.ip)
+
+    # ------------------------------------------------------------ open a file in an editor
+    def open_in_editor(self, item=None):
+        """Open the selected file: an IP source where it is, a generated file in the export folder
+        (exported first when it is not there yet)."""
+        f = item or self._selected_item()
+        if f is None:
+            return None
+        if f.kind == "source":
+            path, generated = f.src, False
+        else:
+            out = self.outdir()
+            path = os.path.join(out, *f.rel.split("/")) if out else ""
+            if not path or not os.path.isfile(path):
+                b = self._block()
+                if not ui.confirm(self, self.title, tr("{0} is made at the export and is not in the export folder yet. "
+                                                        "Export this block now?").format(f.name), ok=tr("Export")):
+                    return None
+                if self.export_selected(b, quiet=True) is None:
+                    return None
+                path = os.path.join(self.outdir(), *f.rel.split("/"))
+            generated = True
+        r = hdl_editor.open_file(self, path, generated)
+        if r == "notepad++":
+            self.status(tr("Opened in Notepad++: {0}").format(path) + ("  ·  " + hdl_editor.GENERATED_NOTE if generated else ""),
+                        10000)
+        else:
+            self._editors.append(r)
+        return r
 
     def configure(self, name):
         row = next((r for r in GN.rows(self.proj) if r[0] == name), None)
@@ -565,17 +858,33 @@ class HdlGeneratorPage(ToolPage):
     def export_all(self):
         """Run every generator again, then write the export folder. Returns the write result
         (core/export.write) or None."""
+        return self._export(None)
+
+    def export_selected(self, block=None, quiet=False):
+        """Write the ticked blocks (or `block`) and the files they need; the rest of the folder stays."""
+        keys = [block.key] if block is not None else [b.key for b in self._blocks if b.key in self._checked]
+        if not keys:
+            return None
+        return self._export(keys, quiet)
+
+    def _export(self, keys, quiet=False):
         out = self._ensure_outdir()
         if not out:
             return None
+        chosen = [b for b in self._blocks if keys is None or b.key in keys]
+        names = None if keys is None else {b.name for b in chosen if b.kind in ("instance", "master", "block")}
         QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
         try:
-            errors = GN.run_all(self.proj, self.gens, None, language())
-            if GN.rows(self.proj):
+            errors = GN.run_all(self.proj, self.gens, names, language()) if names is None or names else []
+            if GN.rows(self.proj) and (names is None or names):
                 self.ctx.mark_modified(self.tool_id)
             pl = self.plan()
             errors += pl.errors
-            res = None if errors else E.write(pl, out, f"{APP_NAME} {version_text()}")
+            only = None
+            if keys is not None:
+                fresh = {b.key: b for b in E.blocks(self.proj, pl)}
+                only = {r for k in keys if k in fresh for r in fresh[k].rels}
+            res = None if errors else E.write(pl, out, f"{APP_NAME} {version_text()}", only)
         except (OSError, E.ExportError) as exc:
             errors, res = errors + [str(exc)], None
         finally:
@@ -584,21 +893,27 @@ class HdlGeneratorPage(ToolPage):
         if errors:
             QMessageBox.warning(self, tr("Export"), tr("Nothing was written:") + "\n\n" + "\n".join(errors))
             return None
-        lines = [out, "",
-                 tr("{0} files: {1} written, {2} unchanged").format(len(pl.items), len(res["written"]), len(res["unchanged"]))]
+        n = len(pl.items) if only is None else len(only)
+        if quiet:
+            self.status(tr("{0} files: {1} written, {2} unchanged").format(n, len(res["written"]), len(res["unchanged"])))
+            return res
+        lines = [out, ""]
+        if keys is not None:
+            lines.append(tr("Exported: {0}").format(", ".join(b.name for b in chosen)))
+        lines.append(tr("{0} files: {1} written, {2} unchanged").format(n, len(res["written"]), len(res["unchanged"])))
         if res["removed"]:
             lines.append(tr("Removed (no longer produced): {0}").format(", ".join(res["removed"])))
         if res["kept"]:
             lines.append(tr("Kept because they were changed by hand (no longer produced): {0}").format(", ".join(res["kept"])))
         lines += ["", tr("Add the files listed in {0} to the HDL project, in that order. Each *_pk.v block has no "
-                         "parameters: use it in HDL Designer as it is.").format(E.FILELIST)]
+                         "parameters: use it in HDL Designer as it is; *_axi.v has plain AXI ports "
+                         "(Libero, Vivado …).").format(E.FILELIST)]
         QMessageBox.information(self, tr("Export complete"), "\n".join(lines))
         return res
 
     # ------------------------------------------------------------ testbench of a generated slave
     def run_testbench(self):
-        f = self._selected_item()
-        ip = self.proj.get_ip(f.owner) if f is not None and f.kind == "slave" else None
+        ip = self.slave_ip()
         if ip is None:
             return
         spec = G.spec_from_ipblock(copy.deepcopy(ip))
@@ -715,3 +1030,201 @@ class HdlGeneratorPage(ToolPage):
             p.kill()
             p.waitForFinished(1000)
         self._jobs.shutdown()
+
+
+class AddBlockDialog(QDialog):
+    """What to add: an IP with a register map (placed in the address map), a generator block, or a
+    ready-made module to wrap. Slaves of the Address Map and masters of the Interconnect Configurator
+    are listed by themselves and not added here."""
+
+    def __init__(self, page):
+        super().__init__(page)
+        self.page = page
+        self.setWindowTitle(tr("Add block"))
+        self.setMinimumSize(720, 560)
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(20, 18, 20, 16)
+        lay.setSpacing(10)
+        lay.addWidget(ui.label(tr("Add block"), "cardTitle"))
+        lay.addWidget(ui.label(tr("Blocks placed in the Address Map and masters of the Interconnect Configurator are "
+                                  "listed by themselves; add here what they do not bring."), "muted", wrap=True))
+        self.group = QButtonGroup(self)
+        self.opts = {}
+        for key, title, desc in (
+                ("ip", tr("IP with a register map"),
+                 tr("From the project or an IP library: placed in the address map, its AXI4-Lite slave is generated "
+                    "(with the HDL Designer wrapper if you want it).")),
+                ("generator", tr("Generator block"),
+                 tr("hexbus, UART PHY, GPIO …: set up in the generator's own window (clock, baud rate, pins).")),
+                ("wrap", tr("Wrap a ready-made module"),
+                 tr("A .v file with S_AXI_* ports gets a packed REQ/RSP block (_pk) for HDL Designer."))):
+            rb = QRadioButton(title)
+            f = rb.font()
+            f.setBold(True)
+            rb.setFont(f)
+            self.group.addButton(rb)
+            self.opts[key] = rb
+            lay.addWidget(rb)
+            d = ui.label(desc, "muted", wrap=True)
+            d.setContentsMargins(24, 0, 0, 4)
+            lay.addWidget(d)
+        self.stack = QStackedWidget()
+        lay.addWidget(self.stack, 1)
+
+        # IP with a register map
+        ipw = QWidget()
+        il = QVBoxLayout(ipw)
+        il.setContentsMargins(0, 6, 0, 0)
+        self.search = QLineEdit()
+        self.search.setPlaceholderText(tr("Search IP"))
+        self.search.setClearButtonEnabled(True)
+        self.search.textChanged.connect(self._fill_ips)
+        il.addWidget(self.search)
+        self.ips = QTreeWidget()
+        self.ips.setHeaderLabels([tr("IP"), tr("Where"), "Register", tr("In the project")])
+        self.ips.setRootIsDecorated(False)
+        self.ips.header().setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
+        self.ips.currentItemChanged.connect(lambda *_: self._ip_changed())
+        il.addWidget(self.ips, 1)
+        self.packed_cb = QCheckBox(tr("Packed AXI wrapper for HDL Designer"))
+        self.packed_cb.setChecked(True)
+        il.addWidget(self.packed_cb)
+        self.stack.addWidget(ipw)
+
+        # generator block
+        gw = QWidget()
+        gl = QVBoxLayout(gw)
+        gl.setContentsMargins(0, 6, 0, 0)
+        self.gens = QListWidget()
+        for gid in sorted(page.gens):
+            it = QListWidgetItem(f"{page.gens[gid].label(language())}  ({gid})")
+            it.setData(ROLE, gid)
+            it.setToolTip(page.gens[gid].description(language()))
+            self.gens.addItem(it)
+        self.gens.currentItemChanged.connect(lambda *_: self._gen_changed())
+        gl.addWidget(self.gens, 1)
+        self.stack.addWidget(gw)
+
+        # wrap: nothing more to ask here
+        ww = QWidget()
+        wl = QVBoxLayout(ww)
+        wl.setContentsMargins(0, 6, 0, 0)
+        wl.addWidget(ui.label(tr("OK asks for the module file, then for the output folder and its parameter values."),
+                              "muted", wrap=True))
+        wl.addStretch(1)
+        self.stack.addWidget(ww)
+
+        form = QFormLayout()
+        self.name = QLineEdit()
+        self.name.setPlaceholderText(tr("instance name"))
+        form.addRow(tr("Name"), self.name)
+        lay.addLayout(form)
+        self.files = ui.label("", "muted", wrap=True)
+        lay.addWidget(self.files)
+        bb = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
+        ok = bb.button(QDialogButtonBox.StandardButton.Ok)
+        ok.setText(tr("Add"))
+        ok.setProperty("variant", "primary")
+        bb.button(QDialogButtonBox.StandardButton.Cancel).setText(tr("Cancel"))
+        bb.accepted.connect(self._ok)
+        bb.rejected.connect(self.reject)
+        lay.addWidget(bb)
+        self.group.buttonToggled.connect(lambda *_: self._mode())
+        self.opts["ip"].setChecked(True)
+        self._fill_ips()
+
+    def choice(self):
+        return next(k for k, rb in self.opts.items() if rb.isChecked())
+
+    def _mode(self):
+        c = self.choice()
+        self.stack.setCurrentIndex(("ip", "generator", "wrap").index(c))
+        self.name.setEnabled(c != "wrap")
+        if c == "ip":
+            self._ip_changed()
+        elif c == "generator":
+            self._gen_changed()
+        else:
+            self.files.setText("")
+
+    def _ip_rows(self):
+        """[(label, where, registers, in project, source)] of IPs with a register map."""
+        proj = self.page.proj
+        out = []
+        for ip in proj.ips:
+            n = len(proj.instances_of(ip.name))
+            out.append((f"{ip.name} {ip.version or ''}".strip(), tr("this project"), len(ip.registers),
+                        tr("yes · {0}× placed").format(n) if n else tr("yes · not placed"), ("project", ip.name)))
+        names = {ip.name for ip in proj.ips}
+        for lib in getattr(self.page.ctx, "libraries", []):
+            for name in lib.names():
+                e = lib.get(name)
+                if e is None:
+                    continue
+                out.append((f"{e.name} {e.version}", os.path.basename(lib.path or lib.name), len(e.ip.registers),
+                            tr("yes") if e.name in names else tr("no"), ("library", lib, e)))
+        return out
+
+    def _fill_ips(self):
+        q = self.search.text().strip().lower()
+        self.ips.clear()
+        for label, where, nregs, inproj, src in self._ip_rows():
+            if q and q not in label.lower() and q not in where.lower():
+                continue
+            it = QTreeWidgetItem([label, where, str(nregs), inproj])
+            it.setData(0, ROLE, src)
+            self.ips.addTopLevelItem(it)
+        if self.ips.topLevelItemCount():
+            self.ips.setCurrentItem(self.ips.topLevelItem(0))
+
+    def ip_source(self):
+        it = self.ips.currentItem()
+        return it.data(0, ROLE) if it else None
+
+    def _ip_name(self):
+        src = self.ip_source()
+        if not src:
+            return ""
+        return src[1] if src[0] == "project" else src[2].name
+
+    def _ip_changed(self):
+        name = self._ip_name()
+        if not name:
+            self.files.setText("")
+            return
+        from axil_studio.core import addrmap
+        self.name.setText(addrmap.unique_name(self.page.proj, name))
+        self.files.setText(tr("Placed in the address map at the next free address (the Address Map Editor shows it); "
+                              "its files go to ip/{0}/.").format(name))
+
+    def gen_id(self):
+        it = self.gens.currentItem()
+        return it.data(ROLE) if it else ""
+
+    def _gen_changed(self):
+        gid = self.gen_id()
+        if gid:
+            stem = gid.split("_")[0].upper()
+            self.name.setText(stem)
+            g = self.page.gens.get(gid)
+            self.files.setText(tr("Its files go to ip/<name>/: <name>_pk.v (HDL Designer), <name>_axi.v (plain AXI) "
+                                  "and the generator's sources ({0}).").format(
+                ", ".join(os.path.basename(s) for s in (g.sources if g else []))))
+
+    def block_name(self):
+        return self.name.text().strip()
+
+    def packed(self):
+        return self.packed_cb.isChecked()
+
+    def _ok(self):
+        c = self.choice()
+        if c == "ip" and not self.ip_source():
+            return QMessageBox.warning(self, self.windowTitle(), tr("Select an IP."))
+        if c == "generator":
+            if not self.gen_id():
+                return QMessageBox.warning(self, self.windowTitle(), tr("Select a generator."))
+            err = self.page._name_error(self.block_name())
+            if err:
+                return QMessageBox.warning(self, self.windowTitle(), err)
+        self.accept()

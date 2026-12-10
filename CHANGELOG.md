@@ -11,6 +11,15 @@ Geliştirme aşamaları: **early-alpha → alpha → beta → release**. AXIL St
 - Her sürüm için bu dosyaya bir bölüm eklenir ve `early-alpha-<hub sürümü>` etiketi atılır.
 - early-alpha boyunca eski dosya biçimleriyle geriye dönük uyumluluk yoktur; alpha'dan itibaren sağlanır.
 
+## early-alpha 0.1.58 — HDL Generator: bölümlü bloklar
+- **Bölümler**: Masters (Interconnect'teki hexbus ve sıralayıcı köprüleri, kendiliğinden; ayarlanmamışsa
+  işaretli), Slaves, Interconnect, Sequencers, Elle eklenen. Her blok işaretlenebilir, altında dosyaları.
+- **Seçilenleri export et**: yalnızca işaretli bloklar yazılır; diğer dosyalar ve `export.json` kayıtları korunur.
+- **Editörde aç**: Notepad++ (kuruluysa) ya da yerleşik editör (kaydet, geri al, bul, satıra git).
+- **Blok ekle…** penceresi: kütüphaneden IP, üreticili blok ya da hazır modülü sarma.
+- **Bloğu kaldır** yalnızca elle eklenen bloklarda; diğerlerinde menü nedenini gösterir.
+- hexbus artık `ip/hexbus/` altında kendiliğinden export edilir.
+
 ## early-alpha 0.1.57 — IP paketleri
 - **IP paketi**: AXIL Studio için yapılmış her IP tek klasörde, sabit düzende: `axil-ip.json` (manifest),
   `<id>.axlib.json` (kütüphane), `hdl/`, `generator/`, `interface/`, `docs/`, `examples/`, `tests/`.

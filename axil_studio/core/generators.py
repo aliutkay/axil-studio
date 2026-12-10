@@ -161,15 +161,51 @@ def blocks(project):
     return project.hdl_gen.setdefault("blocks", {})
 
 
+# bus masters of the Interconnect Configurator whose name says which generator makes them
+MASTER_GENERATORS = {"hexbus": "hexbus_axil_top"}
+
+
+def masters(project):
+    """[(name, generator id or "", where)] of the bus masters the Interconnect Configurator lists:
+    the top bus's (where = "") and the extra masters of subsystems (where = subsystem name). The
+    generator: the master's own "generator", a block stored for it, or MASTER_GENERATORS."""
+    stored = (project.hdl_gen or {}).get("blocks", {})
+    out, seen = [], set()
+
+    def add(m, where):
+        m = m if isinstance(m, dict) else {"name": str(m)}
+        name = str(m.get("name", "")).strip()
+        if not name or name in seen:
+            return
+        seen.add(name)
+        gid = m.get("generator") or stored.get(name, {}).get("generator") or MASTER_GENERATORS.get(name.lower(), "")
+        out.append((name, gid, where))
+
+    if any(True for _ in project.walk()):
+        for m in (project.interconnect or {}).get("masters") or [{"name": "hexbus"}]:
+            add(m, "")
+    for b in project.bridges():
+        if not b.sequencer:
+            continue
+        for m in b.xbar_masters:
+            add(m, b.name)
+    return out
+
+
 def rows(project):
-    """[(name, generator id, kind)] the HDL Generator lists: address-map instances whose IP has a
-    generator ("instance"), then the blocks added by hand ("block", e.g. a bus master)."""
+    """[(name, generator id, kind)] the HDL Generator makes blocks for: address-map instances whose IP
+    has a generator ("instance"), the bus masters of the Interconnect Configurator that have one
+    ("master", e.g. the hexbus Debug Bridge), then the blocks added by hand ("block")."""
     out = []
     for inst, _ in project.walk():
         d = project.definition_of(inst)
         if d is not None and getattr(d, "hdl_gen", "") and not inst.bridge:
             out.append((inst.name, d.hdl_gen, "instance"))
     names = {n for n, _, _ in out}
+    for name, gid, _where in masters(project):
+        if gid and name not in names:
+            out.append((name, gid, "master"))
+            names.add(name)
     for name, e in sorted((project.hdl_gen or {}).get("blocks", {}).items()):
         if e.get("free") and name not in names:
             out.append((name, e.get("generator", ""), "block"))
