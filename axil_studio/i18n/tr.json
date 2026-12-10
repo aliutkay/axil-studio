@@ -1726,5 +1726,15 @@
  "Connection…": "Bağlantı…",
  "Direct link": "Doğrudan bağlantı",
  "Direct link: one master wired straight to one slave\nClick: change the connection type": "Doğrudan bağlantı: bir master doğrudan tek bir slave'e bağlı\nTıkla: bağlantı türünü değiştir",
- "Interconnect {0}\nClick: change the connection type": "Interconnect {0}\nTıkla: bağlantı türünü değiştir"
+ "Interconnect {0}\nClick: change the connection type": "Interconnect {0}\nTıkla: bağlantı türünü değiştir",
+ "Close project": "Projeyi kapat",
+ "Close the project (asks about unsaved changes)": "Projeyi kapat (kaydedilmemiş değişiklik varsa sorar)",
+ "No project open": "Açık proje yok",
+ "OPEN PROJECT": "AÇIK PROJE",
+ "Open a project or start a new one. The tools work on the open project.": "Bir proje açın ya da yeni bir proje başlatın. Araçlar açık proje üzerinde çalışır.",
+ "Open a project to use the tools.": "Araçları kullanmak için bir proje açın.",
+ "Open another project…": "Başka bir proje aç…",
+ "Rename the project": "Projeyi yeniden adlandır",
+ "Save the project": "Projeyi kaydet",
+ "Unsaved changes": "Kaydedilmemiş değişiklikler"
 }

@@ -11,6 +11,14 @@ Geliştirme aşamaları: **early-alpha → alpha → beta → release**. AXIL St
 - Her sürüm için bu dosyaya bir bölüm eklenir ve `early-alpha-<hub sürümü>` etiketi atılır.
 - early-alpha boyunca eski dosya biçimleriyle geriye dönük uyumluluk yoktur; alpha'dan itibaren sağlanır.
 
+## early-alpha 0.1.64 — Başlatıcıda açık proje
+- Başlatıcının üstünde **proje kartı**: proje yokken *Açık proje yok* (Yeni / Aç kartta, araçlar soluk ve kapalı);
+  proje açıkken *AÇIK PROJE*, büyük adı, kayıt yolu, kaydedilmemiş değişiklik rozeti, **Kaydet** ve **Projeyi kapat**.
+- Proje adı karttan **yeniden adlandırılır** (kalem düğmesi ya da çift tık; geri alınabilir).
+- **IP'leri yönet** proje açmadan da kullanılır. Açık proje Son kullanılanlar listesinde tekrar görünmez.
+- Pencere başlığı *proje — AXIL Studio*. Proje açıldıktan sonra Son kullanılanlar listesinin bir an üst üste
+  binmesi giderildi.
+
 ## early-alpha 0.1.63 — Ağaçta ve diyagramda tıklanır bağlantılar
 - System Builder ağacında bağlantı şeritleri kalktı. Her blok onu süren bloğun altında; üst bloktan çıkıp alt
   blokta biten dirsek çizgiler bağlantının rengindedir (turuncu: interconnect, yeşil: doğrudan bağlantı, ikisi de

@@ -54,6 +54,7 @@ class ProjectContext(QObject):
         super().__init__(parent)
         self.project = Project(tr("Untitled project"))
         self.dirty = False
+        self.is_open = False                # False: the start-up "Untitled" placeholder, nothing opened yet
         self.history = History()            # undo / redo of the project
         self.history.reset(self._snapshot())
         self.libraries = []          # open IPLibrary objects (shared by every project)
@@ -76,13 +77,30 @@ class ProjectContext(QObject):
     # ------------------------------------------------------------ file ops
     def new(self, name=tr("Untitled project")):
         self.project = Project(name)
+        self.is_open = True
         self.dirty = False
         self.history.reset(self._snapshot())
         self.replaced.emit()
         self.state_changed.emit()
 
+    def close(self):
+        """Back to no project (the caller has asked about unsaved changes)."""
+        self.project = Project(tr("Untitled project"))
+        self.is_open = False
+        self.dirty = False
+        self.history.reset(self._snapshot())
+        self.replaced.emit()
+        self.state_changed.emit()
+
+    def rename(self, name):
+        name = name.strip()
+        if name and name != self.project.name:
+            self.project.name = name
+            self.mark_modified("project")
+
     def open(self, path):
         self.project = Project.load(path)
+        self.is_open = True
         self.dirty = False
         self.history.reset(self._snapshot())
         self._push_recent(path)
@@ -112,6 +130,7 @@ class ProjectContext(QObject):
                 for ip in self.project.ips:
                     ip.sources = old_sources.get(ip.name, ip.sources)
             raise
+        self.is_open = True
         self.dirty = False
         self.history.mark_saved()
         self._push_recent(self.project.path)
@@ -126,6 +145,7 @@ class ProjectContext(QObject):
         except ValueError:
             pass                    # reported by the System Builder
         self.history.push(self._snapshot())
+        self.is_open = True
         self.dirty = not self.history.is_saved()
         self.modified.emit(source)
         self.state_changed.emit()

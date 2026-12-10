@@ -146,3 +146,38 @@ def test_application_icon(qapp):
     ic = icons.app_icon()
     assert not ic.isNull() and ic.pixmap(64, 64).width() == 64
     assert os.path.exists(os.path.join(ROOT, "axil_studio", "assets", "axil_studio.ico"))
+
+
+# ------------------------------------------------------------------ hub start page
+def test_hub_shows_what_is_open(qapp, no_dialogs):
+    from axil_studio import hub
+    from axil_studio.project import ProjectContext
+    ctx = ProjectContext()
+    h = hub.HubWindow(ctx)
+    home = h.home
+    card = home.card
+    # nothing open: said so, New / Open on the card, tools off, IPs still reachable
+    assert not ctx.is_open and card.name.text() == "No project open"
+    assert card.open_btn.isVisibleTo(h) and not card.save_btn.isVisibleTo(h)
+    assert not any(r.isEnabled() for r in home.cards) and home.tools_note.isVisibleTo(h)
+    assert home.lib_btn.isVisibleTo(h) and not home.other_btn.isVisibleTo(h)
+    assert h.windowTitle() == "AXIL Studio"
+    ctx.open(os.path.join(ROOT, "examples", "gpio_demo.axproj.json"))
+    assert ctx.is_open and card.name.text() == ctx.project.name
+    assert card.save_btn.isVisibleTo(h) and card.close_btn.isVisibleTo(h) and not card.open_btn.isVisibleTo(h)
+    assert all(r.isEnabled() for r in home.cards) and not home.tools_note.isVisibleTo(h)
+    assert not card.unsaved.isVisibleTo(h)
+    # rename on the card: an undoable project change
+    old = ctx.project.name
+    card.start_rename()
+    card.name_ed.setText("  Renamed  ")
+    card.finish_rename()
+    assert ctx.project.name == "Renamed" and card.name.text() == "Renamed" and ctx.dirty
+    assert card.unsaved.isVisibleTo(h) and h.windowTitle().startswith("Renamed")
+    ctx.undo()
+    assert ctx.project.name == old
+    # close: back to no project
+    ctx.dirty = False
+    h.close_project()
+    assert not ctx.is_open and card.name.text() == "No project open"
+    h.deleteLater()

@@ -6,9 +6,9 @@ import sys
 
 from PySide6.QtCore import QCoreApplication, QObject, QSize, Qt
 from PySide6.QtGui import QAction, QActionGroup, QKeySequence
-from PySide6.QtWidgets import (QApplication, QFileDialog, QFrame,
-                               QHBoxLayout, QLabel, QMainWindow, QMessageBox,
-                               QPushButton, QScrollArea, QVBoxLayout, QWidget)
+from PySide6.QtWidgets import (QApplication, QFileDialog, QFrame, QGraphicsOpacityEffect, QHBoxLayout, QLabel, QLineEdit,
+                               QMainWindow, QMessageBox, QPushButton, QScrollArea, QSizePolicy,
+                               QStackedWidget, QVBoxLayout, QWidget)
 
 from axil_studio import APP_NAME, ORG_NAME, ROOT, icons, theme, ui, version_text
 from axil_studio.project import PROJECT_FILTER, ProjectContext
@@ -275,8 +275,110 @@ class ToolRow(_RowButton):
         self.tile.setPixmap(icons.pixmap(self.tool_cls.icon_name, 16, theme.manager().tokens["accent"]))
 
 
+class ProjectCard(QFrame):
+    """The start page's top card: what is open. No project: says so, with New / Open. A project:
+    its name (click the pencil, or double-click, to rename it), where it is saved, unsaved
+    changes, Save and Close."""
+
+    def __init__(self, hub):
+        super().__init__()
+        self.setObjectName("HubProject")
+        self.hub, self.ctx = hub, hub.ctx
+        lay = QHBoxLayout(self)
+        lay.setContentsMargins(22, 18, 22, 18)
+        lay.setSpacing(16)
+        self.tile = QLabel()
+        self.tile.setObjectName("HubProjectTile")
+        self.tile.setFixedSize(46, 46)
+        self.tile.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        lay.addWidget(self.tile, 0, Qt.AlignmentFlag.AlignTop)
+        text = QVBoxLayout()
+        text.setSpacing(3)
+        self.kicker = ui.label("", "hubKicker")
+        text.addWidget(self.kicker)
+        row = QHBoxLayout()
+        row.setSpacing(8)
+        self.names = QStackedWidget()
+        self.names.setStyleSheet("background: transparent;")
+        self.name = QLabel()
+        self.name.setObjectName("HubProjectName")
+        self.name.mouseDoubleClickEvent = lambda _ev: self.start_rename()
+        self.name_ed = QLineEdit()
+        self.name_ed.setObjectName("HubProjectEdit")
+        self.name_ed.returnPressed.connect(self.finish_rename)
+        self.name_ed.editingFinished.connect(self.finish_rename)
+        self.names.addWidget(self.name)
+        self.names.addWidget(self.name_ed)
+        self.names.setSizePolicy(QSizePolicy.Policy.Maximum, QSizePolicy.Policy.Fixed)
+        row.addWidget(self.names)
+        self.rename_btn = ui.button("", "edit", "ghost", self.start_rename, tr("Rename the project"))
+        self.rename_btn.setFixedSize(28, 28)
+        row.addWidget(self.rename_btn)
+        self.unsaved = ui.label(tr("Unsaved changes"), "pill")
+        self.unsaved.setProperty("state", "warn")
+        row.addWidget(self.unsaved)
+        row.addStretch(1)
+        text.addLayout(row)
+        self.where = ui.label("", "hubPath")
+        text.addWidget(self.where)
+        lay.addLayout(text, 1)
+        self.buttons = QHBoxLayout()
+        self.buttons.setSpacing(8)
+        self.new_btn = ui.button(tr("New project…"), "file", None, hub.actions.new, tr("Start an empty project"))
+        self.open_btn = ui.button(tr("Open project…"), "folder", "primary", lambda: hub.actions.open(),
+                                  tr("Open a project file"))
+        self.save_btn = ui.button(tr("Save"), "save", "primary", hub.actions.save, tr("Save the project"))
+        self.close_btn = ui.button(tr("Close project"), None, None, hub.close_project,
+                                   tr("Close the project (asks about unsaved changes)"))
+        for b in (self.new_btn, self.open_btn, self.save_btn, self.close_btn):
+            self.buttons.addWidget(b)
+        lay.addLayout(self.buttons)
+        self.refresh()
+
+    def refresh(self):
+        ctx = self.ctx
+        is_open = ctx.is_open
+        self.setProperty("open", is_open)
+        theme.repolish(self)
+        t = theme.manager().tokens
+        self.tile.setPixmap(icons.pixmap("folder", 24, t["accent"] if is_open else t["muted"]))
+        self.kicker.setText(tr("OPEN PROJECT") if is_open else "")
+        self.kicker.setVisible(is_open)
+        if self.names.currentIndex() == 0:
+            self.name.setText(ctx.project.name if is_open else tr("No project open"))
+        self.rename_btn.setVisible(is_open)
+        self.unsaved.setVisible(is_open and ctx.dirty)
+        if is_open:
+            self.where.setText(HomePage._short_path(ctx.path) if ctx.path else tr("Not saved yet"))
+            self.where.setToolTip(ctx.path or "")
+        else:
+            self.where.setText(tr("Open a project or start a new one. The tools work on the open project."))
+        self.where.setProperty("role", "hubPath" if is_open else "muted")
+        theme.repolish(self.where)
+        for b, show in ((self.new_btn, not is_open), (self.open_btn, not is_open),
+                        (self.save_btn, is_open), (self.close_btn, is_open)):
+            b.setVisible(show)
+
+    def start_rename(self):
+        if not self.ctx.is_open:
+            return
+        self.name_ed.setText(self.ctx.project.name)
+        self.name_ed.setMinimumWidth(max(260, self.name.width() + 40))
+        self.names.setCurrentIndex(1)
+        self.name_ed.setFocus()
+        self.name_ed.selectAll()
+
+    def finish_rename(self):
+        if self.names.currentIndex() != 1:
+            return
+        self.names.setCurrentIndex(0)
+        self.ctx.rename(self.name_ed.text())
+        self.refresh()
+
+
 class HomePage(QWidget):
-    """Start page: Start (new, open, IPs) and Recent on the left, the tools on the right."""
+    """Start page: what is open on top; Start (IPs, other projects) and Recent on the left, the
+    tools on the right."""
 
     WIDTH = 920
 
@@ -294,7 +396,7 @@ class HomePage(QWidget):
         inner.setObjectName("HubPage")
         scroll.setWidget(inner)
         centre = QHBoxLayout(inner)
-        centre.setContentsMargins(32, 64, 32, 32)
+        centre.setContentsMargins(32, 36, 32, 32)
         body = QWidget()
         body.setMaximumWidth(self.WIDTH)
         centre.addStretch(1)
@@ -302,22 +404,23 @@ class HomePage(QWidget):
         centre.addStretch(1)
         lay = QVBoxLayout(body)
         lay.setContentsMargins(0, 0, 0, 0)
-        lay.setSpacing(44)
+        lay.setSpacing(30)
 
-        # ---- name and version
+        # ---- name and version (small: the project is what matters here)
         head = QHBoxLayout()
-        head.setSpacing(14)
+        head.setSpacing(10)
         logo = QLabel()
-        logo.setPixmap(icons.app_icon().pixmap(QSize(44, 44)))
+        logo.setPixmap(icons.app_icon().pixmap(QSize(28, 28)))
         head.addWidget(logo)
-        names = QVBoxLayout()
-        names.setSpacing(2)
-        title = ui.label(APP_NAME, "title")
-        names.addWidget(title)
-        names.addWidget(ui.label(tr("Version {0}").format(version_text()), "muted"))
-        head.addLayout(names)
+        title = QLabel(APP_NAME)
+        title.setStyleSheet("font-size: 15px; font-weight: 600;")
+        head.addWidget(title)
+        head.addWidget(ui.label(version_text(), "muted"))
         head.addStretch(1)
         lay.addLayout(head)
+
+        self.card = ProjectCard(hub)
+        lay.addWidget(self.card)
 
         cols = QHBoxLayout()
         cols.setSpacing(56)
@@ -328,24 +431,25 @@ class HomePage(QWidget):
         left.setSpacing(4)
         left.addWidget(ui.label(tr("Start"), "hubHead"))
         left.addSpacing(6)
-        self.lib_btn = None
-        for text, icon, slot, tip in (
-                (tr("New project…"), "file", hub.actions.new, tr("Start an empty project")),
-                (tr("Open project…"), "folder", lambda: hub.actions.open(), tr("Open a project file")),
-                (tr("Manage IPs"), "library", lambda: hub.open_tool_window("library"),
-                 tr("IP Library: the project's IPs and their address-map instances, IP libraries"))):
-            b = self._link(text, icon, slot, tip)
+        self.lib_btn = self._link(tr("Manage IPs"), "library", lambda: hub.open_tool_window("library"),
+                                  tr("IP Library: the project's IPs and their address-map instances, IP libraries"))
+        self.other_btn = self._link(tr("Open another project…"), "folder", lambda: hub.actions.open(),
+                                    tr("Open a project file"))
+        self.newp_btn = self._link(tr("New project…"), "file", hub.actions.new, tr("Start an empty project"))
+        for b in (self.lib_btn, self.other_btn, self.newp_btn):
             left.addWidget(b, 0, Qt.AlignmentFlag.AlignLeft)
-            if icon == "library":
-                self.lib_btn = b
-        left.addSpacing(30)
+        left.addSpacing(24)
         left.addWidget(ui.label(tr("Recent"), "hubHead"))
         left.addSpacing(6)
         self.recent_box = QVBoxLayout()
         self.recent_box.setSpacing(2)
         left.addLayout(self.recent_box)
         left.addStretch(1)
-        cols.addLayout(left, 10)
+        lw = QWidget()
+        lw.setLayout(left)
+        left.setContentsMargins(0, 0, 0, 0)
+        lw.setFixedWidth(400)
+        cols.addWidget(lw)
 
         # ---- right: the tools (IP Library opens from Start)
         right = QVBoxLayout()
@@ -357,8 +461,11 @@ class HomePage(QWidget):
             row = ToolRow(tool, lambda _=False, t=tool: hub.open_tool_window(t.tool_id))
             right.addWidget(row)
             self.cards.append(row)
+        self.tools_note = ui.label(tr("Open a project to use the tools."), "muted")
+        right.addSpacing(6)
+        right.addWidget(self.tools_note)
         right.addStretch(1)
-        cols.addLayout(right, 14)
+        cols.addLayout(right, 1)
         lay.addStretch(1)
 
         self.ctx.state_changed.connect(self.refresh)
@@ -378,19 +485,32 @@ class HomePage(QWidget):
         return b
 
     def retint(self):
+        self.card.refresh()
         for c in self.cards:
             c.retint()
         for b in self.findChildren(QPushButton, "HubLink"):
             b.setIcon(icons.icon(b.property("iconName"), "accent", 16))
 
     def refresh(self):
+        is_open = self.ctx.is_open
+        self.card.refresh()
+        self.other_btn.setVisible(is_open)
+        self.newp_btn.setVisible(is_open)
+        for row in self.cards:
+            row.setEnabled(is_open)
+            fx = row.graphicsEffect()
+            if fx is None:
+                fx = QGraphicsOpacityEffect(row)
+                row.setGraphicsEffect(fx)
+            fx.setOpacity(1.0 if is_open else 0.45)
+        self.tools_note.setVisible(not is_open)
         while self.recent_box.count():
             w = self.recent_box.takeAt(0).widget()
             if w:
+                w.hide()
                 w.deleteLater()
-        recent = list(self.ctx.recent())
-        if self.ctx.path and all(os.path.abspath(r) != os.path.abspath(self.ctx.path) for r in recent):
-            recent.insert(0, self.ctx.path)
+        here = os.path.abspath(self.ctx.path) if is_open and self.ctx.path else None
+        recent = [r for r in self.ctx.recent() if os.path.abspath(r) != here]   # the open one is on top
         if not recent:
             self.recent_box.addWidget(ui.label(tr("No recent projects"), "muted"))
             return
@@ -406,19 +526,12 @@ class HomePage(QWidget):
         lay = QVBoxLayout(b)
         lay.setContentsMargins(0, 5, 8, 5)
         lay.setSpacing(1)
-        current = bool(self.ctx.path) and os.path.abspath(path) == os.path.abspath(self.ctx.path)
         name = os.path.basename(path)
         for suffix in (".axproj.json", ".json"):
             if name.endswith(suffix):
                 name = name[:-len(suffix)]
                 break
-        if current:
-            name = self.ctx.display_name
-        top = _passive(ui.label(name, "hubName"))
-        top.setProperty("current", current)
-        if current:
-            top.setToolTip(tr("Open now"))
-        lay.addWidget(top)
+        lay.addWidget(_passive(ui.label(name, "hubName")))
         short = self._short_path(path)
         lay.addWidget(_passive(ui.label(short, "hubPath")))
         b.setAccessibleName(name)
@@ -430,7 +543,7 @@ class HomePage(QWidget):
         p = os.path.abspath(path)
         if p.startswith(home + os.sep):
             p = "~" + p[len(home):]
-        return p if len(p) <= 60 else "…" + p[-59:]
+        return p if len(p) <= 54 else "…" + p[-53:]
 
 
 # ============================================================================ hub window
@@ -479,11 +592,15 @@ class HubWindow(QMainWindow):
         w.activateWindow()
         return w
 
+    def close_project(self):
+        if self.actions.confirm_discard():
+            self.ctx.close()
+
     def _closed(self, tool_id):
         self.tool_windows.pop(tool_id, None)
 
     def _update_title(self):
-        self.setWindowTitle(f"{APP_NAME} {version_text()} | {self.ctx.display_name}")
+        self.setWindowTitle(f"{self.ctx.display_name} — {APP_NAME}" if self.ctx.is_open else APP_NAME)
 
     def _open_logs(self):
         from PySide6.QtCore import QUrl

@@ -196,6 +196,12 @@ QPushButton#HubLink:hover {{ text-decoration: underline; }}
 QPushButton#HubRecent {{ background: transparent; border: none; border-radius: 6px; padding: 0; text-align: left; }}
 QPushButton#HubRecent:hover {{ background: {hover}; }}
 #HubTile {{ background: {accent_soft}; border-radius: 7px; }}
+#HubProject {{ background: {surface2}; border: 1px dashed {border}; border-radius: 12px; }}
+#HubProject[open="true"] {{ background: {surface}; border: 1px solid {border}; border-top: 4px solid {accent}; }}
+#HubProjectTile {{ background: {accent_soft}; border-radius: 10px; }}
+QLabel#HubProjectName {{ font-size: 20px; font-weight: 600; }}
+QLineEdit#HubProjectEdit {{ font-size: 18px; font-weight: 600; padding: 2px 6px; }}
+QLabel[role="hubKicker"] {{ color: {accent}; font-size: 11px; font-weight: 700; letter-spacing: 1px; }}
 
 /* ---------------------------------------------------------------- buttons */
 QPushButton, QToolButton {{

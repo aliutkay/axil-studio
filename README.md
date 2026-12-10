@@ -12,7 +12,12 @@ görünüm, açık/koyu tema):
 | **UART-to-AXI Debug Bridge** | UART hexbus köprüsü üzerinden donanımda register erişimi: çözümlenmiş register görünümleri, periyodik okuma, yerleşik simülatör; kendi arayüzü olan IP'ler için **IP arayüzü** (ör. axiluart_phy'nin UART arayüzü) |
 | **IP Library** | Proje ve paylaşılan IP kütüphaneleri için IP yönetimi: sürümlü IP'ler, adres haritasındaki örnekleri, projeler ile kütüphaneler arasında aktarım |
 
-Ana pencere bir başlatıcıdır; her araç kendi penceresinde açılır (Ctrl+1 … Ctrl+6). Araç pencerelerinin üstünde tek
+Ana pencere bir başlatıcıdır; her araç kendi penceresinde açılır (Ctrl+1 … Ctrl+6). Başlatıcının en üstündeki **proje kartı** neyin
+açık olduğunu söyler: proje yokken *Açık proje yok* yazar, Yeni / Aç düğmeleri kartın üzerindedir ve araçlar
+soluktur (**IP'leri yönet** proje açmadan da kullanılır). Proje açıkken kartın üst kenarı mavidir; *AÇIK PROJE*
+etiketi, büyük harfle adı (kalem düğmesi ya da çift tıkla **yeniden adlandırılır**, geri alınabilir), kayıt yolu,
+kaydedilmemiş değişiklik rozeti ve **Kaydet** / **Projeyi kapat** düğmeleri vardır. Açık proje Son kullanılanlar
+listesinde tekrar görünmez; pencere başlığı *proje — AXIL Studio* olur. Araç pencerelerinin üstünde tek
 bir bar vardır: solda ikon ve ad (sürüm pencere başlığında: *AXIL Studio Register Map Editor early-alpha … | proje*),
 hemen yanında aracın komutları (sığmayanlar » menüsüne geçer), sağda durum
 ve ana düğme (**Kaydet** mavi kalır). Uzun açıklamalar panellerde paragraf olarak değil, başlıkların yanındaki **?**
