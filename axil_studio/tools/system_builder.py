@@ -22,7 +22,7 @@ Other tools still ask for "addrmap" or "interconnect": both open this one.
 """
 
 from PySide6.QtCore import QPoint, QPointF, QRectF, QSize, Qt, Signal
-from PySide6.QtGui import QAction, QColor, QFont, QIcon, QPainter, QPainterPath, QPen, QPixmap
+from PySide6.QtGui import QAction, QColor, QFont, QIcon, QPainter, QPainterPath, QPen, QPixmap, QPolygonF
 from PySide6.QtWidgets import (QButtonGroup, QFormLayout, QFrame, QHBoxLayout, QHeaderView, QLineEdit, QMenu,
                                QPushButton, QScrollArea, QSplitter, QStackedWidget, QTabBar, QTreeWidget,
                                QToolTip, QTreeWidgetItem, QVBoxLayout, QWidget)
@@ -101,13 +101,17 @@ def dot(role, size=10):
 
 
 CONN = Qt.ItemDataRole.UserRole + 1      # on the block that drives a connection: (bridge name, has a crossbar)
+KNOT = Qt.ItemDataRole.UserRole + 2      # on a connection's own row (several masters): (bridge name, has a crossbar)
+JOIN = Qt.ItemDataRole.UserRole + 3      # on a master that joins the connection of the block above it
 
 
 class SystemTree(QTreeWidget):
     """The system tree: every block hangs from the block that drives it on a line that starts at
     that block and ends at the child (no guides past the last child). The line has the colour of
     the connection: orange for an interconnect, green for a direct link; a small knot under the
-    driving block (⇉ / →) is the connection itself: click it to set its type."""
+    driving block (the interconnect mark / →) is the connection itself: click it to set its type.
+    With several masters the knot gets a row of its own, named after the interconnect: the other
+    masters hang above it and merge into the first one's line, the slaves fan out below it."""
 
     linkClicked = Signal(str, QPoint)
     ICON_X = 18                           # icon centre from the left of the cell
@@ -140,10 +144,15 @@ class SystemTree(QTreeWidget):
 
         def walk(it):
             c = it.data(0, CONN)
-            if c is not None and self._shown(it) and it.isExpanded():
+            kids = self._shown(it)
+            if c is not None and kids and it.isExpanded() and not any(k.data(0, KNOT) for k in kids):
                 r = self.visualItemRect(it)
                 out.append((QPointF(r.left() + self.ICON_X, r.bottom() + 1), c[0], c[1]))
-            for ch in self._shown(it):
+            c = it.data(0, KNOT)
+            if c is not None and it.parent() is not None:
+                r = self.visualItemRect(it)
+                out.append((QPointF(self._x(it.parent()), r.center().y()), c[0], c[1]))
+            for ch in kids:
                 walk(ch)
         for k in range(self.topLevelItemCount()):
             walk(self.topLevelItem(k))
@@ -167,14 +176,24 @@ class SystemTree(QTreeWidget):
             p.setBrush(Qt.BrushStyle.NoBrush)
 
         parent = it.parent()
-        if parent is not None:            # the elbow from the parent's icon to this one
+        if parent is not None and it.data(0, KNOT) is not None:   # the line runs through the knot
+            pen(parent)
+            p.drawLine(QPointF(self._x(parent), R.top()), QPointF(self._x(parent), cy))
+        elif parent is not None:          # the elbow from the parent's icon to this one
             px = self._x(parent)
             pen(parent)
+            join = it.data(0, JOIN)
             path = QPainterPath(QPointF(px, R.top()))
             path.lineTo(px, cy - 5)
             path.quadTo(px, cy, px + 5, cy)
             path.lineTo(x - 8, cy)
             p.drawPath(path)
+            if join:                      # another master: it drives into the line, not away from it
+                color = self._color(parent, t)
+                p.setPen(Qt.PenStyle.NoPen)
+                p.setBrush(color)
+                h = px + 5
+                p.drawPolygon(QPolygonF([QPointF(h - 1, cy), QPointF(h + 5, cy - 3.5), QPointF(h + 5, cy + 3.5)]))
         n, q = it, parent                 # lines of the ancestors that run on past this row
         while q is not None:
             sibs = self._shown(q)
@@ -196,15 +215,19 @@ class SystemTree(QTreeWidget):
         if name == self.link_sel:
             p.setPen(QPen(QColor(t["accent"]), 2))
             p.setBrush(Qt.BrushStyle.NoBrush)
-            p.drawEllipse(c, 10, 10)
+            p.drawEllipse(c, 11.5 if xbar else 10, 11.5 if xbar else 10)
         p.setPen(QPen(color, 1.5))
         p.setBrush(QColor(t["surface"]))
+        if xbar:                          # the interconnect mark: every input to every output
+            p.drawEllipse(c, 8.5, 8.5)
+            icons.paint(p, "interconnect", QRectF(c.x() - 6, c.y() - 6, 12, 12), color.name(), 2.2)
+            return
         p.drawEllipse(c, 7, 7)
         f = QFont(self.font())
         f.setPixelSize(10)
         f.setBold(True)
         p.setFont(f)
-        p.drawText(QRectF(c.x() - 7, c.y() - 7.5, 14, 14), Qt.AlignmentFlag.AlignCenter, "⇉" if xbar else "→")
+        p.drawText(QRectF(c.x() - 7, c.y() - 7.5, 14, 14), Qt.AlignmentFlag.AlignCenter, "→")
 
     def _knot_at(self, pos):
         for c, name, xbar in self._knots():
@@ -827,14 +850,36 @@ class SystemBuilderPage(ToolPage):
         found = {}
 
         def own(it, bridge):
-            """`it` drives the connection of `bridge` (None = the main bus)."""
+            """`it` drives the connection of `bridge` (None = the main bus); with several masters
+            the connection gets a row of its own under it, after the other masters."""
             if not proj.level(bridge):
                 return
             bus = bridge.name if bridge else ""
-            it.setData(0, CONN, (bus, A.has_xbar(proj, bridge)))
+            xbar = A.has_xbar(proj, bridge)
+            it.setData(0, CONN, (bus, xbar))
             found[("conn", bus)] = it
+            if len(A.xbar_masters(proj, bridge)) > 1:
+                ns = len(proj.level(bridge))
+                nm = len(A.xbar_masters(proj, bridge))
+                name = A.xbar_module(proj, bridge) if xbar else tr("Direct link")
+                k = QTreeWidgetItem([f" {name} · {nm}×{ns}", "", ""])
+                k.setData(0, NODE, ("conn", bus))
+                k.setData(0, KNOT, (bus, xbar))
+                k.setForeground(0, QColor(theme.block_colors("xbar", t)[2] if xbar else t["ok_t"]))
+                kf = QFont(mono)
+                kf.setBold(True)
+                kf.setPixelSize(11)
+                k.setFont(0, kf)
+                k.setToolTip(0, (tr("Interconnect") if xbar else tr("Direct link")) + "\n"
+                             + tr("Click: change the connection type"))
+                it.addChild(k)
+                k.setFirstColumnSpanned(True)
+                found[("conn", bus)] = k
+                found[("knot", bus)] = k
 
         def masters(parent, bridge):
+            """The masters of `bridge`'s connection: the first drives it (the bridge itself, or the
+            first top master, under the project); the others hang under it and join its line."""
             ms = A.xbar_masters(proj, bridge)
             bus = bridge.name if bridge else ""
             first = None
@@ -842,13 +887,19 @@ class SystemBuilderPage(ToolPage):
                 it = QTreeWidgetItem([ms[i].name, "", f"M{i}"])
                 it.setIcon(0, dot("master"))
                 it.setData(0, NODE, ("master", bus, i))
-                it.setToolTip(0, tr("Master"))
                 it.setForeground(2, muted)
                 it.setFont(2, mono)
-                parent.addChild(it)
+                if first is None and bridge is None:
+                    it.setToolTip(0, tr("Master"))
+                    parent.addChild(it)
+                    first = it
+                else:
+                    it.setToolTip(0, tr("Master") + "\n" + tr("Shares the connection of {0}").format(
+                        (first or parent).text(0)))
+                    it.setData(0, JOIN, True)
+                    (first or parent).addChild(it)
                 it.setExpanded(True)
                 found[("master", bus, i)] = it
-                first = first or it
             return first
 
         def level(parent, bridge):

@@ -75,6 +75,22 @@ def svg(name, color):
     return _HEAD.format(c=color) + PATHS[name].format(c=color) + "</svg>"
 
 
+_RENDERERS = {}
+
+
+def paint(painter, name, rect, color, stroke=None):
+    """Draw an icon straight onto a painter (diagram badges, tree knots); `stroke` overrides the
+    line width (in 24-unit icon space) so it stays legible when drawn small."""
+    key = (name, color, stroke)
+    r = _RENDERERS.get(key)
+    if r is None:
+        src = svg(name, color)
+        if stroke is not None:
+            src = src.replace('stroke-width="1.8"', f'stroke-width="{stroke}"', 1)
+        r = _RENDERERS[key] = QSvgRenderer(QByteArray(src.encode()))
+    r.render(painter, QRectF(rect))
+
+
 def pixmap(name, size=18, color=None):
     color = color or theme.manager().tokens["text"]
     dpr = QGuiApplication.primaryScreen().devicePixelRatio() if QGuiApplication.primaryScreen() else 2.0

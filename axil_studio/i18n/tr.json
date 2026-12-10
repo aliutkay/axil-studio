@@ -1746,5 +1746,6 @@
  "1 connection": "1 bağlantı",
  "{0} connections": "{0} bağlantı",
  "1 file": "1 dosya",
- "1 problem": "1 sorun"
+ "1 problem": "1 sorun",
+ "Shares the connection of {0}": "{0} ile aynı bağlantıyı paylaşır"
 }

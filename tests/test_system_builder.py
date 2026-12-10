@@ -148,3 +148,41 @@ def test_page(qapp, no_dialogs):
     page.select_instance("GPIO")
     assert page.stack.currentIndex() == 0 and page.am._sel_inst().name == "GPIO"
     w.close()
+
+
+def test_tree_with_several_masters(qapp, no_dialogs):
+    """Several masters on one connection: the first drives it, the others hang under it and join
+    its line, the connection gets a row of its own (named after the interconnect) and the slaves
+    follow it."""
+    from PySide6.QtCore import Qt
+    from axil_studio import hub
+    from axil_studio.project import ProjectContext
+    from axil_studio.tools.system_builder import CONN, JOIN, KNOT
+    U = Qt.ItemDataRole.UserRole
+    ctx = ProjectContext(qapp)
+    ctx.project = p = Project.load(RS485)
+    p.interconnect = dict(p.interconnect or {}, masters=[{"name": "hexbus"}, {"name": "DMA0"}])
+    u = p.get_instance("SEQ_UART")
+    u.xbar = dict(u.xbar or {}, masters=["UART_DMA"])
+    page = hub.ToolWindow(ctx, "system", owned=False).page
+    page._fill_tree()
+    root = page.tree.topLevelItem(0)
+    assert root.childCount() == 1                       # DMA0 is no longer a stray row under the project
+    hexbus = root.child(0)
+    rows = [hexbus.child(k) for k in range(hexbus.childCount())]
+    assert [r.data(0, U) for r in rows] == [("master", "", 1), ("conn", ""), ("inst", "SEQ_MAIN")]
+    assert rows[0].data(0, JOIN) and rows[1].data(0, KNOT) == ("", True)
+    assert rows[1].text(0).strip() == A.xbar_module(p, None) + " · 2×1"
+    assert hexbus.data(0, CONN) == ("", True)
+    main = rows[2]
+    uart = next(main.child(k) for k in range(main.childCount()) if main.child(k).text(0) == "SEQ_UART")
+    kids = [uart.child(k).data(0, U) for k in range(uart.childCount())]
+    assert kids == [("master", "SEQ_UART", 1), ("conn", "SEQ_UART"), ("inst", "UART1"), ("inst", "UART2")]
+    knots = {name: xbar for _, name, xbar in page.tree._knots()}
+    assert knots[""] is True and knots["SEQ_UART"] is True
+    # the knot sits on the connection's row, on the line of the block that drives it
+    k = next(c for c, name, _ in page.tree._knots() if name == "")
+    r = page.tree.visualItemRect(rows[1])
+    assert abs(k.y() - r.center().y()) < 1 and abs(k.x() - page.tree._x(hexbus)) < 1
+    page.tree.setCurrentItem(rows[1])
+    assert page.node == ("conn", "") and page.tree.link_sel == ""

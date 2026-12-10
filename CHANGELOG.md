@@ -11,6 +11,14 @@ Geliştirme aşamaları: **early-alpha → alpha → beta → release**. AXIL St
 - Her sürüm için bu dosyaya bir bölüm eklenir ve `early-alpha-<hub sürümü>` etiketi atılır.
 - early-alpha boyunca eski dosya biçimleriyle geriye dönük uyumluluk yoktur; alpha'dan itibaren sağlanır.
 
+## early-alpha 0.1.68 — Birden fazla master System Builder ağacında
+- Bir bağlantıda birden fazla master varsa ağaç hepsini gösterir: ilk master bağlantıyı sürer, diğerleri
+  (örn. *DMA0*, bir bridge'in ek master'ı *UART_DMA*) onun altında durur ve oku onun çizgisine dönük olarak katılır.
+  Önceden ek master'lar ya proje altında bağlantısız kalıyor ya da slave gibi görünüyordu.
+- Düğüm böyle bağlantılarda kendi satırına iner ve interconnect'in adını taşır (`axil_xbar · 2×1`); slave'ler
+  düğümün altından ayrılır. Satıra ya da düğüme tıklamak bağlantıyı seçer.
+- Interconnect düğümü ve diyagram rozeti `⇉` yerine çapraz çizgili interconnect işaretini kullanır.
+
 ## early-alpha 0.1.67 — Hub özetlerinde tekil / çoğul
 - Araçların altındaki proje özetleri tekilde doğru yazar (*1 IP*, *1 connection*, *1 file*); a429 paketi ve projesiyle
   denendi (paket sorunsuz yüklenir, IP arayüzü bulunur, System Builder ve HDL Generator hatasız).

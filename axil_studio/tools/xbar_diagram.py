@@ -23,7 +23,7 @@ from PySide6.QtGui import (QColor, QFont, QFontMetrics, QPageLayout, QPageSize, 
 from PySide6.QtWidgets import QToolTip, QWidget
 
 from axil_studio.core import xbargen as X
-from axil_studio import theme
+from axil_studio import icons, theme
 from axil_studio.dialogs import size_text
 from axil_studio.core.model import hex32
 from axil_studio.i18n import tr
@@ -765,14 +765,14 @@ class SystemDiagram(BlockDiagram):
         for kind, r, data in self._items:             # every interconnect: its badge on the top edge
             if kind == "x":
                 lvl, module, nm, ns = data
-                self._link(cv, t, QPointF(r.center().x(), r.top()), lvl, True, f"⇉ {nm}×{ns}")
+                self._link(cv, t, QPointF(r.center().x(), r.top()), lvl, True, f"{nm}×{ns}")
 
     def _link(self, cv, t, c, lvl, xbar, text):
         """A connection's badge: click it to set the link's type (direct / interconnect)."""
         f = theme.mono_font()
         f.setPixelSize(10)
         f.setBold(True)
-        w = QFontMetrics(f).horizontalAdvance(text) + 18
+        w = QFontMetrics(f).horizontalAdvance(text) + 18 + (14 if xbar else 0)
         r = QRectF(c.x() - w / 2, c.y() - 10, w, 20)
         if xbar:
             fill, stroke, _ = theme.block_colors("xbar", t)
@@ -782,7 +782,11 @@ class SystemDiagram(BlockDiagram):
         if lvl == self.link_sel:
             cv.rect(r.adjusted(-4, -4, 4, 4), None, t["accent"], 2, 14)
         cv.rect(r, fill, stroke, 1.4, 10)
-        cv.text(r, text, color, f, Qt.AlignmentFlag.AlignCenter, elide=False)
+        if xbar:                      # the interconnect mark, then n×m
+            icons.paint(cv.p, "interconnect", QRectF(r.left() + 8, r.center().y() - 6, 12, 12), color, 2.4)
+            cv.text(r.adjusted(22, 0, 0, 0), text, color, f, Qt.AlignmentFlag.AlignCenter, elide=False)
+        else:
+            cv.text(r, text, color, f, Qt.AlignmentFlag.AlignCenter, elide=False)
         tip = (tr("Interconnect {0}\nClick: change the connection type").format(A_module(self.project, lvl)) if xbar
                else tr("Direct link: one master wired straight to one slave\nClick: change the connection type"))
         self._hits.insert(0, (r.adjusted(-3, -3, 3, 3), "c", lvl, tip))

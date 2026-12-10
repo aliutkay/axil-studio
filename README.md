@@ -196,10 +196,14 @@ Eski **Address Map Editor** ile **Interconnect Configurator** tek araçta birle�
 - **Düzen**: solda **Sistem** ağacı. En üstte **proje**; her blok onu süren bloğun altında durur (ana bus'ın
   slave'leri ilk master'ın, örn. hexbus'ın; bir bridge'in slave'leri bridge'in altında). Bağlantı ayrı bir satır
   değildir: üst bloktan çıkıp alt blokta biten **dirsek çizgi** ve süren bloğun altındaki küçük **düğüm** bağlantıdır.
-  Turuncu çizgi / `⇉` düğüm bir **interconnect**, yeşil çizgi / `→` düğüm bir **doğrudan bağlantı**. Düğüme
-  tıklayınca bağlantı seçilir ve türü (Auto / Interconnect / Direct link) bir menüden değiştirilir.
+  Turuncu çizgi ve çapraz çizgili interconnect işaretli düğüm bir **interconnect**, yeşil çizgi / `→` düğüm bir
+  **doğrudan bağlantı**. Düğüme tıklayınca bağlantı seçilir ve türü (Auto / Interconnect / Direct link) bir menüden
+  değiştirilir.
+- **Birden fazla master**: bağlantıyı ilk master (ana bus'ta örn. hexbus, alt sistemde bridge) sürer; diğer
+  master'lar onun altında durur ve oku onun çizgisine dönük olarak bağlantıya katılır. Düğüm o zaman kendi satırına
+  iner ve interconnect'in adını taşır (`axil_xbar · 2×1`); slave'ler düğümün altından ayrılır.
 - **Diyagramda** da her bağlantının bir rozeti vardır: doğrudan bağlantıda kablonun üstünde `→ direct`,
-  interconnect'te bloğun üst kenarında `⇉ 1×2`. Rozete tıklamak aynı menüyü açar; bloğa tıklamak yalnızca bloğu
+  interconnect'te bloğun üst kenarında interconnect işareti ve `1×2`. Rozete tıklamak aynı menüyü açar; bloğa tıklamak yalnızca bloğu
   seçer. Bir bağlantıda birden fazla slave ya da master varsa *Direct link* soluk durur ve nedeni yazar.
 - Üstünde arama (ad ya da adres) ve **Ekle** menüsü, altında renk açıklaması. Ortada aynı sistemin üç görünümü:
   **Adres haritası** (şerit ve düzenlenebilir adres ağacı), **Diyagram** (tüm sistem), **Pinler** (seçili
