@@ -11,6 +11,12 @@ Geliştirme aşamaları: **early-alpha → alpha → beta → release**. AXIL St
 - Her sürüm için bu dosyaya bir bölüm eklenir ve `early-alpha-<hub sürümü>` etiketi atılır.
 - early-alpha boyunca eski dosya biçimleriyle geriye dönük uyumluluk yoktur; alpha'dan itibaren sağlanır.
 
+## early-alpha 0.1.70 — Master'lar sağdan, slave'ler soldan
+- Ağaç çizgileri ikonların içinden geçmez: bir bağlantının çizgisi master'ların **sağından** çıkar, düğümün
+  ortasından geçer ve slave'lere **soldan** girer. Akış yönü ok gerekmeden okunur.
+- Bir bağlantının ek master'ları (örn. *DMA0*, *UART_DMA*) slave'lerle değil ilk master'la aynı hizada durur ve
+  aynı çizgiye sağdan bağlanır.
+
 ## early-alpha 0.1.69 — Her bağlantının kendi satırı
 - Tek master'lı bağlantılar da çok master'lılar gibi görünür: düğüm süren bloğun altında kendi satırındadır ve
   bağlantının adını taşır (`axil_xbar_SEQ_MAIN · 1×2` ya da `→ direct link`); slave'ler onun altından ayrılır.

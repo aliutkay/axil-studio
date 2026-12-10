@@ -199,9 +199,10 @@ Eski **Address Map Editor** ile **Interconnect Configurator** tek araçta birle�
   **düğümdür**. Çapraz çizgili interconnect işareti ve adıyla (`axil_xbar_SEQ_MAIN · 1×2`, turuncu çizgi) bir
   **interconnect**, `→ direct link` (yeşil çizgi) bir **doğrudan bağlantı**. Düğüme tıklayınca bağlantı seçilir ve türü
   (Auto / Interconnect / Direct link) bir menüden değiştirilir.
+- **Yön**: bağlantının çizgisi master'ların **sağından** çıkar, düğümün ortasından geçer ve slave'lere **soldan**
+  girer; çizgiler ikonların içinden geçmez.
 - **Birden fazla master**: bağlantıyı ilk master (ana bus'ta örn. hexbus, alt sistemde bridge) sürer; diğer
-  master'lar onun altında, düğümden önce durur ve oku onun çizgisine dönük olarak bağlantıya katılır
-  (`axil_xbar · 2×1`); slave'ler düğümün altından ayrılır.
+  master'lar onunla aynı hizada, düğümden önce durur ve aynı çizgiye sağdan bağlanır (`axil_xbar · 2×1`).
 - **Diyagramda** da her bağlantının bir rozeti vardır: doğrudan bağlantıda kablonun üstünde `→ direct`,
   interconnect'te bloğun üst kenarında interconnect işareti ve `1×2`. Rozete tıklamak aynı menüyü açar; bloğa tıklamak yalnızca bloğu
   seçer. Bir bağlantıda birden fazla slave ya da master varsa *Direct link* soluk durur ve nedeni yazar.

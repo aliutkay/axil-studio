@@ -22,9 +22,9 @@ Other tools still ask for "addrmap" or "interconnect": both open this one.
 """
 
 from PySide6.QtCore import QPoint, QPointF, QRectF, QSize, Qt, Signal
-from PySide6.QtGui import QAction, QColor, QFont, QIcon, QPainter, QPainterPath, QPen, QPixmap, QPolygonF
+from PySide6.QtGui import QAction, QColor, QFont, QIcon, QPainter, QPainterPath, QPen, QPixmap
 from PySide6.QtWidgets import (QButtonGroup, QFormLayout, QFrame, QHBoxLayout, QHeaderView, QLineEdit, QMenu,
-                               QPushButton, QScrollArea, QSplitter, QStackedWidget, QTabBar, QTreeWidget,
+                               QPushButton, QScrollArea, QSplitter, QStackedWidget, QStyledItemDelegate, QTabBar, QTreeWidget,
                                QToolTip, QTreeWidgetItem, QVBoxLayout, QWidget)
 
 from axil_studio import icons, theme, ui
@@ -105,6 +105,16 @@ KNOT = Qt.ItemDataRole.UserRole + 2      # on a connection's own row (several ma
 JOIN = Qt.ItemDataRole.UserRole + 3      # on a master that joins the connection of the block above it
 
 
+class _JoinDelegate(QStyledItemDelegate):
+    """Draws a master that joins the connection of the block above it one level to the left, in
+    line with that block: the masters of a connection stand in one column."""
+
+    def paint(self, painter, option, index):
+        if index.column() == 0 and index.data(JOIN):
+            option.rect = option.rect.adjusted(-self.parent().indentation(), 0, 0, 0)
+        super().paint(painter, option, index)
+
+
 class SystemTree(QTreeWidget):
     """The system tree: every block hangs from the block that drives it on a line that starts at
     that block and ends at the child (no guides past the last child). The line has the colour of
@@ -114,7 +124,8 @@ class SystemTree(QTreeWidget):
     and merge into the first one's line; the slaves fan out below it."""
 
     linkClicked = Signal(str, QPoint)
-    ICON_X = 18                           # icon centre from the left of the cell
+    ICON_X = 11                           # icon centre from the left of the cell
+    LINE_DX = 11                          # a block's own line runs this far right of its icon centre
 
     def __init__(self):
         super().__init__()
@@ -122,12 +133,18 @@ class SystemTree(QTreeWidget):
         self.setRootIsDecorated(False)
         self.setExpandsOnDoubleClick(False)
         self.setMouseTracking(True)
+        self.setItemDelegate(_JoinDelegate(self))
 
     def drawBranches(self, painter, rect, index):
         pass                              # the connectors are drawn by drawRow
 
+    def _c(self, it):
+        """Centre of the item's icon."""
+        return self.visualItemRect(it).left() + self.ICON_X - (self.indentation() if it.data(0, JOIN) else 0)
+
     def _x(self, it):
-        return self.visualItemRect(it).left() + self.ICON_X
+        """The line of the connection `it` drives: just right of its icon, so it never crosses one."""
+        return self._c(it) + self.LINE_DX
 
     def _color(self, owner, t):
         if owner is None or owner.data(0, CONN) is None:
@@ -173,35 +190,45 @@ class SystemTree(QTreeWidget):
             p.setBrush(Qt.BrushStyle.NoBrush)
 
         parent = it.parent()
-        if parent is not None and it.data(0, KNOT) is not None:   # the line runs through the knot
+
+        if parent is not None and it.data(0, KNOT) is not None:   # the masters' line runs into the knot
+            px = self._x(parent)
             pen(parent)
-            p.drawLine(QPointF(self._x(parent), R.top()), QPointF(self._x(parent), cy))
+            p.drawLine(QPointF(px, R.top()), QPointF(px, cy))
+        elif parent is not None and it.data(0, JOIN):   # another master: it feeds the first one's line
+            pen(parent)
+            path = QPainterPath(QPointF(self._c(it) + 5, cy))
+            path.lineTo(x - 4, cy)
+            path.quadTo(x, cy, x, cy - 4)
+            path.lineTo(x, R.top())
+            p.drawPath(path)
         elif parent is not None:          # the elbow from the parent's icon to this one
             px = self._x(parent)
             pen(parent)
-            join = it.data(0, JOIN)
             path = QPainterPath(QPointF(px, R.top()))
             path.lineTo(px, cy - 5)
             path.quadTo(px, cy, px + 5, cy)
-            path.lineTo(x - 8, cy)
+            path.lineTo(self._c(it) - 6, cy)
             p.drawPath(path)
-            if join:                      # another master: it drives into the line, not away from it
-                color = self._color(parent, t)
-                p.setPen(Qt.PenStyle.NoPen)
-                p.setBrush(color)
-                h = px + 5
-                p.drawPolygon(QPolygonF([QPointF(h - 1, cy), QPointF(h + 5, cy - 3.5), QPointF(h + 5, cy + 3.5)]))
         n, q = it, parent                 # lines of the ancestors that run on past this row
         while q is not None:
             sibs = self._shown(q)
             if n in sibs and sibs.index(n) < len(sibs) - 1:
                 qx = self._x(q)
                 pen(q)
-                p.drawLine(QPointF(qx, cy if n is it else R.top()), QPointF(qx, R.bottom() + 1))
+                y0 = R.top() if n is not it else cy
+                p.drawLine(QPointF(qx, y0), QPointF(qx, R.bottom() + 1))
             n, q = q, q.parent()
-        if self._shown(it) and it.isExpanded():   # this block drives the rows below it
+        if self._shown(it) and it.isExpanded() and not it.data(0, KNOT):   # it drives the rows below
             pen(it)
-            p.drawLine(QPointF(x, cy + 6), QPointF(x, R.bottom() + 1))
+            if parent is None:            # the project: down from under its icon
+                p.drawLine(QPointF(x, cy + 9), QPointF(x, R.bottom() + 1))
+            else:                         # a block: out of its icon's right side, then down
+                path = QPainterPath(QPointF(self._c(it) + 5, cy))
+                path.lineTo(x - 4, cy)
+                path.quadTo(x, cy, x, cy + 4)
+                path.lineTo(x, R.bottom() + 1)
+                p.drawPath(path)
         for c, name, xbar in self._knots():
             if R.adjusted(0, -9, 0, 9).contains(c):
                 self._knot(p, t, c, name, xbar)
@@ -359,7 +386,7 @@ class SystemBuilderPage(ToolPage):
         self.tree.setObjectName("SystemTree")
         self.tree.setHeaderHidden(True)
         self.tree.setColumnCount(3)
-        self.tree.setIndentation(24)
+        self.tree.setIndentation(28)
         self.tree.setUniformRowHeights(True)
         h = self.tree.header()
         h.setStretchLastSection(False)

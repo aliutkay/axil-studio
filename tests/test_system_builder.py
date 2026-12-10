@@ -188,5 +188,8 @@ def test_tree_with_several_masters(qapp, no_dialogs):
     k = next(c for c, name, _ in page.tree._knots() if name == "")
     r = page.tree.visualItemRect(rows[1])
     assert abs(k.y() - r.center().y()) < 1 and abs(k.x() - page.tree._x(hexbus)) < 1
+    # the other masters stand in line with the first one: their line runs through them
+    dma = rows[0]
+    assert abs(page.tree._x(dma) - page.tree._x(hexbus)) < 1
     page.tree.setCurrentItem(rows[1])
     assert page.node == ("conn", "") and page.tree.link_sel == ""
