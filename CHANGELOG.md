@@ -11,6 +11,17 @@ Geliştirme aşamaları: **early-alpha → alpha → beta → release**. AXIL St
 - Her sürüm için bu dosyaya bir bölüm eklenir ve `early-alpha-<hub sürümü>` etiketi atılır.
 - early-alpha boyunca eski dosya biçimleriyle geriye dönük uyumluluk yoktur; alpha'dan itibaren sağlanır.
 
+## early-alpha 0.1.73 — Sıralayıcı diyagramda tek blok, bağlantısı tam çizilir
+- **Diyagram**: başka bir alt sistemi süren sıralayıcı artık bir yerde master, bir yerde bridge olarak iki kez
+  görünmez. Tek bloktur (adres haritasındaki yerinde) ve M portundan sürdüğü interconnect'teki master portuna
+  (`M1`, `M2` …) gerçek bir hat çekilir. Hat sıralayıcının sağından çıkar; hedef daha derindeyse aradaki alt
+  sistemin yanında ayrılan boş bir sıradan geçer, hedefin şeridinden porta iner. Kestiği çizgilerde boşluk
+  bırakır. AXI kanal görünümlerinde de kanallar paralel, birbirini kesmeden döner. Sıralayıcı hedefin üstündeyse
+  portu interconnect'in başına yakın, altındaysa alta konur.
+- Bridge bloğunda sürdüğü yer yazar: `Sequencer → SEQ_UART`.
+- **Sol ağaç**: bir satır kapatılınca altındaki bağlantı düğümleri (interconnect / direct link işaretleri) artık
+  ağacın en üstüne fırlamıyor; kapalı satırların düğümleri çizilmiyor.
+
 ## early-alpha 0.1.72 — Proje satırı geri geldi
 - Sistem ağacında en üstte yine proje durur; en üst seviye master'lar (örn. hexbus) onun altındadır. Proje satırına
   tıklamak otomatik adres ayarlarını açar, okuyla tüm ağaç kapanır.

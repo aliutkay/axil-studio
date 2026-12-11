@@ -572,6 +572,22 @@ class BlockDiagram(QWidget):
 
 
 
+def _offset(pts, o):
+    """The polyline `pts` (horizontal and vertical segments) moved sideways by `o`, to the right of
+    its direction of travel (down on a segment that runs right): parallel lines never cross."""
+    def normal(a, b):
+        dx, dy = b.x() - a.x(), b.y() - a.y()
+        n = max(abs(dx), abs(dy)) or 1
+        return QPointF(-dy / n, dx / n)
+    ns = [normal(a, b) for a, b in zip(pts, pts[1:])]
+    out = [pts[0] + ns[0] * o]
+    for i in range(1, len(pts) - 1):
+        na, nb = ns[i - 1], ns[i]
+        out.append(pts[i] + (na if na == nb else na + nb) * o)
+    out.append(pts[-1] + ns[-1] * o)
+    return out
+
+
 def A_module(project, lvl):
     from axil_studio.core import addrmap as A
     return A.xbar_module(project, project.get_instance(lvl) if lvl else None)
@@ -594,6 +610,7 @@ class SystemDiagram(BlockDiagram):
 
     XW, SW, SWIRE = 190, 230, 84
     VGAP, XHEAD = 12, 40
+    SLOT = 30                         # a driving sequencer's port row (more with more lines)
 
     def __init__(self):
         super().__init__()
@@ -614,6 +631,8 @@ class SystemDiagram(BlockDiagram):
         self.mode = mode if mode in CHANNELS else "simple"
         span = (len(CHANNELS[self.mode]) - 1) * STEP[self.mode] + 16      # the lines of one connection
         self.LEAF_H, self.BRIDGE_H, self.MASTER_H = max(58, span), max(78, span), max(42, span)
+        self._half = (len(CHANNELS[self.mode]) - 1) * STEP[self.mode] / 2     # half the lines' spread
+        self.SLOT = max(30, int(2 * self._half) + 14)
         self.spec = project          # "something to draw" for the base class
         try:
             self._build()
@@ -631,6 +650,10 @@ class SystemDiagram(BlockDiagram):
         proj = self.project
         self._items = []          # (kind, rect, data)
         self._wires = []          # (from x, to x, y, port label)
+        self._routes = []         # a command sequencer to the interconnect it drives: (points, port label, lvl)
+        self._slots = {}          # driver name -> (y of its master port, x of the interconnect, port label)
+        self._channels = {}       # driver name -> y of the free row its route crosses the columns on
+        self._lane = {}           # driver name -> its lanes' offset (several routes side by side)
         self._maxdepth = 0
         top_masters = A.xbar_masters(proj, None)
         mrects = []
@@ -650,6 +673,7 @@ class SystemDiagram(BlockDiagram):
             cy = r0.top() + (r0.height() - (self.BRIDGE_H if inst.bridge else self.LEAF_H)) / 2
             _, bottom = self._entry(A, inst, s, 0, bad, 0, cy)
             self._wires.append((r0.right(), self._colx(1), r0.center().y(), "", "d", ""))
+        self._route_drivers(A)
         w = self._colx(self._maxdepth + 1) + self.SW + MARGIN
         self._size = QSize(int(w), int(max(bottom, y) + 30))
         self._fit()
@@ -665,16 +689,36 @@ class SystemDiagram(BlockDiagram):
         ports = []
         sl = A.xbar_slaves(proj, bridge)
         bad = A.overlapping(proj, bridge) | (A.outside(proj, bridge) if bridge is not None else set())
-        for j, (inst, s) in enumerate(zip(proj.level(bridge), sl)):
+        items = proj.level(bridge)
+        before, after = {}, {}                   # entry -> the drivers whose route passes above / below it
+        for k, d in enumerate(items):
+            t = A.driven(proj, d) if d.sequencer and d.drives and not d.children else None
+            if t is None:
+                continue
+            via = next((e for e in items if A.is_inside(proj, e, t)), None)
+            if via is None or via is t:
+                continue                         # beside it: no other column to cross
+            (before if k < items.index(via) else after).setdefault(via.name, []).append(d.name)
+        for j, (inst, s) in enumerate(zip(items, sl)):
+            for name in before.get(inst.name, []):
+                self._channels[name] = y + self._half + 2
+                y += 2 * self._half + 16
             py, bottom = self._entry(A, inst, s, j, j in bad, depth, y)
             ports.append(py)
             y = bottom + self.VGAP
-        last = max([y - self.VGAP] + [r.bottom() for r in mrects]) + 10
+            for name in after.get(inst.name, []):
+                self._channels[name] = y + self._half + 2
+                y += 2 * self._half + 16
+        last = max([y - self.VGAP] + [r.bottom() if isinstance(r, QRectF) else r + 12 for r in mrects]) + 10
         xr = QRectF(xx, y0, self.XW, max(last - y0, self.XHEAD + 40))
         self._items.append(("x", xr, (bridge.name if bridge else "", A.xbar_module(proj, bridge),
                                       len(mrects), len(ports))))
         for i, r in enumerate(mrects):
-            self._wires.append((r.right(), xr.left(), r.center().y(), f"M{i}", "m", None))
+            if isinstance(r, QRectF):
+                self._wires.append((r.right(), xr.left(), r.center().y(), f"M{i}", "m", None))
+            else:                                # a sequencer placed elsewhere: its route ends here
+                name = next(n for n, (yy, _x, _l) in self._slots.items() if yy == r and _x is None)
+                self._slots[name] = (r, xr.left(), f"M{i}")
         for j, py in enumerate(ports):
             self._wires.append((xr.right(), sx, py, f"S{j}", "s", None))
         return xr.bottom()
@@ -689,6 +733,17 @@ class SystemDiagram(BlockDiagram):
             r = QRectF(sx, y, self.SW, self.LEAF_H)
             self._items.append(("s", r, (inst, s, j, bad)))
             return r.center().y(), r.bottom()
+        drivers = A.drivers_of(proj, inst)
+        order = [i.name for i, _ in proj.walk()]
+        above = [d for d in drivers if order.index(d.name) < order.index(inst.name)]
+        below = [d for d in drivers if d not in above]
+        slots = []
+        top = y - 8                              # its interconnect's top edge
+        if above:
+            y += self.XHEAD - 6                  # the ports below the interconnect's head
+        for d in above:                          # a sequencer drawn above: its port above the bridge,
+            slots.append((d.name, y + self.SLOT / 2))   # so its line crosses nothing of this block
+            y += self.SLOT
         r = QRectF(sx, y, self.SW, self.BRIDGE_H)
         self._items.append(("b", r, (inst, s, j, bad)))
         if not A.has_xbar(proj, inst):
@@ -705,14 +760,43 @@ class SystemDiagram(BlockDiagram):
             return r.center().y(), bottom
         sub = [r]
         yy = r.bottom() + self.VGAP
-        others = [(d.name, "seq") for d in A.drivers_of(proj, inst)] + [(n, True) for n in inst.xbar_masters]
-        for k, (name, extra) in enumerate(others):
+        for d in below:                          # its master port; the line comes from the sequencer itself
+            slots.append((d.name, yy + self.SLOT / 2))
+            yy += self.SLOT
+        for name, slot in sorted(slots, key=lambda x: [m.name for m in A.xbar_masters(proj, inst)].index(x[0])):
+            self._slots[name] = (slot, None, "")
+            sub.append(slot)
+        for k, name in enumerate(inst.xbar_masters):
             mr = QRectF(sx, yy, self.SW, self.MASTER_H)
-            self._items.append(("m", mr, (inst.name, k + 1, name, extra)))
+            self._items.append(("m", mr, (inst.name, len(sub), name, True)))
             sub.append(mr)
             yy = mr.bottom() + self.VGAP
-        child_bottom = self._level(A, inst, y - 8, depth + 1, sub)
+        child_bottom = self._level(A, inst, top, depth + 1, sub)
         return r.center().y(), max(yy - self.VGAP, child_bottom)
+
+    def _route_drivers(self, A):
+        """The line from every command sequencer that drives another subsystem to its master port on
+        that subsystem's interconnect: out of the sequencer's right side, along the free row next to
+        the subsystem that holds the target (when it sits deeper), down the target's own lane and
+        into the port. The sequencer is drawn once, where it sits in the address map."""
+        rects = {d[0].name: r for kind, r, d in self._items if kind == "b"}
+        for k, (name, (slot_y, xin, label)) in enumerate(sorted(self._slots.items())):
+            seq = self.project.get_instance(name)
+            t = A.driven(self.project, seq) if seq is not None else None
+            dr, tr_ = rects.get(name), rects.get(t.name) if t is not None else None
+            if dr is None or tr_ is None or xin is None:
+                continue
+            off = 24 + self._half + 10 * (k % 4)   # clear of the block's own M port
+            x0, y0 = dr.right(), dr.center().y()
+            pts = [QPointF(x0, y0)]
+            ch = self._channels.get(name)
+            if ch is None:                       # beside it: one lane right of the sequencer
+                pts += [QPointF(x0 + off, y0), QPointF(x0 + off, slot_y)]
+            else:                                # along the free row, then the target's lane
+                lane = tr_.right() + off
+                pts += [QPointF(x0 + off, y0), QPointF(x0 + off, ch), QPointF(lane, ch), QPointF(lane, slot_y)]
+            pts.append(QPointF(xin, slot_y))
+            self._routes.append((pts, label, t.name, name))
 
     # ------------------------------------------------------------ paint
     def render_to(self, cv, t):
@@ -751,7 +835,25 @@ class SystemDiagram(BlockDiagram):
                 lab = QRectF(a + (b - a) / 2 - tw / 2, yy - step / 2, tw, step)
                 cv.rect(lab, t["diagram_bg"], None, 0, 2)          # the label cuts its line
                 cv.text(lab, name, color, f, Qt.AlignmentFlag.AlignCenter, elide=False)
+        for pts, label, lvl, name in self._routes:      # a sequencer to the interconnect it drives:
+            n = len(chans)                               # a gap in the lines it crosses, then its own
+            halo = (n - 1) * step + 8
+            for a, b in zip(pts[1:-2], pts[2:-1]):
+                cv.line(a, b, t["diagram_bg"], halo)
+            for k, (cname, d) in enumerate(chans):
+                q = _offset(pts, (k - (n - 1) / 2) * step)
+                color = IN_COLOR if d > 0 else OUT_COLOR
+                segs = list(zip(q, q[1:]))
+                for i, (a, b) in enumerate(segs):   # the arrow where the channel's data arrives
+                    arrow = 1 if d > 0 and i == len(segs) - 1 else -1 if d < 0 and i == 0 else 0
+                    cv.line(a, b, color, 1.4 if self.mode.startswith("axi") else 2, arrow)
         self._blocks(cv, t, bold, small)
+        for pts, label, lvl, name in self._routes:
+            self._badge(cv, t, QPointF(pts[0].x() + 12, pts[0].y()), "M")
+            self._badge(cv, t, QPointF(pts[-1].x() - 12, pts[-1].y()), "S")
+            cv.text(QRectF(pts[-1].x() + 4, pts[-1].y() - 8, 40, 16), label, t["muted"], small)
+            box = QRectF(pts[-1].x() - 70, pts[-1].y() - 9, 50, 18)
+            self._hits.insert(0, (box, "pin", -1, tr("{0} of {1}'s interconnect: command sequencer {2}").format(label, lvl, name)))
         for a, b, y, label, side, _ in self._wires:      # every link: M at the master end, S at the slave end
             self._badge(cv, t, QPointF(a + 12, y), "M")
             self._badge(cv, t, QPointF(b - 12, y), "S")
@@ -857,7 +959,7 @@ class SystemDiagram(BlockDiagram):
         cv.text(QRectF(inner.left(), inner.top() + 19, inner.width(), 15), rng,
                 t["danger"] if bad else t["muted"], small)
         if is_bridge and inst.sequencer:
-            kind = tr("Command Sequencer") + (f" ↗ {inst.drives}" if inst.drives else "")
+            kind = (tr("Sequencer") + f" → {inst.drives}") if inst.drives else tr("Command Sequencer")
         elif is_bridge:
             kind = tr("Bridge") + (tr(" · own {0}").format(size_text(inst.self_window)) if inst.self_window else "")
         else:

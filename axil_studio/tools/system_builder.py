@@ -186,14 +186,14 @@ class SystemTree(QTreeWidget):
         out = []
 
         def walk(it):
-            c = it.data(0, CONN)
-            kids = self._shown(it)
             c = it.data(0, KNOT)
             if c is not None and it.parent() is not None:
                 r = self.visualItemRect(it)
-                out.append((QPointF(self._x(it.parent()), r.center().y()), c[0], c[1]))
-            for ch in kids:
-                walk(ch)
+                if r.isValid():
+                    out.append((QPointF(self._x(it.parent()), r.center().y()), c[0], c[1]))
+            if it.isExpanded():               # rows of a closed block are not on screen
+                for ch in self._shown(it):
+                    walk(ch)
         for k in range(self.topLevelItemCount()):
             walk(self.topLevelItem(k))
         return out

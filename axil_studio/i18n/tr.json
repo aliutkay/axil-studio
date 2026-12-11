@@ -1774,5 +1774,7 @@
  "{0}: command sequencer, also a master of this interconnect (MASTER{1})": "{0}: komut sıralayıcı, bu interconnect'in de master'ı (MASTER{1})",
  "{0}: drives “{1}”, which is not a subsystem of the project": "{0}: “{1}” sürüyor, ama bu projede bir alt sistem değil",
  "{0}: extra master of this interconnect (MASTER{1})": "{0}: bu interconnect'in ek master'ı (MASTER{1})",
- "The project: where automatic addresses start": "Proje: otomatik adreslerin başladığı yer"
+ "The project: where automatic addresses start": "Proje: otomatik adreslerin başladığı yer",
+ "Sequencer": "Sıralayıcı",
+ "{0} of {1}'s interconnect: command sequencer {2}": "{1} interconnect'inin {0} portu: komut sıralayıcı {2}"
 }

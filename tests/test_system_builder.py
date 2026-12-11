@@ -333,3 +333,48 @@ def test_add_a_driving_sequencer(qapp, no_dialogs, monkeypatch):
     seq = p.get_instance(page.node[1])
     assert seq.sequencer and seq.drives == "SEQ_UART" and p.parent_of(seq).name == "SEQ_MAIN"
     assert A.validate(p) == []
+
+
+def test_diagram_draws_a_driving_sequencer_once(qapp, no_dialogs):
+    """The sequencer is one block, where it sits; a line runs from its M port to its master port on
+    the interconnect it drives (also when that one sits deeper, along a free row)."""
+    from axil_studio import hub
+    from axil_studio.project import ProjectContext
+    ctx = ProjectContext(qapp)
+    ctx.project = p = Project.load(RS485)
+    _with_driver(p)
+    _with_driver(p, None, "SEQ_UART", "SEQ_TOP")
+    page = hub.ToolWindow(ctx, "system", owned=False).page
+    page.show_view("system")
+    page.sync()
+    d = page.ic.system
+    for mode in ("simple", "axi", "packed"):
+        d.set_project(p, mode, "", None)
+        assert d.error is None
+        blocks = [x[2][0].name for x in d._items if x[0] == "b"]
+        masters = [x[2][2] for x in d._items if x[0] == "m"]
+        assert blocks.count("SEQ_LOG") == 1 and "SEQ_LOG" not in masters and "SEQ_TOP" not in masters
+        routes = {r[3]: r for r in d._routes}
+        assert set(routes) == {"SEQ_LOG", "SEQ_TOP"}
+        xbar = next(r for k, r, x in d._items if k == "x" and x[0] == "SEQ_UART")
+        rects = {x[0].name: r for k, r, x in d._items if k == "b"}
+        for name, (pts, label, lvl, _n) in routes.items():
+            assert lvl == "SEQ_UART" and label in ("M1", "M2")
+            assert pts[0].x() == rects[name].right() and pts[-1].x() == xbar.left()
+            assert xbar.top() < pts[-1].y() < xbar.bottom()
+            assert all(a.x() == b.x() or a.y() == b.y() for a, b in zip(pts, pts[1:]))
+        assert len(routes["SEQ_TOP"][0]) == 6               # along a free row: it sits higher up
+        assert {r[1] for r in routes.values()} == {"M1", "M2"}
+
+
+def test_closed_rows_hide_their_knots(qapp, no_dialogs):
+    from axil_studio import hub
+    from axil_studio.project import ProjectContext
+    ctx = ProjectContext(qapp)
+    ctx.project = Project.load(RS485)
+    page = hub.ToolWindow(ctx, "system", owned=False).page
+    page.sync()
+    main = page.tree.topLevelItem(0).child(0).child(1)
+    assert {n for _, n, _ in page.tree._knots()} == {"", "SEQ_MAIN", "SEQ_GPIO", "SEQ_UART"}
+    page.tree.toggle(main)
+    assert {n for _, n, _ in page.tree._knots()} == {""}     # no knot left at the top of the view
