@@ -11,6 +11,13 @@ Geliştirme aşamaları: **early-alpha → alpha → beta → release**. AXIL St
 - Her sürüm için bu dosyaya bir bölüm eklenir ve `early-alpha-<hub sürümü>` etiketi atılır.
 - early-alpha boyunca eski dosya biçimleriyle geriye dönük uyumluluk yoktur; alpha'dan itibaren sağlanır.
 
+## early-alpha 0.1.78 — README güncel
+- README'de kaldırılan **Wrapper** aracına ve eski Interconnect listesine yapılan atıflar düzeltildi; `--tool`
+  listesi bugünkü araçları gösterir (`regmap | system | hdlgen | debug | library`), dosya düzeni tablosuna
+  `system_builder.py`, `hdl_generator.py` ve yardımcıları eklendi.
+- Sağ panel anlatımı panelde düzenlenen ayarlara, port sıralamasına ve HDL Generator'a taşınan wrapper
+  stiline göre güncellendi.
+
 ## early-alpha 0.1.77 — Sade sağ panel, ayarlar panelde
 - **Sol panel**: lejantta yalnızca Master, Slave, Interconnect ve Bridge (sequencer) kaldı.
 - **Sağ panel** yeniden düzenlendi: üstte tür satırı (küçük büyük harf), ad ve etiket; altında ad–değer

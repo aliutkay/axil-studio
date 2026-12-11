@@ -31,10 +31,10 @@ kutusu (sil) ikonu vardır; üzerine gelince belirginleşir. IP Library, Proje k
 yok; kırmızı: hata sayısı ve ilki — üzerine gelince hepsi, tıklayınca liste). Araçlar aynı projeyi
 (`.axproj.json`) paylaşır ve birbirini açar:
 
-- Register haritası nerede düzenlenirse düzenlensin (Wrapper, System Builder, IP Library, Debug Bridge)
+- Register haritası nerede düzenlenirse düzenlensin (System Builder, HDL Generator, IP Library, Debug Bridge)
   **Register Map Editor** açılır.
 - Adres nerede düzenlenirse düzenlensin (HDL Generator, IP Library, Debug Bridge) **System Builder** açılır.
-- IP seçilen / eklenen her yerde (System Builder *IP ekle*, Register Map Editor *IP aç*, Wrapper *IP seç*)
+- IP seçilen / eklenen her yerde (System Builder *IP ekle*, Register Map Editor *IP aç*)
   **IP Library** seçici olarak açılır; kütüphanedeki bir IP seçilirse önce projeye alınır.
 
 Arayüz varsayılan olarak **İngilizce**dir; **View → Language** menüsünden **Türkçe** seçilebilir (bkz.
@@ -44,7 +44,7 @@ karşılıklarıyla yazılmıştır.
 ```
 pip install -r requirements.txt
 python studio.py                                   # hub
-python studio.py --tool addrmap                    # tek araç: regmap | wrapper | addrmap | interconnect | debug | library
+python studio.py --tool system                     # tek araç: regmap | system | hdlgen | debug | library
 python studio.py examples/gpio_demo.axproj.json    # projeyle aç
 ```
 
@@ -53,7 +53,7 @@ python studio.py examples/gpio_demo.axproj.json    # projeyle aç
 Proje dosyası (`.axproj.json`, biçim sürümü 2) iki ayrı şey tutar:
 
 - **IP'ler** (`ips`): register haritaları (IP tanımları). Adres yoktur. Register Map Editor'da kaydedilen
-  IP tam register spesifikasyonunu da (`regspec`) saklar, böylece Wrapper HDL'i yeniden üretebilir.
+  IP tam register spesifikasyonunu da (`regspec`) saklar, böylece HDL Generator HDL'i yeniden üretebilir.
 - **Adres haritası** (`instances`): IP örnekleri — ad, hangi IP, base adres, pencere boyutu, sabit/otomatik.
   Aynı IP birden çok kez yerleştirilebilir (ör. `UART_0`, `UART_1` ikisi de `UART` IP'si). Harici
   slave'ler (bellek, hazır IP) register haritası olmadan adres ve boyutla girilir. Liste sırası slave port
@@ -216,11 +216,13 @@ Eski **Address Map Editor** ile **Interconnect Configurator** tek araçta birle�
 - Üstünde arama (ad ya da adres) ve **Ekle** menüsü, altında renk açıklaması. Ortada aynı sistemin üç görünümü:
   **Adres haritası** (şerit ve düzenlenebilir adres ağacı), **Diyagram** (tüm sistem), **Pinler** (seçili
   interconnect'in üretilen HDL pinleri).
-- **Sağ panel seçime göre değişir**: **proje** → otomatik adreslerin başlangıcı ve varsayılan pencere, bağlantı
-  listesi; **bağlantı** → türü (Auto / Interconnect / Direct link), interconnect ise modül adı ve wrapper, master'lar ve
-  slave'ler; **bridge** → penceresi, iki tarafı (hangi bağlantının slave'i, hangi bağlantıyı sürdüğü), HDL
-  Generator; **slave** → adresi (taban / boyut / bitiş, kilit), hangi bağlantının hangi portu olduğu, *Register Map
-  Editor* / *HDL Generator* kısayolları.
+- **Sağ panel seçime göre değişir**; ayarlar doğrudan panelde düzenlenir (ayrı bir düzenleme penceresi yoktur):
+  **proje** → özet, otomatik adreslerin başlangıcı ve varsayılan pencere, bağlantı listesi; **bağlantı** → türü
+  (Auto / Interconnect / Direct link), interconnect ise modül adı, master'lar ve slave'ler (↑ ↓ ile port sırası
+  değişir; bir alt sistemin M0'ı sabittir); **alt sistem** → ad, tip (slave grubu / cmd_seq), taban (kilitli),
+  boyut, kendi penceresi, cmd_seq parametreleri, iletilen aralık ve iki portu; **slave** → ad, taban (kilitli),
+  boyut (harici slave'de kullanılan bayt), aralık ve portu. Yazmaç haritası, HDL Generator, bağlantıya git ve
+  sil başlığın sağındaki simgelerdir.
 - **Adlar**: adres haritasında içinde slave'ler olan pencereye **alt sistem** denir; aynı giriş diyagramda bir
   **BRIDGE** bloğudur (bir bağlantının slave'i, sonrakinin master'ı), komut sıralayıcıysa *Command Sequencer*
   yazar. Bus'lara ayrıca ad verilmez; bağlantılar ya interconnect'in modül adıyla ya da `master → slave` diye anılır.
@@ -305,12 +307,13 @@ Eski **Address Map Editor** ile **Interconnect Configurator** tek araçta birle�
 ### Bus bağlantıları ve diyagram
 
 - Crossbar gereken her bus bir interconnect'tir: birden fazla master'ı ya da slave'i olan üst bus ve alt sistemler
-  (ya da bağlantısı *Crossbar* seçilenler). Solda **Interconnect'ler** listesi hiyerarşiyi gösterir; tek slave'li alt sistemler listede soluk ve
-  *(doğrudan)* olarak görünür, seçilince crossbar üretilmediği ve slave'in doğrudan bağlandığı yazar (modül adı
-  kapalıdır, blok diyagramı tüm sistemi gösterir). Seçilen interconnect'in **modül adı** (alt sistemlerde varsayılan
+  (ya da bağlantısı *Interconnect* seçilenler). System Builder'da bir bağlantı seçilince sağ panelde doğrudan
+  bağlantı mı interconnect mi olduğu yazar (doğrudan bağlantıda crossbar üretilmez, modül adı gizlidir).
+  Seçilen interconnect'in **modül adı** (alt sistemlerde varsayılan
   `axil_xbar_<alt sistem>`) ve **master'ları** ayarlanır. Bir alt sistemin crossbar'ında MASTER0 her zaman üst bus'tan
   gelen isteklerdir; ek master'lar (ör. yerel DMA) eklenebilir ve yalnızca o crossbar'ın slave'lerine erişir (tek
-  slave'li alt sisteme master eklemek ona crossbar kazandırır). **Wrapper** stili tüm interconnect'ler için ortaktır.
+  slave'li alt sisteme master eklemek ona crossbar kazandırır). **Wrapper** stili tüm interconnect'ler için ortaktır
+  ve HDL Generator'da bir interconnect bloğu seçiliyken *Packed AXI wrapper for HDL Designer* kutusuyla seçilir.
 - **Komut sıralayıcı alt sistemlerde** MASTER0'ı cmd_seq bloğu sürer (üst bus'tan gelen istekler cmd_seq'ten
   geçer). HDL Generator her biri için ayarları gömülü `<alt sistem>_cmd_seq_pk.v` bloğunu ve cmd_seq RTL'ini
   (`hdl/cmd_seq/rtl`) `ip/cmd_seq/` altına export eder (S_AXI üst bus'taki SLAVE portuna, M_AXI alt sistemin
@@ -716,7 +719,7 @@ commit'in yanında görünür.
 |---|---|
 | `studio.py` | Başlatıcı (`python studio.py`) |
 | `axil_studio/` | Hub ve ortak arayüz parçaları (PySide6): `hub.py`, `ui.py`, `dialogs.py`, `theme.py`, `icons.py`, `project.py`; `history.py` (geri al / yinele), `errors.py` (hata yakalayıcı ve log) |
-| `axil_studio/tools/` | Araçlar: `regmap.py`, `wrapper.py`, `address_map.py`, `interconnect.py` (+ `xbar_diagram.py`), `debug_bridge.py`, `ip_library.py` |
+| `axil_studio/tools/` | Araçlar: `regmap.py`, `system_builder.py` (adres haritası `address_map.py` ve bağlantılar `interconnect.py` + `xbar_diagram.py` üzerine), `hdl_generator.py` (+ `hdl_editor.py`), `debug_bridge.py` (+ `debug_bridge_views.py`), `ip_library.py` |
 | `axil_studio/interfaces/` | IP arayüzleri için Studio tarafı: arama (`__init__.py`), yerel servis, başlatıcı ve klasör ayarları (`host.py`) |
 | `interfaces/` | IP arayüzü uygulamaları (Studio'nun dışında çalışır): Python istemcisi `sdk/axil_client.py`, komut sıralayıcı arayüzü `cmd_seq/` (UART arayüzü `ips/axiluart_phy/interface`); protokol `interfaces/README.md` |
 | `axil_studio/core/` | Arayüzden bağımsız çekirdek (Qt yok), aşağıda |
