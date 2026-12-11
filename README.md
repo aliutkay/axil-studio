@@ -193,10 +193,9 @@ RW/W1C için ikisi de. HDL ve C yorumlarına açıklamanın yalnızca ilk satır
 
 Eski **Address Map Editor** ile **Interconnect Configurator** tek araçta birleşti (eski bağlantılar da bunu açar).
 
-- **Düzen**: solda **Sistem** ağacı. En üstte ana bus'ın **master'ı** (örn. hexbus) durur ve sürdüğü ağacı açar;
+- **Düzen**: solda **Sistem** ağacı. En üstte **proje**, altında en üst seviye **master'lar** (örn. hexbus) durur; master sürdüğü ağacı açar;
   her blok onu süren bloğun altında durur (ana bus'ın slave'leri master'ın, bir bridge'in slave'leri bridge'in
-  altında). Master ve bridge satırlarının solundaki **ok** satırı açar / kapatır; boş yere tıklamak proje ayarlarını
-  gösterir. Bloklar üst bloktan
+  altında). Master ve bridge satırlarının solundaki **ok** satırı açar / kapatır. Bloklar üst bloktan
   çıkıp alt blokta biten **dirsek çizgilerle** bağlıdır; bağlantının kendisi süren bloğun altında, kendi satırındaki
   **düğümdür**. Çapraz çizgili interconnect işareti ve adıyla (`axil_xbar_SEQ_MAIN · 1×2`, turuncu çizgi) bir
   **interconnect**, `→ direct link` (yeşil çizgi) bir **doğrudan bağlantı**. Düğüme tıklayınca bağlantı seçilir ve türü

@@ -109,9 +109,10 @@ def test_page(qapp, no_dialogs):
     # connection is a knot on a row of its own under its driver, before the slaves
     from axil_studio.tools.system_builder import CONN, KNOT
     U = Qt.ItemDataRole.UserRole
-    assert page.tree.topLevelItemCount() == 1
-    hexbus = page.tree.topLevelItem(0)
-    assert hexbus.data(0, U) == ("master", "", 0)
+    root = page.tree.topLevelItem(0)
+    assert page.tree.topLevelItemCount() == 1 and root.data(0, U) == ("proj",)
+    hexbus = root.child(0)
+    assert root.childCount() == 1 and hexbus.data(0, U) == ("master", "", 0)
     assert hexbus.data(0, CONN) == ("", False)                # hexbus → SEQ_MAIN: a direct link
     link = hexbus.child(0)
     assert link.data(0, U) == ("conn", "") and link.data(0, KNOT) == ("", False)
@@ -169,8 +170,9 @@ def test_tree_with_several_masters(qapp, no_dialogs):
     u.xbar = dict(u.xbar or {}, masters=["UART_DMA"])
     page = hub.ToolWindow(ctx, "system", owned=False).page
     page._fill_tree()
-    assert page.tree.topLevelItemCount() == 1           # the first master is the root, DMA0 joins it
-    hexbus = page.tree.topLevelItem(0)
+    root = page.tree.topLevelItem(0)
+    assert root.data(0, U) == ("proj",) and root.childCount() == 1    # the first master, DMA0 joins it
+    hexbus = root.child(0)
     rows = [hexbus.child(k) for k in range(hexbus.childCount())]
     assert [r.data(0, U) for r in rows] == [("master", "", 1), ("conn", ""), ("inst", "SEQ_MAIN")]
     assert rows[0].data(0, JOIN) and rows[1].data(0, KNOT) == ("", True)
@@ -263,6 +265,7 @@ def test_tree_of_a_driving_sequencer(qapp, no_dialogs):
         for k in range(it.childCount()):
             walk(it.child(k))
     walk(page.tree.topLevelItem(0))
+    assert page.tree.topLevelItem(0).data(0, U) == ("proj",)
     uart = next(i for i in items[("inst", "SEQ_UART")] if not i.data(0, REF))
     kids = [uart.child(k) for k in range(uart.childCount())]
     assert [k.data(0, U) for k in kids] == [("inst", "SEQ_LOG"), ("conn", "SEQ_UART"), ("inst", "UART1"), ("inst", "UART2")]
@@ -285,11 +288,11 @@ def test_tree_of_a_driving_sequencer(qapp, no_dialogs):
     page._set_drives(0)
     assert p.get_instance("SEQ_LOG").drives == ""
     # open / close keeps across a refill
-    main = page.tree.topLevelItem(0).child(1)
+    main = page.tree.topLevelItem(0).child(0).child(1)
     assert main.data(0, U) == ("inst", "SEQ_MAIN") and page.tree._opens(main)
     page.tree.toggle(main)
     page.sync()
-    main = page.tree.topLevelItem(0).child(1)
+    main = page.tree.topLevelItem(0).child(0).child(1)
     assert not main.isExpanded()
     # a click on empty space shows the project
     page.tree.emptyClicked.emit()

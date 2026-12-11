@@ -246,12 +246,15 @@ class SystemTree(QTreeWidget):
                 p.drawLine(QPointF(qx, y0), QPointF(qx, R.bottom() + 1))
             n, q = q, q.parent()
         if self._shown(it) and it.isExpanded() and not it.data(0, KNOT):   # it drives the rows below
-            pen(it)                       # out of its icon's right side, then down
-            path = QPainterPath(QPointF(self._c(it) + 5, cy))
-            path.lineTo(x - 4, cy)
-            path.quadTo(x, cy, x, cy + 4)
-            path.lineTo(x, R.bottom() + 1)
-            p.drawPath(path)
+            pen(it)
+            if parent is None:            # the project: down from under its icon
+                p.drawLine(QPointF(x, cy + 9), QPointF(x, R.bottom() + 1))
+            else:                         # a block: out of its icon's right side, then down
+                path = QPainterPath(QPointF(self._c(it) + 5, cy))
+                path.lineTo(x - 4, cy)
+                path.quadTo(x, cy, x, cy + 4)
+                path.lineTo(x, R.bottom() + 1)
+                p.drawPath(path)
         if self._opens(it):               # the open / close arrow left of the icon
             ax = self._c(it) - 12
             p.setPen(QPen(QColor(t["muted"]), 1.4))
@@ -977,7 +980,7 @@ class SystemBuilderPage(ToolPage):
         return f"{ms[0].name if ms else '—'} → {items[0].name if items else '—'}"
 
     def _fill_tree(self):
-        """Every master opens the tree it drives: the main bus's first master at the top (the other
+        """Every master opens the tree it drives: the project on top, under it the main bus's first master (the other
         top masters join its line), each bridge under the block that drives it with its slaves under
         it; the connection between them is the coloured line and its knot, not a row of its own.
         A connection with more masters names the others under the block that drives it (↗, "also
@@ -1106,6 +1109,17 @@ class SystemBuilderPage(ToolPage):
                         level(it, inst)
                 it.setExpanded(it.data(0, NODE) not in self.tree.collapsed)
 
+        root = QTreeWidgetItem([proj.name or tr("Project"), "", ""])
+        f = root.font(0)
+        f.setBold(True)
+        root.setFont(0, f)
+        root.setIcon(0, QIcon(icons.pixmap("folder", 15, t["text"])))
+        root.setData(0, NODE, ("proj",))
+        root.setToolTip(0, tr("The project: where automatic addresses start"))
+        self.tree.addTopLevelItem(root)
+        root.setFirstColumnSpanned(True)
+        rows.append(root)
+        found[("proj",)] = root
         tops = A.xbar_masters(proj, None)
         top = QTreeWidgetItem([tops[0].name if tops else tr("Master"), "", ""])
         top.setIcon(0, dot("master"))
@@ -1114,7 +1128,7 @@ class SystemBuilderPage(ToolPage):
         f.setBold(True)
         top.setFont(0, f)
         top.setToolTip(0, tr("Master of the main bus"))
-        self.tree.addTopLevelItem(top)
+        root.addChild(top)
         rows.append(top)
         found[("master", "", 0)] = top
         for i in range(1, len(tops)):
@@ -1130,6 +1144,7 @@ class SystemBuilderPage(ToolPage):
             knot(top, None)
         level(top, None)
         top.setExpanded(top.data(0, NODE) not in self.tree.collapsed)
+        root.setExpanded(("proj",) not in self.tree.collapsed)
         for it in rows:
             it.setSizeHint(0, QSize(0, 30))
         self.tree.link_sel = self.node[1] if self.node[0] == "conn" else None

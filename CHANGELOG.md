@@ -11,6 +11,10 @@ Geliştirme aşamaları: **early-alpha → alpha → beta → release**. AXIL St
 - Her sürüm için bu dosyaya bir bölüm eklenir ve `early-alpha-<hub sürümü>` etiketi atılır.
 - early-alpha boyunca eski dosya biçimleriyle geriye dönük uyumluluk yoktur; alpha'dan itibaren sağlanır.
 
+## early-alpha 0.1.72 — Proje satırı geri geldi
+- Sistem ağacında en üstte yine proje durur; en üst seviye master'lar (örn. hexbus) onun altındadır. Proje satırına
+  tıklamak otomatik adres ayarlarını açar, okuyla tüm ağaç kapanır.
+
 ## early-alpha 0.1.71 — Alt sistem ve sıralayıcı ayrıldı, master'lar ağacın kökünde
 - **Model**: komut sıralayıcı artık bir alt sistemden ayrı da durabilir. İçinde slave olmayan bir sıralayıcı
   `drives` ile başka bir alt sistemin interconnect'ine bir master daha olarak bağlanır (sağ panelde **Drives**,
@@ -20,10 +24,10 @@ Geliştirme aşamaları: **early-alpha → alpha → beta → release**. AXIL St
 - **Kural (döngü yok)**: sıralayıcı yalnızca bulunduğu bus'taki kardeş alt sistemi ya da onun altındakileri sürer;
   kendisini, içinde durduğu alt sistemi ya da üstündekileri süremez. İhlal, hedefin olmaması ve hem sürüp hem slave
   tutmak doğrulamada hata verir.
-- **Sistem ağacı**: proje satırı yok, ana bus'ın master'ı kökte. Master ve bridge satırlarında açma / kapama oku.
+- **Sistem ağacı**: en üstte proje, altında en üst seviye master'lar. Master ve bridge satırlarında açma / kapama oku.
   Başka yerde duran master'lar italik `↗` satırı ve *also drives this* ile anılır (M0 / M1 yok). Süren sıralayıcı
   paylaşılan interconnect'i (`paylaşılan ↗`) ve hedefin slave'lerini soluk gösterir. Açıklamaya
-  "Aynı interconnect'in başka bir master'ı" eklendi; boş yere tıklamak proje ayarlarını açar.
+  "Aynı interconnect'in başka bir master'ı" eklendi.
 - **Diyagram**: süren sıralayıcı paylaşılan interconnect'in master'ları arasında `SEQ_LOG ↗` olarak durur.
 
 ## early-alpha 0.1.70 — Master'lar sağdan, slave'ler soldan
