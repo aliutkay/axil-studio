@@ -970,8 +970,7 @@ class SeqWindow(QWidget):
         if not self.path:
             return self.save_program_as()
         try:
-            with open(self.path, "w", encoding="utf-8", newline="\n") as fh:
-                fh.write(self.editor.toPlainText())
+            S.save_text(self.path, self.editor.toPlainText())
         except OSError as exc:
             QMessageBox.critical(self, tr(TITLE), str(exc))
             return False

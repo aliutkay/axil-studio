@@ -146,6 +146,8 @@ class FieldSpec:
 
     @staticmethod
     def from_dict(d):
+        from .filecheck import bits
+        bits(d["lsb"], d.get("width", 1), str(d.get("name", "field")))
         return FieldSpec(d["name"], int(d["lsb"]), int(d.get("width", 1)),
                          d.get("kind", "RW").upper(), parse_int(d.get("reset", 0)),
                          d.get("desc", ""), bool(d.get("irq", False)), bool(d.get("sync", False)),
@@ -247,7 +249,9 @@ class ModuleSpec:
     @staticmethod
     def load(path):
         with open(path, encoding="utf-8") as fh:
-            return ModuleSpec.from_dict(json.load(fh))
+            data = json.load(fh)
+        from .filecheck import check_regspec, guard
+        return guard(tr("register spec"), lambda: check_regspec(data, "spec"))
 
     # -------------------------------------------------------------- derived
     @property

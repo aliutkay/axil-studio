@@ -1,6 +1,7 @@
 """cmd_seq interface: everything that is not GUI (register offsets, status decoding, program
 loading steps, symbols from the address map). See hdl/cmd_seq/README.md."""
 
+import os
 import re
 
 import seqasm as A
@@ -137,3 +138,25 @@ def verify_load(prog, cnt, total, status):
         errs.append("IMEM_PHASE = 1: a word was lost")
     return errs
 
+
+def save_text(path, text):
+    """Write a text file in one step (a temporary file next to it, then renamed over it): a failed
+    or interrupted save never leaves a half-written program behind."""
+    import tempfile
+    folder = os.path.dirname(os.path.abspath(path))
+    fd, tmp = tempfile.mkstemp(prefix=".~", suffix=".tmp", dir=folder)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as fh:
+            fh.write(text)
+        if os.path.exists(path):
+            try:
+                os.chmod(tmp, os.stat(path).st_mode & 0o7777)
+            except OSError:
+                pass
+        os.replace(tmp, path)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise

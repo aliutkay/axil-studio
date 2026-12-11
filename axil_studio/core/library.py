@@ -109,7 +109,18 @@ class IPLibrary:
     def load(path):
         with open(path, encoding="utf-8") as fh:
             data = json.load(fh)
-        if data.get("format") != LIBRARY_FORMAT:
+        if not isinstance(data, dict) or data.get("format") != LIBRARY_FORMAT:
             raise ValueError(tr("This file is not an IP library"))
-        return IPLibrary(data.get("name") or os.path.basename(path).split(".")[0], path, data.get("desc", ""),
-                         [LibEntry.from_dict(e) for e in data.get("entries", [])])
+        from . import filecheck
+        lib = filecheck.guard(tr("IP library"), lambda: IPLibrary(
+            data.get("name") or os.path.basename(path).split(".")[0], path, data.get("desc", ""),
+            [LibEntry.from_dict(e) for e in data.get("entries", [])]))
+
+        def check():
+            filecheck.text(lib.name, "name")
+            for i, e in enumerate(lib.entries):
+                filecheck.check_ip(e.ip, f"entries[{i}].ip")
+                if e.regspec is not None:
+                    filecheck.check_regspec(e.regspec, f"entries[{i}].regspec")
+        filecheck.guard(tr("IP library"), check)
+        return lib

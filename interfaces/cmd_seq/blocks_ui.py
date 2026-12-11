@@ -2125,8 +2125,7 @@ class BlocksTab(QWidget):
         if not self.path:
             return self.save_as()
         try:
-            with open(self.path, "w", encoding="utf-8", newline="\n") as fh:
-                fh.write(self.canvas.ws.dumps() + "\n")
+            S.save_text(self.path, self.canvas.ws.dumps() + "\n")
         except OSError as exc:
             QMessageBox.critical(self, tr("Blocks"), str(exc))
             return False

@@ -43,6 +43,27 @@ def parse_int(text):
     return int(text, 0)
 
 
+def write_text(path, text):
+    """Write a text file in one step, as write_json does: never a half-written file."""
+    folder = os.path.dirname(os.path.abspath(path))
+    fd, tmp = tempfile.mkstemp(prefix=".~", suffix=".tmp", dir=folder)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as fh:
+            fh.write(text)
+        if os.path.exists(path):
+            try:
+                os.chmod(tmp, os.stat(path).st_mode & 0o7777)
+            except OSError:
+                pass
+        os.replace(tmp, path)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+
+
 def hex32(value):
     return f"0x{value & 0xFFFFFFFF:08X}"
 
@@ -129,6 +150,8 @@ class Field:
 
     @staticmethod
     def from_dict(d):
+        from .filecheck import bits
+        bits(d["lsb"], d.get("width", 1), str(d.get("name", "field")))
         return Field(d["name"], int(d["lsb"]), int(d.get("width", 1)), d.get("desc", ""),
                      d.get("kind", ""), [EnumValue.from_dict(e) for e in d.get("values", [])],
                      d.get("fmt", ""))
@@ -226,7 +249,7 @@ class IPBlock:
                        [Register.from_dict(r) for r in d.get("registers", [])], d.get("source", ""),
                        str(d.get("version", "")), d.get("regspec"),
                        panel=d.get("panel") or (d.get("regspec") or {}).get("panel", ""),
-                       hdl_gen=d.get("hdl_gen", ""), sources=[str(x) for x in d.get("sources", [])])
+                       hdl_gen=d.get("hdl_gen") or "", sources=[str(x) for x in d.get("sources") or []])
 
 
 @dataclass
@@ -408,8 +431,15 @@ class Project:
 
     @staticmethod
     def from_data(data, path=None):
-        if data.get("format") != PROJECT_FORMAT:
+        from . import filecheck
+        if not isinstance(data, dict) or data.get("format") != PROJECT_FORMAT:
             raise ValueError(tr("Not a project file"))
+        proj = filecheck.guard(tr("project file"), lambda: Project._from_data(data, path))
+        filecheck.guard(tr("project file"), lambda: filecheck.check_project(proj))
+        return proj
+
+    @staticmethod
+    def _from_data(data, path=None):
         data = json.loads(json.dumps(data))           # the project never shares objects with `data`
         proj = Project(data.get("name", "Untitled"),
                        [IPBlock.from_dict(i) for i in data.get("ips", [])], path,

@@ -11,6 +11,21 @@ Geliştirme aşamaları: **early-alpha → alpha → beta → release**. AXIL St
 - Her sürüm için bu dosyaya bir bölüm eklenir ve `early-alpha-<hub sürümü>` etiketi atılır.
 - early-alpha boyunca eski dosya biçimleriyle geriye dönük uyumluluk yoktur; alpha'dan itibaren sağlanır.
 
+## early-alpha 0.1.79 — Bozuk dosyalar programı kilitlemez
+- **Takılma düzeltildi**: elle düzenlenmiş ya da bozulmuş bir proje, kütüphane veya register spec dosyasında bir bit
+  alanının konumu ya da genişliği dev bir sayı olunca (örn. `"width": 1099511627776`) maske hesabı milyonlarca bitlik
+  bir sayı üretmeye çalışıyor, program yanıt vermez olup belleği tüketiyordu. Bit alanları artık okunurken
+  denetlenir: `lsb` 0–31, `width` 1–32, ikisi birlikte 32 bite sığmalı.
+- **Dosya okunurken denetim** (`core/filecheck.py`): proje, IP kütüphanesi ve register spec dosyalarındaki değerlerin
+  türü ve sınırları açılırken kontrol edilir (adlar metin, adresler 32 bit, listeler liste …). Uymayan dosya yarım
+  açılmaz; yeri belirten tek bir hata mesajıyla reddedilir (örn. `ips[0].registers[3].fields[1].width: 0 is outside
+  1…32`). Önceden bu tür dosyalar açılıyor, sonra her yeniden çizimde hata veriyordu.
+- **Kayıtlar yarım dosya bırakmaz**: cmd_seq programları (`.s`), blok çalışma alanı ve HDL Editor dosyaları artık proje
+  dosyası gibi önce geçici bir dosyaya yazılıp yerine konur; kayıt sırasında disk dolsa ya da program kapansa eski
+  dosya sağlam kalır.
+- Doğrulama: örnek projeleri rastgele bozan 13 000 denemelik fuzz koşularında takılma ve beklenmeyen hata yok
+  (önceden 3000 denemede 35 takılma ve 30'dan fazla farklı çökme). Yeni testler: `tests/test_filecheck.py`.
+
 ## early-alpha 0.1.78 — README güncel
 - README'de kaldırılan **Wrapper** aracına ve eski Interconnect listesine yapılan atıflar düzeltildi; `--tool`
   listesi bugünkü araçları gösterir (`regmap | system | hdlgen | debug | library`), dosya düzeni tablosuna

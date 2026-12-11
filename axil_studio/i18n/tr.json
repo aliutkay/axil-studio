@@ -1832,5 +1832,17 @@
  "Remove the subsystem with its contents": "Alt sistemi içeriğiyle birlikte kaldır",
  "SEQUENCER": "SIRALAYICI",
  "SETTINGS": "AYARLAR",
- "{0} instructions · D-mem {1} words × 2 banks": "{0} komut · D-mem {1} kelime × 2 bank"
+ "{0} instructions · D-mem {1} words × 2 banks": "{0} komut · D-mem {1} kelime × 2 bank",
+ "IP library": "IP kütüphanesi",
+ "Not a valid {0}: {1}": "Geçersiz {0}: {1}",
+ "bits {0}…{1} do not fit in 32 bits": "{0}…{1} bitleri 32 bite sığmıyor",
+ "cannot be empty": "boş olamaz",
+ "list expected": "liste olmalı",
+ "missing entry {0}": "{0} girdisi eksik",
+ "number expected": "sayı olmalı",
+ "object expected": "nesne olmalı",
+ "project file": "proje dosyası",
+ "register spec": "register spec",
+ "text expected": "metin olmalı",
+ "{0} is outside {1}…{2}": "{0}, {1}…{2} aralığının dışında"
 }

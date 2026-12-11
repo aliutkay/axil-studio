@@ -14,6 +14,7 @@ from PySide6.QtWidgets import (QDialog, QHBoxLayout, QInputDialog, QLineEdit, QM
                                QVBoxLayout)
 
 from axil_studio import theme, ui
+from axil_studio.core.model import write_text
 from axil_studio.i18n import tr
 
 SETTINGS_KEY = "hdlgen/notepadpp"
@@ -105,8 +106,7 @@ class TextEditor(QDialog):
 
     def save(self):
         try:
-            with open(self.path, "w", encoding="utf-8", newline="\n") as fh:
-                fh.write(self.text.toPlainText())
+            write_text(self.path, self.text.toPlainText())
         except OSError as exc:
             QMessageBox.warning(self, tr("Could not save"), str(exc))
             return False
