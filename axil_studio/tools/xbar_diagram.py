@@ -705,9 +705,10 @@ class SystemDiagram(BlockDiagram):
             return r.center().y(), bottom
         sub = [r]
         yy = r.bottom() + self.VGAP
-        for k, name in enumerate(inst.xbar_masters):
+        others = [(d.name, "seq") for d in A.drivers_of(proj, inst)] + [(n, True) for n in inst.xbar_masters]
+        for k, (name, extra) in enumerate(others):
             mr = QRectF(sx, yy, self.SW, self.MASTER_H)
-            self._items.append(("m", mr, (inst.name, k + 1, name, True)))
+            self._items.append(("m", mr, (inst.name, k + 1, name, extra)))
             sub.append(mr)
             yy = mr.bottom() + self.VGAP
         child_bottom = self._level(A, inst, y - 8, depth + 1, sub)
@@ -814,12 +815,15 @@ class SystemDiagram(BlockDiagram):
                 sel = lvl == self.level_sel
                 f, b, tc = theme.block_colors("master", t)
                 cv.rect(r, f, t["text"] if sel else b, 2.2 if sel else 1.4, 8)
-                cv.text(r.adjusted(10, 0, -70, 0), name, tc, bold)
+                cv.text(r.adjusted(10, 0, -70, 0), name + ("  ↗" if extra == "seq" else ""), tc, bold)
                 cv.text(r.adjusted(0, 0, -10, 0), f"MASTER{i}", t["muted"], small,
                         Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignRight)
                 where = tr("main bus") if not lvl else lvl
-                self._hits.append((r, "m", lvl, tr("MASTER{0} · {1}\n{2} interconnect").format(i, name, where)
-                                   + (tr("\n(extra master: reaches only this interconnect's slaves)") if extra else "")))
+                if extra == "seq":
+                    more = tr("\n(command sequencer {0}: placed elsewhere in the address map, it also drives this interconnect)").format(name)
+                else:
+                    more = tr("\n(extra master: reaches only this interconnect's slaves)") if extra else ""
+                self._hits.append((r, "m", lvl, tr("MASTER{0} · {1}\n{2} interconnect").format(i, name, where) + more))
             else:
                 inst, s, j, bad = data
                 self._slave(cv, t, bold, small, r, kind == "b", inst, s, j, bad)
@@ -853,7 +857,7 @@ class SystemDiagram(BlockDiagram):
         cv.text(QRectF(inner.left(), inner.top() + 19, inner.width(), 15), rng,
                 t["danger"] if bad else t["muted"], small)
         if is_bridge and inst.sequencer:
-            kind = tr("Command Sequencer")
+            kind = tr("Command Sequencer") + (f" ↗ {inst.drives}" if inst.drives else "")
         elif is_bridge:
             kind = tr("Bridge") + (tr(" · own {0}").format(size_text(inst.self_window)) if inst.self_window else "")
         else:
@@ -861,7 +865,9 @@ class SystemDiagram(BlockDiagram):
         cv.text(QRectF(inner.left(), inner.top() + 34, inner.width() - 60, 15), kind, t["muted"], small)
         cv.text(QRectF(inner.left(), inner.top() + 34, inner.width(), 15), size_text(s.window), t["muted"], small,
                 Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
-        if is_bridge and inst.sequencer:
+        if is_bridge and inst.sequencer and inst.drives:
+            tip = tr("{0} · command sequencer (cmd_seq)\n{1}\nSLAVE{2} on the upper bus; its master is another master of {3}'s interconnect\nDouble-click: select it").format(inst.name, rng, j, inst.drives)
+        elif is_bridge and inst.sequencer:
             tip = (tr("{0} · command sequencer (cmd_seq)\n{1}\nSLAVE{2} on the upper bus; cmd_seq registers in the first 64 KB, the rest forwarded; its master drives {3}\nDouble-click: select the bridge").format(inst.name, rng, j, tr("MASTER0 of its own crossbar") if A.has_xbar(self.project, inst) else tr("its single slave")))
         elif is_bridge and A.has_xbar(self.project, inst):
             tip = (tr("{0} · {1}\n{2}\nSLAVE{3} on the upper bus, MASTER0 of its own crossbar\nDouble-click: select the bridge").format(inst.name, tr("Bridge"), rng, j))

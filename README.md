@@ -193,8 +193,10 @@ RW/W1C için ikisi de. HDL ve C yorumlarına açıklamanın yalnızca ilk satır
 
 Eski **Address Map Editor** ile **Interconnect Configurator** tek araçta birleşti (eski bağlantılar da bunu açar).
 
-- **Düzen**: solda **Sistem** ağacı. En üstte **proje**; her blok onu süren bloğun altında durur (ana bus'ın
-  slave'leri ilk master'ın, örn. hexbus'ın; bir bridge'in slave'leri bridge'in altında). Bloklar üst bloktan
+- **Düzen**: solda **Sistem** ağacı. En üstte ana bus'ın **master'ı** (örn. hexbus) durur ve sürdüğü ağacı açar;
+  her blok onu süren bloğun altında durur (ana bus'ın slave'leri master'ın, bir bridge'in slave'leri bridge'in
+  altında). Master ve bridge satırlarının solundaki **ok** satırı açar / kapatır; boş yere tıklamak proje ayarlarını
+  gösterir. Bloklar üst bloktan
   çıkıp alt blokta biten **dirsek çizgilerle** bağlıdır; bağlantının kendisi süren bloğun altında, kendi satırındaki
   **düğümdür**. Çapraz çizgili interconnect işareti ve adıyla (`axil_xbar_SEQ_MAIN · 1×2`, turuncu çizgi) bir
   **interconnect**, `→ direct link` (yeşil çizgi) bir **doğrudan bağlantı**. Düğüme tıklayınca bağlantı seçilir ve türü
@@ -202,7 +204,16 @@ Eski **Address Map Editor** ile **Interconnect Configurator** tek araçta birle�
 - **Yön**: bağlantının çizgisi master'ların **sağından** çıkar, düğümün ortasından geçer ve slave'lere **soldan**
   girer; çizgiler ikonların içinden geçmez.
 - **Birden fazla master**: bağlantıyı ilk master (ana bus'ta örn. hexbus, alt sistemde bridge) sürer; diğer
-  master'lar onunla aynı hizada, düğümden önce durur ve aynı çizgiye sağdan bağlanır (`axil_xbar · 2×1`).
+  master'lar onunla aynı hizada, düğümden önce durur ve aynı çizgiye sağdan bağlanır (`axil_xbar · 2×1`). Başka
+  yerde duran bir master (örn. bir komut sıralayıcı) burada tekrarlanmaz: içi boş işaretle, italik `SEQ_LOG ↗` ve
+  sağda *also drives this* olarak anılır; tıklamak onu kendi yerinde seçer. M0 / M1 gibi port adları ağaçta yoktur.
+- **Alt sistemi süren sıralayıcı**: komut sıralayıcı ya kendi alt sistemini sürer (alt sistem = cmd_seq + arkasındaki
+  slave'ler) ya da içinde slave yokken başka bir alt sistemin interconnect'ine **bir master daha** olarak bağlanır
+  (`drives`, sağ panelde **Drives**; *Ekle → Bir alt sistemi süren komut sıralayıcı…*). Interconnect'te port sırası:
+  MASTER0 alt sistemin kendisi, sonra onu süren sıralayıcılar, sonra ek master'lar. Ağaçta sıralayıcı paylaşılan
+  interconnect'i açar (`axil_xbar_SEQ_UART · 2×2  paylaşılan ↗`), altındaki slave'ler soluk görünür (kendi
+  yerlerinde de durur). **Döngü olamaz**: sıralayıcı yalnızca bulunduğu bus'taki bir kardeş alt sistemi ya da onun
+  altındakileri sürebilir; kendisini, içinde durduğu alt sistemi ya da onun üstündekileri süremez.
 - **Diyagramda** da her bağlantının bir rozeti vardır: doğrudan bağlantıda kablonun üstünde `→ direct`,
   interconnect'te bloğun üst kenarında interconnect işareti ve `1×2`. Rozete tıklamak aynı menüyü açar; bloğa tıklamak yalnızca bloğu
   seçer. Bir bağlantıda birden fazla slave ya da master varsa *Direct link* soluk durur ve nedeni yazar.

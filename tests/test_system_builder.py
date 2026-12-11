@@ -94,7 +94,7 @@ def test_page(qapp, no_dialogs):
     assert not any(t.startswith("Add") or "register map" in t for t in texts)
     page._fill_add_menu(page.add_menu, True)
     acts = [a.text() for a in page.add_menu.actions() if a.text()]
-    assert len(acts) == 4 and all("SEQ_GPIO" in a for a in acts)
+    assert len(acts) == 5 and all("SEQ_GPIO" in a for a in acts)
     page.search.setText("uart2")
     shown = []
     def walk(it):
@@ -105,14 +105,13 @@ def test_page(qapp, no_dialogs):
     walk(page.tree.topLevelItem(0))
     assert "UART2" in shown and "GPIO" not in shown
     page.search.clear()
-    # the tree: the project on top, every block under the block that drives it; a connection is a
-    # knot on a row of its own under its driver, before the slaves
+    # the tree: the main bus's master on top, every block under the block that drives it; a
+    # connection is a knot on a row of its own under its driver, before the slaves
     from axil_studio.tools.system_builder import CONN, KNOT
     U = Qt.ItemDataRole.UserRole
-    root = page.tree.topLevelItem(0)
-    assert root.data(0, U) == ("proj",)
-    hexbus = root.child(0)
-    assert root.childCount() == 1 and hexbus.data(0, U) == ("master", "", 0)
+    assert page.tree.topLevelItemCount() == 1
+    hexbus = page.tree.topLevelItem(0)
+    assert hexbus.data(0, U) == ("master", "", 0)
     assert hexbus.data(0, CONN) == ("", False)                # hexbus → SEQ_MAIN: a direct link
     link = hexbus.child(0)
     assert link.data(0, U) == ("conn", "") and link.data(0, KNOT) == ("", False)
@@ -170,9 +169,8 @@ def test_tree_with_several_masters(qapp, no_dialogs):
     u.xbar = dict(u.xbar or {}, masters=["UART_DMA"])
     page = hub.ToolWindow(ctx, "system", owned=False).page
     page._fill_tree()
-    root = page.tree.topLevelItem(0)
-    assert root.childCount() == 1                       # DMA0 is no longer a stray row under the project
-    hexbus = root.child(0)
+    assert page.tree.topLevelItemCount() == 1           # the first master is the root, DMA0 joins it
+    hexbus = page.tree.topLevelItem(0)
     rows = [hexbus.child(k) for k in range(hexbus.childCount())]
     assert [r.data(0, U) for r in rows] == [("master", "", 1), ("conn", ""), ("inst", "SEQ_MAIN")]
     assert rows[0].data(0, JOIN) and rows[1].data(0, KNOT) == ("", True)
@@ -193,3 +191,142 @@ def test_tree_with_several_masters(qapp, no_dialogs):
     assert abs(page.tree._x(dma) - page.tree._x(hexbus)) < 1
     page.tree.setCurrentItem(rows[1])
     assert page.node == ("conn", "") and page.tree.link_sel == ""
+
+
+def _with_driver(p, parent="SEQ_MAIN", target="SEQ_UART", name="SEQ_LOG"):
+    from axil_studio.core.model import IPInstance
+    seq = IPInstance(name, bridge=True, kind="cmd_seq", self_window=0x10000, drives=target,
+                     xbar={"module": "", "masters": []})
+    p.level(p.get_instance(parent) if parent else None).append(seq)
+    A.readdress(p)
+    return seq
+
+
+def test_sequencer_drives_another_subsystem(tmp_path):
+    """A command sequencer without slaves of its own is one more master of a subsystem's interconnect
+    (after the subsystem itself, before the extra masters); it drives only a subsystem beside it or
+    below it, so there is no loop."""
+    from axil_studio.core import cmdseq
+    p = Project.load(RS485)
+    uart = p.get_instance("SEQ_UART")
+    uart.xbar = dict(uart.xbar or {}, masters=["UART_DMA"])
+    seq = _with_driver(p)
+    assert A.validate(p) == []
+    assert [d.name for d in A.drivers_of(p, uart)] == ["SEQ_LOG"]
+    assert [m.name for m in A.xbar_masters(p, uart)] == ["SEQ_UART", "SEQ_LOG", "UART_DMA"]
+    assert A.driven(p, seq) is uart and A.window_of(p, seq) == 0x10000
+    assert not A.has_xbar(p, seq) and cmdseq.forward_window(p, seq) == (1, 0)
+    assert "MASTER1 of axil_xbar_SEQ_UART" in cmdseq.instance_template(seq, p)
+    # siblings and what is below them only
+    main, gpio = p.get_instance("SEQ_MAIN"), p.get_instance("SEQ_GPIO")
+    assert [b.name for b in A.drive_targets(p, seq)] == ["SEQ_GPIO", "SEQ_UART"]
+    assert not A.can_drive(p, seq, main) and not A.can_drive(p, seq, seq)
+    top = _with_driver(p, None, "SEQ_GPIO", "SEQ_TOP")
+    assert A.can_drive(p, top, main) and A.can_drive(p, top, gpio)
+    assert not A.can_drive(p, top, seq)                    # a sequencer that drives is no target
+    inner = _with_driver(p, "SEQ_GPIO", "SEQ_MAIN", "SEQ_IN")
+    assert any("cannot drive SEQ_MAIN" in e for e in A.validate(p))
+    inner.drives = "NOPE"
+    assert any("not a subsystem" in e for e in A.validate(p))
+    p.get_instance("SEQ_GPIO").children.remove(inner)
+    # it keeps its link through a save
+    path = tmp_path / "p.axproj.json"
+    p.save(str(path))
+    q = Project.load(str(path))
+    assert q.get_instance("SEQ_LOG").drives == "SEQ_UART" and q.get_instance("SEQ_TOP").drives == "SEQ_GPIO"
+    assert [m.name for m in A.xbar_masters(q, q.get_instance("SEQ_GPIO"))] == ["SEQ_GPIO", "SEQ_TOP"]
+    assert A.has_xbar(q, q.get_instance("SEQ_GPIO"))       # two masters need an interconnect
+    # holding slaves and driving at once is an error
+    seq = q.get_instance("SEQ_LOG")
+    from axil_studio.core.model import IPInstance
+    seq.children.append(IPInstance("X0", "", 0, span=0x100))
+    assert any("cannot hold slaves" in e for e in A.validate(q))
+
+
+def test_tree_of_a_driving_sequencer(qapp, no_dialogs):
+    """The tree: the driven subsystem names its other master (↗ also drives this); the sequencer
+    opens the shared interconnect with the subsystem's slaves greyed; rows open and close."""
+    from PySide6.QtCore import Qt
+    from axil_studio import hub
+    from axil_studio.project import ProjectContext
+    from axil_studio.tools.system_builder import JOIN, KNOT, REF
+    U = Qt.ItemDataRole.UserRole
+    ctx = ProjectContext(qapp)
+    ctx.project = p = Project.load(RS485)
+    _with_driver(p)
+    page = hub.ToolWindow(ctx, "system", owned=False).page
+    page.sync()
+    items = {}
+
+    def walk(it):
+        items.setdefault(it.data(0, U), []).append(it)
+        for k in range(it.childCount()):
+            walk(it.child(k))
+    walk(page.tree.topLevelItem(0))
+    uart = next(i for i in items[("inst", "SEQ_UART")] if not i.data(0, REF))
+    kids = [uart.child(k) for k in range(uart.childCount())]
+    assert [k.data(0, U) for k in kids] == [("inst", "SEQ_LOG"), ("conn", "SEQ_UART"), ("inst", "UART1"), ("inst", "UART2")]
+    assert kids[0].data(0, REF) == "bridge" and kids[0].data(0, JOIN) and kids[0].text(2) == "also drives this"
+    assert "M" not in kids[0].text(2) and kids[1].text(0).strip() == "axil_xbar_SEQ_UART · 2×2"
+    log = next(i for i in items[("inst", "SEQ_LOG")] if not i.data(0, REF))
+    rows = [log.child(k) for k in range(log.childCount())]
+    assert [r.data(0, U) for r in rows] == [("inst", "SEQ_UART"), ("conn", "SEQ_UART"), ("inst", "UART1"), ("inst", "UART2")]
+    assert rows[1].data(0, KNOT) == ("SEQ_UART", True) and rows[1].text(2) == "shared ↗"
+    assert rows[2].data(0, REF) == "dim" and rows[3].data(0, REF) == "dim"
+    # a click on a "↗" row selects the block it names, on its own row
+    page.tree.setCurrentItem(rows[0])
+    cur = page.tree.currentItem()                          # (the tree was filled again)
+    assert page.node == ("inst", "SEQ_UART") and cur.text(0) == "SEQ_UART" and not cur.data(0, REF)
+    # the inspector: what it drives, and the Drives choice
+    page.select_node(("inst", "SEQ_LOG"))
+    assert "MASTER1 of axil_xbar_SEQ_UART" in page.br_conn.text()
+    assert page.br_drives_row.isVisibleTo(page) and page.br_drives.currentData() == "SEQ_UART"
+    page.br_drives.setCurrentIndex(page.br_drives.findData(""))
+    page._set_drives(0)
+    assert p.get_instance("SEQ_LOG").drives == ""
+    # open / close keeps across a refill
+    main = page.tree.topLevelItem(0).child(1)
+    assert main.data(0, U) == ("inst", "SEQ_MAIN") and page.tree._opens(main)
+    page.tree.toggle(main)
+    page.sync()
+    main = page.tree.topLevelItem(0).child(1)
+    assert not main.isExpanded()
+    # a click on empty space shows the project
+    page.tree.emptyClicked.emit()
+    assert page.node == ("proj",) and page.inspector.currentIndex() == 2
+
+
+def test_rename_and_remove_follow_the_driven_subsystem(qapp, no_dialogs, monkeypatch):
+    from axil_studio import hub, ui
+    from axil_studio.project import ProjectContext
+    ctx = ProjectContext(qapp)
+    ctx.project = p = Project.load(RS485)
+    seq = _with_driver(p)
+    page = hub.ToolWindow(ctx, "system", owned=False).page
+    am = page.am
+    assert am._rename(p.get_instance("SEQ_UART"), "SEQ_U2")
+    assert seq.drives == "SEQ_U2"
+    monkeypatch.setattr(ui, "confirm", lambda *a, **k: True)
+    am.delete_slave(p.get_instance("SEQ_U2"))
+    assert seq.drives == ""
+
+
+def test_add_a_driving_sequencer(qapp, no_dialogs, monkeypatch):
+    from PySide6.QtWidgets import QInputDialog
+    from axil_studio import hub
+    from axil_studio.project import ProjectContext
+    ctx = ProjectContext(qapp)
+    ctx.project = p = Project.load(RS485)
+    page = hub.ToolWindow(ctx, "system", owned=False).page
+    page.select_node(("inst", "SEQ_MAIN"))
+    seen = {}
+
+    def pick(_parent, _title, _label, items, *_a):
+        seen["items"] = list(items)
+        return "SEQ_UART", True
+    monkeypatch.setattr(QInputDialog, "getItem", pick)
+    page.add_driver()
+    assert seen["items"] == ["SEQ_GPIO", "SEQ_UART"]
+    seq = p.get_instance(page.node[1])
+    assert seq.sequencer and seq.drives == "SEQ_UART" and p.parent_of(seq).name == "SEQ_MAIN"
+    assert A.validate(p) == []

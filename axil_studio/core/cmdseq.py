@@ -157,11 +157,20 @@ def instance_template(inst, project=None):
     s = settings(inst)
     n = inst.name
     xb = inst.xbar_module
+    if inst.drives:
+        from . import addrmap
+        t = addrmap.driven(project, inst) if project is not None else None
+        k = next((i for i, m in enumerate(addrmap.xbar_masters(project, t)) if m.name == n), 1) if t else 1
+        tx = t.xbar_module if t is not None else f"axil_xbar_{inst.drives}"
+        m_text = f"MASTER{k} of {tx} (drives {inst.drives})."
+    elif _has_xbar(project, inst):
+        m_text = f"MASTER0 of {xb}."
+    else:
+        m_text = "the subsystem's only slave (no interconnect)."
     lines = [
         f"// cmd_seq of subsystem {n}: window {hex32(inst.base)}, own registers {hex32(inst.base)} - "
         f"{hex32(inst.base + OWN_WINDOW - 1)}",
-        f"// S_AXI_*: the {n} port of the upper interconnect; M_AXI_*: "
-        + (f"MASTER0 of {xb}." if _has_xbar(project, inst) else "the subsystem's only slave (no interconnect)."),
+        f"// S_AXI_*: the {n} port of the upper interconnect; M_AXI_*: " + m_text,
         f"// Files: hdl/cmd_seq/rtl/cmd_seq.v, cmd_seq_core.v (HDL Designer: {pk_name(inst)}.v, its",
         "// settings built in). This is a template to paste into a module, not a file to compile.",
         "cmd_seq #(",

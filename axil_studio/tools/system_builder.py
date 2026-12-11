@@ -23,8 +23,8 @@ Other tools still ask for "addrmap" or "interconnect": both open this one.
 
 from PySide6.QtCore import QPoint, QPointF, QRectF, QSize, Qt, Signal
 from PySide6.QtGui import QAction, QColor, QFont, QIcon, QPainter, QPainterPath, QPen, QPixmap
-from PySide6.QtWidgets import (QButtonGroup, QFormLayout, QFrame, QHBoxLayout, QHeaderView, QLineEdit, QMenu,
-                               QPushButton, QScrollArea, QSplitter, QStackedWidget, QStyledItemDelegate, QTabBar, QTreeWidget,
+from PySide6.QtWidgets import (QButtonGroup, QComboBox, QFormLayout, QInputDialog, QMessageBox, QFrame, QHBoxLayout, QHeaderView, QLineEdit, QMenu,
+                               QPushButton, QScrollArea, QSplitter, QStackedWidget, QStyle, QStyledItemDelegate, QTabBar, QTreeWidget,
                                QToolTip, QTreeWidgetItem, QVBoxLayout, QWidget)
 
 from axil_studio import icons, theme, ui
@@ -84,8 +84,8 @@ def role_of(inst):
     return "bridge" if inst.bridge else "ext" if inst.external else "ip"
 
 
-def dot(role, size=10):
-    """A small square in a block role's colour (the same as in the diagram)."""
+def dot(role, size=10, alpha=1.0):
+    """A small square in a block role's colour (the same as in the diagram); paler with alpha < 1."""
     t = theme.manager().tokens
     _, border, _ = theme.block_colors(role, t)
     pm = QPixmap(size * 2, size * 2)
@@ -94,15 +94,27 @@ def dot(role, size=10):
     p = QPainter(pm)
     p.setRenderHint(QPainter.RenderHint.Antialiasing)
     p.setPen(Qt.PenStyle.NoPen)
-    p.setBrush(QColor(border))
+    c = QColor(border)
+    c.setAlphaF(alpha)
+    p.setBrush(c)
     p.drawRoundedRect(QRectF(0.5, 0.5, size - 1, size - 1), 2.5, 2.5)
     p.end()
+    return QIcon(pm)
+
+
+def blank(size=10):
+    """No mark: the row paints its own (keeps the text where the other rows have it)."""
+    pm = QPixmap(size * 2, size * 2)
+    pm.setDevicePixelRatio(2)
+    pm.fill(Qt.GlobalColor.transparent)
     return QIcon(pm)
 
 
 CONN = Qt.ItemDataRole.UserRole + 1      # on the block that drives a connection: (bridge name, has a crossbar)
 KNOT = Qt.ItemDataRole.UserRole + 2      # on a connection's own row (several masters): (bridge name, has a crossbar)
 JOIN = Qt.ItemDataRole.UserRole + 3      # on a master that joins the connection of the block above it
+REF = Qt.ItemDataRole.UserRole + 4       # on a row that repeats a block shown elsewhere (another master, a shared slave)
+CHEV = 18                                # room left of a row's icon for its open / close arrow
 
 
 class _JoinDelegate(QStyledItemDelegate):
@@ -110,8 +122,15 @@ class _JoinDelegate(QStyledItemDelegate):
     line with that block: the masters of a connection stand in one column."""
 
     def paint(self, painter, option, index):
-        if index.column() == 0 and index.data(JOIN):
-            option.rect = option.rect.adjusted(-self.parent().indentation(), 0, 0, 0)
+        if index.column() == 0:
+            dx = CHEV - (self.parent().indentation() if index.data(JOIN) else 0)
+            r = option.rect
+            state = option.state
+            if dx > 0 and state & (QStyle.StateFlag.State_Selected | QStyle.StateFlag.State_MouseOver):
+                t = theme.manager().tokens            # the room for the arrow takes the row's colour too
+                painter.fillRect(r.adjusted(0, 0, dx - r.width(), 0),
+                                 QColor(t["selection"] if state & QStyle.StateFlag.State_Selected else t["hover"]))
+            option.rect = r.adjusted(dx, 0, 0, 0)
         super().paint(painter, option, index)
 
 
@@ -124,12 +143,14 @@ class SystemTree(QTreeWidget):
     and merge into the first one's line; the slaves fan out below it."""
 
     linkClicked = Signal(str, QPoint)
-    ICON_X = 11                           # icon centre from the left of the cell
+    emptyClicked = Signal()
+    ICON_X = 11 + CHEV                    # icon centre from the left of the cell
     LINE_DX = 11                          # a block's own line runs this far right of its icon centre
 
     def __init__(self):
         super().__init__()
         self.link_sel = None
+        self.collapsed = set()            # NODEs of the rows closed with their arrow
         self.setRootIsDecorated(False)
         self.setExpandsOnDoubleClick(False)
         self.setMouseTracking(True)
@@ -150,6 +171,11 @@ class SystemTree(QTreeWidget):
         if owner is None or owner.data(0, CONN) is None:
             return QColor(theme.mix(t["border"], t["muted"], 0.35))
         return QColor(theme.block_colors("xbar", t)[1] if owner.data(0, CONN)[1] else t["success"])
+
+    @staticmethod
+    def _opens(it):
+        """True when a row has an arrow: a master or a bridge with rows under it."""
+        return it.childCount() > 0 and not it.data(0, JOIN) and it.data(0, KNOT) is None
 
     @staticmethod
     def _shown(it):
@@ -208,7 +234,7 @@ class SystemTree(QTreeWidget):
             path = QPainterPath(QPointF(px, R.top()))
             path.lineTo(px, cy - 5)
             path.quadTo(px, cy, px + 5, cy)
-            path.lineTo(self._c(it) - 6, cy)
+            path.lineTo(self._c(it) - (19 if self._opens(it) else 6), cy)
             p.drawPath(path)
         n, q = it, parent                 # lines of the ancestors that run on past this row
         while q is not None:
@@ -220,15 +246,26 @@ class SystemTree(QTreeWidget):
                 p.drawLine(QPointF(qx, y0), QPointF(qx, R.bottom() + 1))
             n, q = q, q.parent()
         if self._shown(it) and it.isExpanded() and not it.data(0, KNOT):   # it drives the rows below
-            pen(it)
-            if parent is None:            # the project: down from under its icon
-                p.drawLine(QPointF(x, cy + 9), QPointF(x, R.bottom() + 1))
-            else:                         # a block: out of its icon's right side, then down
-                path = QPainterPath(QPointF(self._c(it) + 5, cy))
-                path.lineTo(x - 4, cy)
-                path.quadTo(x, cy, x, cy + 4)
-                path.lineTo(x, R.bottom() + 1)
-                p.drawPath(path)
+            pen(it)                       # out of its icon's right side, then down
+            path = QPainterPath(QPointF(self._c(it) + 5, cy))
+            path.lineTo(x - 4, cy)
+            path.quadTo(x, cy, x, cy + 4)
+            path.lineTo(x, R.bottom() + 1)
+            p.drawPath(path)
+        if self._opens(it):               # the open / close arrow left of the icon
+            ax = self._c(it) - 12
+            p.setPen(QPen(QColor(t["muted"]), 1.4))
+            if it.isExpanded():
+                p.drawLine(QPointF(ax - 3, cy - 1.5), QPointF(ax, cy + 1.5))
+                p.drawLine(QPointF(ax, cy + 1.5), QPointF(ax + 3, cy - 1.5))
+            else:
+                p.drawLine(QPointF(ax - 1.5, cy - 3), QPointF(ax + 1.5, cy))
+                p.drawLine(QPointF(ax + 1.5, cy), QPointF(ax - 1.5, cy + 3))
+        if it.data(0, REF) in ("bridge", "master"):   # another master of the connection: a hollow mark
+            c = QPointF(self._c(it), cy)
+            p.setPen(QPen(QColor(theme.block_colors(it.data(0, REF), t)[1]), 1.6))
+            p.setBrush(QColor(t["surface"]))
+            p.drawRoundedRect(QRectF(c.x() - 5.5, c.y() - 5.5, 11, 11), 2.5, 2.5)
         for c, name, xbar in self._knots():
             if R.adjusted(0, -9, 0, 9).contains(c):
                 self._knot(p, t, c, name, xbar)
@@ -260,11 +297,30 @@ class SystemTree(QTreeWidget):
         return None
 
     def mousePressEvent(self, ev):
-        k = self._knot_at(ev.position().toPoint())
+        pos = ev.position().toPoint()
+        k = self._knot_at(pos)
         if k is not None and ev.button() == Qt.MouseButton.LeftButton:
             self.linkClicked.emit(k[0], ev.globalPosition().toPoint())
             return
+        it = self.itemAt(pos)
+        if it is not None and self._opens(it) and abs(pos.x() - (self._c(it) - 12)) <= 8 \
+                and ev.button() == Qt.MouseButton.LeftButton:
+            self.toggle(it)
+            return
+        if it is None and ev.button() == Qt.MouseButton.LeftButton:
+            self.emptyClicked.emit()
+            return
         super().mousePressEvent(ev)
+
+    def toggle(self, it):
+        """Open or close a master's or a bridge's rows (kept when the tree is filled again)."""
+        it.setExpanded(not it.isExpanded())
+        node = it.data(0, NODE)
+        if it.isExpanded():
+            self.collapsed.discard(node)
+        else:
+            self.collapsed.add(node)
+        self.viewport().update()
 
     def mouseMoveEvent(self, ev):
         k = self._knot_at(ev.position().toPoint())
@@ -281,11 +337,12 @@ class SystemTree(QTreeWidget):
 class RoleLegend(QWidget):
     """One swatch per block role, in the diagram's colours."""
 
-    ROLES = (("master", tr("Master")), ("bridge", tr("Bridge")), ("ip", tr("Slave IP")),
+    ROLES = (("master", tr("Master")), ("bridge", tr("Sequencer / bridge")), ("ip", tr("Slave IP")),
              ("ext", tr("External slave")), ("xbar", tr("Interconnect")))
+    REF_TEXT = tr("Another master of the same interconnect")
 
     def sizeHint(self):
-        return QSize(220, 22 * ((len(self.ROLES) + 1) // 2) + 4)
+        return QSize(220, 22 * ((len(self.ROLES) + 1) // 2 + 1) + 4)
 
     def paintEvent(self, _):
         t = theme.manager().tokens
@@ -300,6 +357,11 @@ class RoleLegend(QWidget):
             p.drawRoundedRect(QRectF(x + 1, y + 3, 16, 12), 3, 3)
             p.setPen(QColor(t["text"]))
             p.drawText(QRectF(x + 24, y, col_w - 26, 18), Qt.AlignmentFlag.AlignVCenter, text)
+        y = ((len(self.ROLES) + 1) // 2) * 22 + 4            # the "↗" rows of the tree
+        p.setPen(QColor(t["muted"]))
+        p.drawText(QRectF(1, y, 16, 18), Qt.AlignmentFlag.AlignCenter, "↗")
+        p.setPen(QColor(t["text"]))
+        p.drawText(QRectF(24, y, self.width() - 26, 18), Qt.AlignmentFlag.AlignVCenter, self.REF_TEXT)
 
 
 class SystemBuilderPage(ToolPage):
@@ -352,7 +414,7 @@ class SystemBuilderPage(ToolPage):
         split.setStretchFactor(0, 0)
         split.setStretchFactor(1, 1)
         split.setStretchFactor(2, 0)
-        split.setSizes([360, 720, 400])
+        split.setSizes([420, 680, 380])
         self.body.addWidget(split, 1)
 
         self.issues = ui.IssueList(tr("No errors"))
@@ -386,7 +448,7 @@ class SystemBuilderPage(ToolPage):
         self.tree.setObjectName("SystemTree")
         self.tree.setHeaderHidden(True)
         self.tree.setColumnCount(3)
-        self.tree.setIndentation(28)
+        self.tree.setIndentation(34)
         self.tree.setUniformRowHeights(True)
         h = self.tree.header()
         h.setStretchLastSection(False)
@@ -397,13 +459,14 @@ class SystemBuilderPage(ToolPage):
         self.tree.itemDoubleClicked.connect(self._tree_activated)
         self.tree.itemClicked.connect(self._tree_clicked)
         self.tree.linkClicked.connect(self.link_menu)
+        self.tree.emptyClicked.connect(lambda: self.select_node(("proj",), "tree"))
         self.tree.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.tree.customContextMenuRequested.connect(self._tree_menu)
         left.lay.addWidget(self.tree, 1)
         left.lay.addWidget(ui.Divider())
         self.legend = RoleLegend()
         left.lay.addWidget(self.legend)
-        left.setMinimumWidth(345)
+        left.setMinimumWidth(380)
         return left
 
     def _build_centre(self):
@@ -579,6 +642,16 @@ class SystemBuilderPage(ToolPage):
         self.br_own = ui.button("", "interconnect", "ghost", self._select_own_conn,
                                 tr("The connection this bridge drives: type, masters and slaves"))
         rl.addWidget(self.br_own, 0, Qt.AlignmentFlag.AlignLeft)
+        self.br_drives_row = QWidget()
+        dl = QFormLayout(self.br_drives_row)
+        dl.setContentsMargins(0, 4, 0, 0)
+        dl.setHorizontalSpacing(12)
+        self.br_drives = QComboBox()
+        self.br_drives.setToolTip(tr("A command sequencer drives its own subsystem, or, holding no slaves, another "
+                                     "subsystem's interconnect as one more master of it (a subsystem beside it or below it)"))
+        self.br_drives.activated.connect(self._set_drives)
+        dl.addRow(tr("Drives"), self.br_drives)
+        rl.addWidget(self.br_drives_row)
         rl.addWidget(ui.Divider())
         rl.addWidget(ui.label(tr("OPEN IN"), "section"))
         self.br_hdl = ui.button(tr("HDL Generator"), "generator", "ghost", self._open_hdl,
@@ -654,9 +727,50 @@ class SystemBuilderPage(ToolPage):
         m.addAction(tr("Slave from IP Library…") + where, am.add_ip)
         m.addAction(tr("External slave…") + where, am.add_external)
         m.addAction(tr("Bridge (subsystem)…") + where, am.add_bridge)
+        m.addAction(tr("Command sequencer that drives a subsystem…") + where, self.add_driver)
         if with_master:
             m.addSeparator()
             m.addAction(tr("Master") + where, self.ic.add_master)
+
+    def add_driver(self):
+        """A command sequencer with no slaves of its own, on the selected bus, that is one more master
+        of a subsystem's interconnect (a subsystem beside it or below it)."""
+        proj = self.proj
+        bus = self._bus()
+        if bus is not None and bus.drives:
+            bus = proj.parent_of(bus)
+        seq = A.IPInstance(A.unique_name(proj, "SEQ"), bridge=True, kind="cmd_seq",
+                           xbar={"module": "", "masters": []})
+        proj.level(bus).append(seq)
+        targets = [b.name for b in A.drive_targets(proj, seq)]
+        proj.level(bus).remove(seq)
+        if not targets:
+            QMessageBox.information(self, self.title, tr("There is no subsystem here for a sequencer to drive: it drives a "
+                                                         "subsystem beside it or below it. Add a subsystem first."))
+            return
+        name, ok = QInputDialog.getItem(self, tr("Command sequencer"), tr("{0} drives:").format(seq.name), targets, 0, False)
+        if not ok:
+            return
+        seq.drives = name
+
+        def apply():
+            proj.level(bus).append(seq)
+            from axil_studio.core import cmdseq
+            seq.self_window = cmdseq.OWN_WINDOW
+        if self.am._guarded(apply, seq.name) is not False:
+            self.select_node(("inst", seq.name))
+
+    def _set_drives(self, _k):
+        inst = self._inst()
+        if inst is None or not inst.sequencer:
+            return
+        name = self.br_drives.currentData() or ""
+        if name == inst.drives:
+            return
+
+        def apply():
+            inst.drives = name
+        self.am._guarded(apply, inst.name)
 
     def _tree_menu(self, pos):
         it = self.tree.itemAt(pos)
@@ -666,7 +780,7 @@ class SystemBuilderPage(ToolPage):
         conn = it.data(0, CONN) if it is not None else None
         if node[0] == "master":
             i = node[2]
-            fixed = 0 if not node[1] else 1
+            fixed = self.ic._fixed()
             m = QMenu(self)
             m.addAction(tr("Rename master"), lambda: self.ic.rename_master(i)).setEnabled(i >= fixed)
             m.addAction(tr("Delete master"), lambda: self.ic.delete_master(i)).setEnabled(i >= fixed)
@@ -742,7 +856,8 @@ class SystemBuilderPage(ToolPage):
     def _select_own_conn(self):
         inst = self._inst()
         if inst is not None and inst.bridge:
-            self.select_node(("conn", inst.name))
+            target = A.driven(self.proj, inst) if not inst.children else None
+            self.select_node(("conn", (target or inst).name))
 
     def select_node(self, node, source=None):
         if self._syncing:
@@ -862,9 +977,12 @@ class SystemBuilderPage(ToolPage):
         return f"{ms[0].name if ms else '—'} → {items[0].name if items else '—'}"
 
     def _fill_tree(self):
-        """The project and its blocks: every block hangs from the block that drives it (the main
-        bus's slaves from its first master, a bridge's slaves from the bridge); the connection
-        between them is the coloured line and its knot, not a row of its own."""
+        """Every master opens the tree it drives: the main bus's first master at the top (the other
+        top masters join its line), each bridge under the block that drives it with its slaves under
+        it; the connection between them is the coloured line and its knot, not a row of its own.
+        A connection with more masters names the others under the block that drives it (↗, "also
+        drives this"); a command sequencer that drives another subsystem's interconnect opens that
+        interconnect, with its slaves greyed (they are shown in their own place too)."""
         proj = self.proj
         t = theme.manager().tokens
         mono = theme.mono_font()
@@ -872,19 +990,18 @@ class SystemBuilderPage(ToolPage):
         self.tree.blockSignals(True)
         self.tree.clear()
         found = {}
+        rows = []
 
-        def own(it, bridge):
-            """`it` drives the connection of `bridge` (None = the main bus); the connection gets a
-            row of its own under it, after the other masters and before the slaves."""
-            if not proj.level(bridge):
-                return
+        def knot(it, bridge, shared=False):
+            """The connection of `bridge` (None = the main bus), driven by `it`: a row of its own
+            under it, after the other masters and before the slaves."""
             bus = bridge.name if bridge else ""
             xbar = A.has_xbar(proj, bridge)
             it.setData(0, CONN, (bus, xbar))
             ns = len(proj.level(bridge))
             nm = len(A.xbar_masters(proj, bridge))
             label = f"{A.xbar_module(proj, bridge)} · {nm}×{ns}" if xbar else tr("direct link")
-            k = QTreeWidgetItem([" " + label, "", ""])
+            k = QTreeWidgetItem([" " + label, "", tr("shared ↗") if shared else ""])
             k.setData(0, NODE, ("conn", bus))
             k.setData(0, KNOT, (bus, xbar))
             k.setForeground(0, QColor(theme.block_colors("xbar", t)[2] if xbar else t["ok_t"]))
@@ -893,77 +1010,135 @@ class SystemBuilderPage(ToolPage):
             kf.setPixelSize(11)
             k.setFont(0, kf)
             k.setToolTip(0, (tr("Interconnect") if xbar else tr("Direct link")) + "\n"
+                         + (tr("Shared: {0} is its MASTER0, this sequencer another master").format(bus) + "\n" if shared else "")
                          + tr("Click: change the connection type"))
             it.addChild(k)
-            k.setFirstColumnSpanned(True)
-            found[("conn", bus)] = k
-            found[("knot", bus)] = k
+            rows.append(k)
+            if shared:
+                k.setForeground(2, muted)
+                ff = QFont(self.tree.font())
+                ff.setItalic(True)
+                k.setFont(2, ff)
+            else:
+                k.setFirstColumnSpanned(True)
+                found[("conn", bus)] = k
+                found[("knot", bus)] = k
 
-        def masters(parent, bridge):
-            """The masters of `bridge`'s connection: the first drives it (the bridge itself, or the
-            first top master, under the project); the others hang under it and join its line."""
+        def ref(parent, name, node, role, tip):
+            """Another master of the connection `parent` drives: named, not repeated."""
+            it = QTreeWidgetItem([name + "  ↗", "", tr("also drives this")])
+            it.setIcon(0, blank())
+            it.setData(0, NODE, node)
+            it.setData(0, REF, role)
+            it.setData(0, JOIN, True)
+            ff = QFont(self.tree.font())
+            ff.setItalic(True)
+            it.setFont(0, ff)
+            it.setFont(2, ff)
+            it.setForeground(0, muted)
+            it.setForeground(2, muted)
+            it.setToolTip(0, tip)
+            parent.addChild(it)
+            rows.append(it)
+            if node[0] == "master":
+                found.setdefault(node, it)
+            return it
+
+        def others(parent, bridge, skip=None):
+            """The masters of `bridge`'s interconnect after the one that drives it in this tree."""
             ms = A.xbar_masters(proj, bridge)
-            bus = bridge.name if bridge else ""
-            first = None
-            for i in range(0 if bridge is None else 1, len(ms)):
-                it = QTreeWidgetItem([ms[i].name, "", f"M{i}"])
-                it.setIcon(0, dot("master"))
-                it.setData(0, NODE, ("master", bus, i))
-                it.setForeground(2, muted)
-                it.setFont(2, mono)
-                if first is None and bridge is None:
-                    it.setToolTip(0, tr("Master"))
-                    parent.addChild(it)
-                    first = it
+            drivers = A.drivers_of(proj, bridge)
+            for i, m in enumerate(ms):
+                if m.name == (skip.name if skip is not None else bridge.name):
+                    continue
+                inst = proj.get_instance(m.name) if i <= len(drivers) else None
+                if inst is not None:
+                    ref(parent, m.name, ("inst", m.name), "bridge",
+                        tr("{0}: command sequencer, also a master of this interconnect (MASTER{1})").format(m.name, i)
+                        + "\n" + tr("Click: select it"))
                 else:
-                    it.setToolTip(0, tr("Master") + "\n" + tr("Shares the connection of {0}").format(
-                        (first or parent).text(0)))
-                    it.setData(0, JOIN, True)
-                    (first or parent).addChild(it)
-                it.setExpanded(True)
-                found[("master", bus, i)] = it
-            return first
+                    ref(parent, m.name, ("master", bridge.name, i), "master",
+                        tr("{0}: extra master of this interconnect (MASTER{1})").format(m.name, i))
+
+        def block(parent, inst, dim=False):
+            it = QTreeWidgetItem([inst.name, "", hex32(inst.base)])
+            it.setIcon(0, dot(role_of(inst)))
+            it.setData(0, NODE, ("inst", inst.name))
+            it.setFont(2, mono)
+            it.setForeground(2, muted)
+            parent.addChild(it)
+            rows.append(it)
+            if dim:
+                it.setData(0, REF, "dim")
+                it.setIcon(0, dot(role_of(inst), alpha=0.45))
+                pale = QColor(theme.mix(t["muted"], t["surface"], 0.3))
+                it.setForeground(0, pale)
+                it.setForeground(2, pale)
+                it.setToolTip(0, tr("{0}: a slave of the shared interconnect (shown in its own place too)").format(inst.name))
+            return it
 
         def level(parent, bridge):
             """The slaves of `bridge`'s connection, under `parent` (the block that drives it)."""
             for inst in proj.level(bridge):
-                it = QTreeWidgetItem([inst.name, "", hex32(inst.base)])
-                it.setIcon(0, dot(role_of(inst)))
-                it.setData(0, NODE, ("inst", inst.name))
-                it.setFont(2, mono)
-                it.setForeground(2, muted)
-                parent.addChild(it)
+                it = block(parent, inst)
                 found[("inst", inst.name)] = it
                 if inst.bridge:
                     f = it.font(0)
                     f.setBold(True)
                     it.setFont(0, f)
-                    it.setToolTip(0, (tr("Bridge · Command Sequencer") if inst.sequencer else tr("Bridge"))
-                                  + "\n" + tr("A slave on the connection above, the master of its own"))
-                    masters(it, inst)
-                    own(it, inst)
-                    level(it, inst)
-                it.setExpanded(True)
+                    target = A.driven(proj, inst)
+                    if inst.sequencer and inst.drives:
+                        tip = tr("Command sequencer · drives {0}").format(inst.drives) + "\n" + \
+                            tr("A slave on the connection above, another master of {0}'s interconnect").format(inst.drives)
+                    else:
+                        tip = (tr("Command sequencer") if inst.sequencer else tr("Bridge")) + "\n" + \
+                            tr("A slave on the connection above, the master of its own")
+                    it.setToolTip(0, tip)
+                    if target is not None and not inst.children:
+                        others(it, target, inst)
+                        knot(it, target, True)
+                        for c in target.children:
+                            block(it, c, True)
+                    else:
+                        others(it, inst)
+                        if inst.children:
+                            knot(it, inst)
+                        level(it, inst)
+                it.setExpanded(it.data(0, NODE) not in self.tree.collapsed)
 
-        top = QTreeWidgetItem([proj.name or tr("Project"), "", ""])
+        tops = A.xbar_masters(proj, None)
+        top = QTreeWidgetItem([tops[0].name if tops else tr("Master"), "", ""])
+        top.setIcon(0, dot("master"))
+        top.setData(0, NODE, ("master", "", 0))
         f = top.font(0)
         f.setBold(True)
         top.setFont(0, f)
-        top.setIcon(0, QIcon(icons.pixmap("folder", 15, t["text"])))
-        top.setData(0, NODE, ("proj",))
+        top.setToolTip(0, tr("Master of the main bus"))
         self.tree.addTopLevelItem(top)
-        top.setFirstColumnSpanned(True)
-        found[("proj",)] = top
-        driver = masters(top, None) or top
-        own(driver, None)
-        level(driver, None)
-        top.setExpanded(True)
-        for it in found.values():
-            if not isinstance(it, QTreeWidgetItem):
-                continue
+        rows.append(top)
+        found[("master", "", 0)] = top
+        for i in range(1, len(tops)):
+            it = QTreeWidgetItem([tops[i].name, "", ""])
+            it.setIcon(0, dot("master"))
+            it.setData(0, NODE, ("master", "", i))
+            it.setData(0, JOIN, True)
+            it.setToolTip(0, tr("Master") + "\n" + tr("Shares the connection of {0}").format(top.text(0)))
+            top.addChild(it)
+            rows.append(it)
+            found[("master", "", i)] = it
+        if proj.level(None):
+            knot(top, None)
+        level(top, None)
+        top.setExpanded(top.data(0, NODE) not in self.tree.collapsed)
+        for it in rows:
             it.setSizeHint(0, QSize(0, 30))
         self.tree.link_sel = self.node[1] if self.node[0] == "conn" else None
-        self.tree.setCurrentItem(found.get(self.node) or top)
+        cur = found.get(self.node)
+        if cur is not None:
+            self.tree.setCurrentItem(cur)
+        else:
+            self.tree.setCurrentItem(None)
+            self.tree.clearSelection()
         self.tree.blockSignals(False)
         self._filter(self.search.text())
         self.tree.viewport().update()
@@ -1038,12 +1213,33 @@ class SystemBuilderPage(ToolPage):
             size_text(w), len(inst.children)))
         self.br_addr.setText(f"{hex32(inst.base)} – {hex32(inst.base + w - 1)}  ·  {size_text(w)}"
                              + (tr("\nown window {0}").format(size_text(inst.self_window)) if inst.self_window else ""))
-        own = self.conn_name(inst) if inst.children else ""
-        self.br_conn.setText(tr("Slave side: {0}").format(self._upper(inst)) + "\n"
-                             + (tr("Master side: drives {0}").format(own) if own else tr("Master side: nothing behind it yet")))
+        target = A.driven(proj, inst)
+        own = self.conn_name(inst) if inst.children else self.conn_name(target) if target is not None else ""
+        if target is not None and not inst.children:
+            k = next((i for i, m in enumerate(A.xbar_masters(proj, target)) if m.name == inst.name), 0)
+            side = tr("Master side: MASTER{0} of {1}, shared with {2}").format(k, own, target.name)
+            self.br_sub.setText(tr("Command sequencer · drives the subsystem {0}").format(target.name))
+        elif own:
+            side = tr("Master side: drives {0}").format(own)
+        else:
+            side = tr("Master side: nothing behind it yet")
+        self.br_conn.setText(tr("Slave side: {0}").format(self._upper(inst)) + "\n" + side)
         self.br_own.setText(tr("Show {0}").format(own) if own else "")
         self.br_own.setVisible(bool(own))
         self.br_hdl.setEnabled(inst.sequencer)
+        self.br_drives_row.setVisible(inst.sequencer)
+        if inst.sequencer:
+            cb = self.br_drives
+            cb.blockSignals(True)
+            cb.clear()
+            cb.addItem(tr("its own subsystem"), "")
+            for b in A.drive_targets(proj, inst) if not inst.children else []:
+                cb.addItem(b.name, b.name)
+            if inst.drives and cb.findData(inst.drives) < 0:
+                cb.addItem(inst.drives + "  ⚠", inst.drives)
+            cb.setCurrentIndex(max(0, cb.findData(inst.drives)))
+            cb.setEnabled(not inst.children)
+            cb.blockSignals(False)
 
     def _show_slave(self, inst):
         proj = self.proj

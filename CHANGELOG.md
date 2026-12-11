@@ -11,6 +11,21 @@ Geliştirme aşamaları: **early-alpha → alpha → beta → release**. AXIL St
 - Her sürüm için bu dosyaya bir bölüm eklenir ve `early-alpha-<hub sürümü>` etiketi atılır.
 - early-alpha boyunca eski dosya biçimleriyle geriye dönük uyumluluk yoktur; alpha'dan itibaren sağlanır.
 
+## early-alpha 0.1.71 — Alt sistem ve sıralayıcı ayrıldı, master'lar ağacın kökünde
+- **Model**: komut sıralayıcı artık bir alt sistemden ayrı da durabilir. İçinde slave olmayan bir sıralayıcı
+  `drives` ile başka bir alt sistemin interconnect'ine bir master daha olarak bağlanır (sağ panelde **Drives**,
+  *Ekle → Bir alt sistemi süren komut sıralayıcı…*). Port sırası: MASTER0 alt sistem, sonra onu süren sıralayıcılar,
+  sonra ek master'lar. Ad değişince bağ izlenir, alt sistem silinince bağ kalkar; `_inst.v` şablonu
+  `M_AXI_*: MASTER1 of axil_xbar_SEQ_UART` yazar.
+- **Kural (döngü yok)**: sıralayıcı yalnızca bulunduğu bus'taki kardeş alt sistemi ya da onun altındakileri sürer;
+  kendisini, içinde durduğu alt sistemi ya da üstündekileri süremez. İhlal, hedefin olmaması ve hem sürüp hem slave
+  tutmak doğrulamada hata verir.
+- **Sistem ağacı**: proje satırı yok, ana bus'ın master'ı kökte. Master ve bridge satırlarında açma / kapama oku.
+  Başka yerde duran master'lar italik `↗` satırı ve *also drives this* ile anılır (M0 / M1 yok). Süren sıralayıcı
+  paylaşılan interconnect'i (`paylaşılan ↗`) ve hedefin slave'lerini soluk gösterir. Açıklamaya
+  "Aynı interconnect'in başka bir master'ı" eklendi; boş yere tıklamak proje ayarlarını açar.
+- **Diyagram**: süren sıralayıcı paylaşılan interconnect'in master'ları arasında `SEQ_LOG ↗` olarak durur.
+
 ## early-alpha 0.1.70 — Master'lar sağdan, slave'ler soldan
 - Ağaç çizgileri ikonların içinden geçmez: bir bağlantının çizgisi master'ların **sağından** çıkar, düğümün
   ortasından geçer ve slave'lere **soldan** girer. Akış yönü ok gerekmeden okunur.

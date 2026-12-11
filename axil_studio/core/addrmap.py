@@ -151,11 +151,49 @@ def xbar_slaves(project, bridge=None):
 
 def xbar_masters(project, bridge=None):
     """Masters of a level's interconnect: the top's come from the System Builder
-    settings, a bridge's interconnect has the bridge as MASTER0 plus its extra masters."""
+    settings, a bridge's interconnect has the bridge as MASTER0, then the command sequencers that
+    drive it (drivers_of), then its extra masters (names of blocks outside the address map)."""
     if bridge is None:
         ms = (project.interconnect or {}).get("masters") or [{"name": "hexbus"}]
         return [X.XbarMaster(m.get("name", "master")) for m in ms]
-    return [X.XbarMaster(bridge.name)] + [X.XbarMaster(n) for n in bridge.xbar_masters]
+    return ([X.XbarMaster(bridge.name)] + [X.XbarMaster(d.name) for d in drivers_of(project, bridge)]
+            + [X.XbarMaster(n) for n in bridge.xbar_masters])
+
+
+def drivers_of(project, bridge):
+    """The command sequencers whose AXI master is another master of `bridge`'s interconnect
+    (IPInstance.drives), in address map order."""
+    if bridge is None:
+        return []
+    return [b for b in project.bridges() if b.sequencer and b.drives == bridge.name and b is not bridge]
+
+
+def driven(project, seq):
+    """The subsystem a stand-alone command sequencer drives (None: none, or not found)."""
+    if not (seq.sequencer and seq.drives):
+        return None
+    t = project.get_instance(seq.drives)
+    return t if t is not None and t.bridge else None
+
+
+def can_drive(project, seq, target):
+    """True when command sequencer `seq` may be a master of `target`'s interconnect: the target is a
+    subsystem inside the bus `seq` sits on (a sibling or one below it), never `seq` itself, the
+    subsystem it sits in or one above it. So a sequencer only drives downwards and no loop is
+    possible. The target must group slaves (not drive another subsystem itself)."""
+    if not (seq.sequencer and target is not None and target.bridge) or target is seq or target.drives:
+        return False
+    if is_inside(project, target, seq):            # target holds seq: an ancestor
+        return False
+    if seq.children:
+        return False
+    parent = project.parent_of(seq)
+    return parent is None or (target is not parent and is_inside(project, parent, target))
+
+
+def drive_targets(project, seq):
+    """Subsystems `seq` may drive (can_drive), in address map order."""
+    return [b for b in project.bridges() if can_drive(project, seq, b)]
 
 
 def xbar_module(project, bridge=None):
@@ -378,7 +416,14 @@ def validate(project):
                 o = sl[k]
                 if not ((s.base ^ o.base) & s.mask & o.mask):
                     errs.append(tr("{0} overlaps {1}SLAVE{2} ({3})").format(tag, where, k, o.name))
-        if bridge is not None and not items:
+        if bridge is not None and bridge.drives:
+            if items:
+                errs.append(tr("{0}: a sequencer that drives {1} cannot hold slaves of its own").format(bridge.name, bridge.drives))
+            elif driven(project, bridge) is None:
+                errs.append(tr("{0}: drives “{1}”, which is not a subsystem of the project").format(bridge.name, bridge.drives))
+            elif not can_drive(project, bridge, driven(project, bridge)):
+                errs.append(tr("{0}: cannot drive {1}; a sequencer drives only a subsystem beside it or below it").format(bridge.name, bridge.drives))
+        elif bridge is not None and not items:
             errs.append(tr("{0}: the subsystem is empty; add at least one slave to it").format(bridge.name))
         if bridge is not None and bridge.sequencer:
             from . import cmdseq
