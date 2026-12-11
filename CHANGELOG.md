@@ -11,6 +11,13 @@ Geliştirme aşamaları: **early-alpha → alpha → beta → release**. AXIL St
 - Her sürüm için bu dosyaya bir bölüm eklenir ve `early-alpha-<hub sürümü>` etiketi atılır.
 - early-alpha boyunca eski dosya biçimleriyle geriye dönük uyumluluk yoktur; alpha'dan itibaren sağlanır.
 
+## early-alpha 0.1.74 — Çok kanallı bağlantılar tek hat olarak
+- Diyagramın çok kanallı görünümlerinde (AXI Lite, AXI tam, HDL Designer REQ / RSP) her bağlantının kanalları
+  yalnızca iki uçta, okları ve adlarıyla ayrı çizgiler olarak görünür; aradaki yol tek kalın bir hat (bus) olarak
+  gider. Sıralayıcının yönlendirilmiş hattı da böyledir. Tek çizgili görünüm (Master / slave) değişmedi.
+- Bloklar arası boşluk büyüdü: yatayda uçlardaki kanallar için, dikeyde bloklar arasında (çok kanallı
+  görünümde 34 px, tek çizgide 26 px).
+
 ## early-alpha 0.1.73 — Sıralayıcı diyagramda tek blok, bağlantısı tam çizilir
 - **Diyagram**: başka bir alt sistemi süren sıralayıcı artık bir yerde master, bir yerde bridge olarak iki kez
   görünmez. Tek bloktur (adres haritasındaki yerinde) ve M portundan sürdüğü interconnect'teki master portuna

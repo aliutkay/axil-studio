@@ -572,6 +572,46 @@ class BlockDiagram(QWidget):
 
 
 
+FAN, MERGE, BUS_W = 46, 10, 4.5   # a multi-line link: its channels this far from each block, then one bus line
+
+
+def _bundle(cv, t, pts, chans, step, lw, font):
+    """One link along `pts` (horizontal at both ends): with several channels, each channel on its own
+    line (with its arrow and name) for FAN at the master and at the slave end, merged into one bus line
+    between them; with one channel, that line all the way."""
+    n = len(chans)
+    if n == 1:
+        segs = list(zip(pts, pts[1:]))
+        d = chans[0][1]
+        for i, (a, b) in enumerate(segs):
+            arrow = 1 if d > 0 and i == len(segs) - 1 else -1 if d < 0 and i == 0 else 0
+            cv.line(a, b, IN_COLOR if d > 0 else OUT_COLOR, lw, arrow)
+        return
+    p0, pe = pts[0], pts[-1]
+    s0 = QPointF(p0.x() + FAN + MERGE, p0.y())
+    s1 = QPointF(pe.x() - FAN - MERGE, pe.y())
+    bus = theme.mix(IN_COLOR, t["text"], 0.35)
+    way = [s0] + list(pts[1:-1]) + [s1]
+    for a, b in zip(way, way[1:]):
+        cv.line(a, b, bus, BUS_W, 0)
+    fm = QFontMetrics(font)
+    for k, (name, d) in enumerate(chans):
+        o = (k - (n - 1) / 2) * step
+        color = IN_COLOR if d > 0 else OUT_COLOR
+        a, b = QPointF(p0.x(), p0.y() + o), QPointF(p0.x() + FAN, p0.y() + o)
+        cv.line(a, b, color, lw, -1 if d < 0 else 0)
+        cv.line(b, s0, color, lw, 0)
+        c, e = QPointF(pe.x() - FAN, pe.y() + o), QPointF(pe.x(), pe.y() + o)
+        cv.line(s1, c, color, lw, 0)
+        cv.line(c, e, color, lw, 1 if d > 0 else 0)
+        if name:                              # its name on both stubs, past the port badges
+            tw = fm.horizontalAdvance(name) + 4
+            for lab in (QRectF(p0.x() + 22, p0.y() + o - step / 2, tw, step),
+                        QRectF(pe.x() - 22 - tw, pe.y() + o - step / 2, tw, step)):
+                cv.rect(lab, t["diagram_bg"], None, 0, 2)
+                cv.text(lab, name, color, font, Qt.AlignmentFlag.AlignCenter, elide=False)
+
+
 def _offset(pts, o):
     """The polyline `pts` (horizontal and vertical segments) moved sideways by `o`, to the right of
     its direction of travel (down on a segment that runs right): parallel lines never cross."""
@@ -632,6 +672,9 @@ class SystemDiagram(BlockDiagram):
         span = (len(CHANNELS[self.mode]) - 1) * STEP[self.mode] + 16      # the lines of one connection
         self.LEAF_H, self.BRIDGE_H, self.MASTER_H = max(58, span), max(78, span), max(42, span)
         self._half = (len(CHANNELS[self.mode]) - 1) * STEP[self.mode] / 2     # half the lines' spread
+        multi = len(CHANNELS[self.mode]) > 1
+        self.SWIRE = 160 if multi else 84    # room for the channels at both ends and the bus between
+        self.VGAP = 34 if multi else 26
         self.SLOT = max(30, int(2 * self._half) + 14)
         self.spec = project          # "something to draw" for the base class
         try:
@@ -786,7 +829,8 @@ class SystemDiagram(BlockDiagram):
             dr, tr_ = rects.get(name), rects.get(t.name) if t is not None else None
             if dr is None or tr_ is None or xin is None:
                 continue
-            off = 24 + self._half + 10 * (k % 4)   # clear of the block's own M port
+            multi = len(CHANNELS[self.mode]) > 1
+            off = (FAN + MERGE + 18 if multi else 30) + 10 * (k % 4)   # past its channels' stubs
             x0, y0 = dr.right(), dr.center().y()
             pts = [QPointF(x0, y0)]
             ch = self._channels.get(name)
@@ -822,31 +866,15 @@ class SystemDiagram(BlockDiagram):
             x += 22 + w + 16
         chans = CHANNELS[self.mode]
         step = STEP[self.mode]
-        for a, b, y, label, side, _ in self._wires:
-            n = len(chans)
-            for k, (name, d) in enumerate(chans):
-                yy = y + (k - (n - 1) / 2) * step
-                color = IN_COLOR if d > 0 else OUT_COLOR
-                cv.line(QPointF(a, yy), QPointF(b, yy), color, 1.4 if self.mode.startswith("axi") else 2, d)
-                if not name:
-                    continue
-                f = tiny if self.mode.startswith("axi") else small
-                tw = QFontMetrics(f).horizontalAdvance(name) + 6
-                lab = QRectF(a + (b - a) / 2 - tw / 2, yy - step / 2, tw, step)
-                cv.rect(lab, t["diagram_bg"], None, 0, 2)          # the label cuts its line
-                cv.text(lab, name, color, f, Qt.AlignmentFlag.AlignCenter, elide=False)
+        lw = 1.4 if self.mode.startswith("axi") else 2
+        f = tiny if self.mode.startswith("axi") else small
+        for a, b, y, label, side, _ in self._wires:     # every link: its channels at both ends, one bus between
+            _bundle(cv, t, [QPointF(a, y), QPointF(b, y)], chans, step, lw, f)
         for pts, label, lvl, name in self._routes:      # a sequencer to the interconnect it drives:
-            n = len(chans)                               # a gap in the lines it crosses, then its own
-            halo = (n - 1) * step + 8
+            halo = BUS_W + 6 if len(chans) > 1 else 8    # a gap in the lines it crosses, then its own
             for a, b in zip(pts[1:-2], pts[2:-1]):
                 cv.line(a, b, t["diagram_bg"], halo)
-            for k, (cname, d) in enumerate(chans):
-                q = _offset(pts, (k - (n - 1) / 2) * step)
-                color = IN_COLOR if d > 0 else OUT_COLOR
-                segs = list(zip(q, q[1:]))
-                for i, (a, b) in enumerate(segs):   # the arrow where the channel's data arrives
-                    arrow = 1 if d > 0 and i == len(segs) - 1 else -1 if d < 0 and i == 0 else 0
-                    cv.line(a, b, color, 1.4 if self.mode.startswith("axi") else 2, arrow)
+            _bundle(cv, t, pts, chans, step, lw, f)
         self._blocks(cv, t, bold, small)
         for pts, label, lvl, name in self._routes:
             self._badge(cv, t, QPointF(pts[0].x() + 12, pts[0].y()), "M")
