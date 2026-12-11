@@ -11,6 +11,14 @@ Geliştirme aşamaları: **early-alpha → alpha → beta → release**. AXIL St
 - Her sürüm için bu dosyaya bir bölüm eklenir ve `early-alpha-<hub sürümü>` etiketi atılır.
 - early-alpha boyunca eski dosya biçimleriyle geriye dönük uyumluluk yoktur; alpha'dan itibaren sağlanır.
 
+## early-alpha 0.1.75 — Simetrik diyagram yerleşimi
+- Sistem diyagramında her interconnect'in master'larının ortası slave'lerinin ortasıyla aynı hizadadır: bloklar hep
+  üstten dizilmez, her blok kendi alt ağacının ortasında durur (hexbus ana interconnect'in slave'lerinin, bir bridge
+  kendi interconnect'inin slave'lerinin ortasında).
+- Interconnect kutusu master'larının ortasına ortalanır: bridge'den (yeşil blok) çıkan hat kutuya tam ortadan
+  girer; kutu portlarını sarar, üstte ve altta eşit boşluk kalır (eskiden alt ağacın tepesinden aşağı uzuyordu).
+- Direct link'in iki ucu da ortalanınca birlikte kayar, hat düz kalır; sıralayıcı hatları yeni yerlere bağlanır.
+
 ## early-alpha 0.1.74 — Çok kanallı bağlantılar tek hat olarak
 - Diyagramın çok kanallı görünümlerinde (AXI Lite, AXI tam, HDL Designer REQ / RSP) her bağlantının kanalları
   yalnızca iki uçta, okları ve adlarıyla ayrı çizgiler olarak görünür; aradaki yol tek kalın bir hat (bus) olarak

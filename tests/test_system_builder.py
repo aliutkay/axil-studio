@@ -378,3 +378,31 @@ def test_closed_rows_hide_their_knots(qapp, no_dialogs):
     assert {n for _, n, _ in page.tree._knots()} == {"", "SEQ_MAIN", "SEQ_GPIO", "SEQ_UART"}
     page.tree.toggle(main)
     assert {n for _, n, _ in page.tree._knots()} == {""}     # no knot left at the top of the view
+
+
+def test_diagram_is_symmetric(qapp, no_dialogs):
+    """Every interconnect sits on its masters' middle, which is its slaves' middle: the line from the
+    block that drives it meets it halfway, and a bridge sits in the middle of what it drives."""
+    from axil_studio.tools.xbar_diagram import SystemDiagram
+    p = Project.load(RS485)
+    _with_driver(p, None, "SEQ_UART", "SEQ_TOP")
+    for mode in ("simple", "axi"):
+        d = SystemDiagram()
+        d.set_project(p, mode, "", None)
+        assert d.error is None
+        boxes = {x[0]: r for k, r, x in d._items if k == "x"}
+        ms = {}
+        for a, b, y, label, side, _ in d._wires:
+            if side == "m":
+                ms.setdefault(b, []).append(y)
+        for _pts, label, lvl, _n in d._routes:
+            ms.setdefault(_pts[-1].x(), []).append(_pts[-1].y())
+        sl = {}
+        for a, b, y, label, side, _ in d._wires:
+            if side == "s":
+                sl.setdefault(a, []).append(y)
+        for name, r in boxes.items():
+            m, s = ms[r.left()], sl[r.right()]
+            mid = (min(m) + max(m)) / 2
+            assert abs(r.center().y() - mid) < 0.6, (mode, name)
+            assert abs((min(s) + max(s)) / 2 - mid) < 0.6, (mode, name)

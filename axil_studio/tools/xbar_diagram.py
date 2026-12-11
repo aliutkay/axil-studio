@@ -714,7 +714,9 @@ class SystemDiagram(BlockDiagram):
             bad = 0 in A.overlapping(proj, None)
             r0 = mrects[0]
             cy = r0.top() + (r0.height() - (self.BRIDGE_H if inst.bridge else self.LEAF_H)) / 2
-            _, bottom = self._entry(A, inst, s, 0, bad, 0, cy)
+            py, bottom = self._entry(A, inst, s, 0, bad, 0, cy)
+            if py > r0.center().y():             # the slave sits in its subtree's middle: the master too
+                r0.translate(0, py - r0.center().y())
             self._wires.append((r0.right(), self._colx(1), r0.center().y(), "", "d", ""))
         self._route_drivers(A)
         w = self._colx(self._maxdepth + 1) + self.SW + MARGIN
@@ -742,6 +744,7 @@ class SystemDiagram(BlockDiagram):
             if via is None or via is t:
                 continue                         # beside it: no other column to cross
             (before if k < items.index(via) else after).setdefault(via.name, []).append(d.name)
+        mark = self._mark()
         for j, (inst, s) in enumerate(zip(items, sl)):
             for name in before.get(inst.name, []):
                 self._channels[name] = y + self._half + 2
@@ -752,8 +755,33 @@ class SystemDiagram(BlockDiagram):
             for name in after.get(inst.name, []):
                 self._channels[name] = y + self._half + 2
                 y += 2 * self._half + 16
+        # symmetry: the masters' middle in line with the slaves' middle (whichever is higher moves down)
+        mys = [r.center().y() if isinstance(r, QRectF) else r for r in mrects]
+        if ports and mys:
+            dy = (ports[0] + ports[-1]) / 2 - (min(mys) + max(mys)) / 2
+            if dy > 0.5:
+                mrects[:] = [self._move_master(r, dy) for r in mrects]
+            elif dy < -0.5:
+                self._shift(mark, -dy)
+                ports = [py - dy for py in ports]
+                y -= dy
         last = max([y - self.VGAP] + [r.bottom() if isinstance(r, QRectF) else r + 12 for r in mrects]) + 10
-        xr = QRectF(xx, y0, self.XW, max(last - y0, self.XHEAD + 40))
+        mys = [r.center().y() if isinstance(r, QRectF) else r for r in mrects]
+        pys = ports + mys                        # the box hugs its ports: as much room above as below
+        if pys:                                  # centred on its masters' (= its slaves') middle, so the
+            pad = max(self._half, 9) + 16        # line from the block that drives it meets it halfway
+            mid = (min(mys) + max(mys)) / 2 if mys else (min(pys) + max(pys)) / 2
+            half = max(mid - (min(pys) - self.XHEAD - pad + 6), max(pys) + pad + 14 - mid, (self.XHEAD + 40) / 2)
+            xr = QRectF(xx, mid - half, self.XW, 2 * half)
+            if xr.top() < y0:                    # no room above: everything below moves down
+                dy = y0 - xr.top()
+                xr.translate(0, dy)
+                mrects[:] = [self._move_master(r, dy) for r in mrects]
+                self._shift(mark, dy)
+                ports = [py + dy for py in ports]
+                last += dy
+        else:
+            xr = QRectF(xx, y0, self.XW, max(last - y0, self.XHEAD + 40))
         self._items.append(("x", xr, (bridge.name if bridge else "", A.xbar_module(proj, bridge),
                                       len(mrects), len(ports))))
         for i, r in enumerate(mrects):
@@ -764,7 +792,32 @@ class SystemDiagram(BlockDiagram):
                 self._slots[name] = (r, xr.left(), f"M{i}")
         for j, py in enumerate(ports):
             self._wires.append((xr.right(), sx, py, f"S{j}", "s", None))
-        return xr.bottom()
+        return max(xr.bottom(), last - 10)
+
+    def _mark(self):
+        """Where the lists stand now: what is added after it can be moved with _shift."""
+        return len(self._items), len(self._wires), set(self._slots), set(self._channels)
+
+    def _shift(self, mark, dy):
+        """Move down by dy everything laid out since `mark`."""
+        ni, nw, slots, chans = mark
+        for _k, r, _d in self._items[ni:]:
+            r.translate(0, dy)
+        self._wires[nw:] = [(a, b, y + dy, *rest) for a, b, y, *rest in self._wires[nw:]]
+        for name in set(self._slots) - slots:
+            y, x, label = self._slots[name]
+            self._slots[name] = (y + dy, x, label)
+        for name in set(self._channels) - chans:
+            self._channels[name] += dy
+
+    def _move_master(self, r, dy):
+        """A master of the interconnect being laid out, dy lower: a block, or a sequencer's port."""
+        if isinstance(r, QRectF):
+            r.translate(0, dy)
+            return r
+        name = next(n for n, (yy, x, _l) in self._slots.items() if yy == r and x is None)
+        self._slots[name] = (r + dy, None, "")
+        return r + dy
 
     def _entry(self, A, inst, s, j, bad, depth, y):
         """Lay out one slave of a bus in the column after `depth` from y: an IP, an external slave
@@ -797,9 +850,11 @@ class SystemDiagram(BlockDiagram):
                 cbad = 0 in (A.overlapping(proj, inst) | A.outside(proj, inst))
                 self._maxdepth = max(self._maxdepth, depth + 1)
                 cy = y + (self.BRIDGE_H - (self.BRIDGE_H if c.bridge else self.LEAF_H)) / 2
-                _, cb = self._entry(A, c, cs, 0, cbad, depth + 1, cy)
+                cpy, cb = self._entry(A, c, cs, 0, cbad, depth + 1, cy)
+                if cpy > r.center().y():         # the slave moved down to sit in its own middle: follow it
+                    r.translate(0, cpy - r.center().y())
                 self._wires.append((r.right(), self._colx(depth + 2), r.center().y(), "", "d", inst.name))
-                bottom = max(bottom, cb)
+                bottom = max(r.bottom(), cb)
             return r.center().y(), bottom
         sub = [r]
         yy = r.bottom() + self.VGAP
