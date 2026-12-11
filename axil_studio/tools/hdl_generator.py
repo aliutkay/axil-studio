@@ -513,6 +513,17 @@ class HdlGeneratorPage(ToolPage):
     def _packed_changed(self, on):
         if self._loading:
             return
+        b = self._block()
+        if b is not None and b.kind == "xbar":           # one wrapper style for every interconnect
+            d = dict(self.proj.interconnect or {})
+            style = "packed" if on else "signals"
+            if d.get("style", "packed") == style:
+                return
+            d["style"] = style
+            self.proj.interconnect = d
+            self.ctx.mark_modified(self.tool_id)
+            self.refresh()
+            return
         ip = self.slave_ip()
         if ip is None:
             return
@@ -541,7 +552,14 @@ class HdlGeneratorPage(ToolPage):
         ip = self.slave_ip()
         self.tb_btn.setVisible(ip is not None)
         self.tb_btn.setEnabled(self.has_iverilog and ip is not None)
-        self.packed_cb.setVisible(ip is not None)
+        xbar = b is not None and b.kind == "xbar"
+        self.packed_cb.setVisible(ip is not None or xbar)
+        self.packed_cb.setToolTip(tr("For every interconnect: besides the crossbar with separate AXI ports, also a block with packed\nREQ / RSP ports (<module>_pk.v) for HDL Designer.") if xbar else
+                                  tr("Besides the IP with S_AXI_* ports, also generates a block with packed\nSLAVE_AXI_REQ / SLAVE_AXI_RSP ports (<module>_pk.v) for HDL Designer."))
+        if xbar:
+            self._loading = True
+            self.packed_cb.setChecked((self.proj.interconnect or {}).get("style", "packed") == "packed")
+            self._loading = False
         if ip is not None:
             self._loading = True
             try:

@@ -355,7 +355,7 @@ class InterconnectPage(ToolPage):
         fixed = 0 if b is None else 1         # a bridge's MASTER0 is the bridge itself
         self.master_tbl.setRowCount(spec.nm)
         for i, m in enumerate(spec.masters):
-            port = QTableWidgetItem(f"MASTER{i}")
+            port = QTableWidgetItem(f"M{i}")
             port.setFlags(Qt.ItemFlag.ItemIsEnabled | Qt.ItemFlag.ItemIsSelectable)
             port.setFont(mono)
             self.master_tbl.setItem(i, 0, port)
@@ -394,9 +394,9 @@ class InterconnectPage(ToolPage):
         insts = self.proj.level(b)
         self.slave_tbl.setRowCount(spec.ns)
         for j, (inst, s) in enumerate(zip(insts, spec.slaves)):
-            kind = ((tr("Bridge · Command Sequencer") if inst.sequencer else tr("Bridge"))
+            kind = (("cmd_seq" if inst.sequencer else tr("bridge"))
                     if inst.bridge else tr("external") if inst.external else inst.ip)
-            cells = [(f"SLAVE{j}", True), (s.name, False), (kind, False), (hex32(s.base), True),
+            cells = [(f"S{j}", True), (s.name, False), (kind, False), (hex32(s.base), True),
                      (size_text(s.window), False)]
             for col, (text, is_mono) in enumerate(cells):
                 it = QTableWidgetItem(text)
@@ -565,6 +565,20 @@ class InterconnectPage(ToolPage):
         names.append(f"master{len(names) + (0 if self.level is None else 1)}")
         self._set_masters(names)
         self.master_tbl.selectRow(self.master_tbl.rowCount() - 1)
+
+    def move_master(self, delta):
+        """Move the selected master one port up or down (a bridge's MASTER0 stays first)."""
+        rows = self.master_tbl.selectionModel().selectedRows()
+        if not rows:
+            return
+        fixed = 0 if self.level is None else 1
+        k = rows[0].row() - fixed
+        names = self.masters
+        if not (0 <= k < len(names) and 0 <= k + delta < len(names)):
+            return
+        names.insert(k + delta, names.pop(k))
+        self._set_masters(names)
+        self.master_tbl.selectRow(k + delta + fixed)
 
     def delete_master(self, i=None):
         if i is None:

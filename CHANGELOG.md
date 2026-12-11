@@ -11,6 +11,19 @@ Geliştirme aşamaları: **early-alpha → alpha → beta → release**. AXIL St
 - Her sürüm için bu dosyaya bir bölüm eklenir ve `early-alpha-<hub sürümü>` etiketi atılır.
 - early-alpha boyunca eski dosya biçimleriyle geriye dönük uyumluluk yoktur; alpha'dan itibaren sağlanır.
 
+## early-alpha 0.1.77 — Sade sağ panel, ayarlar panelde
+- **Sol panel**: lejantta yalnızca Master, Slave, Interconnect ve Bridge (sequencer) kaldı.
+- **Sağ panel** yeniden düzenlendi: üstte tür satırı (küçük büyük harf), ad ve etiket; altında ad–değer
+  ızgaraları (adresler monospace, seçilebilir). Port adları kısaldı: `S0`, `M0`.
+- **Slave ve alt sistem ayarları panelde düzenlenir**, alttaki Edit / düğme bölümü kalktı: ad, base (yanında kilit),
+  boyut, harici slave'de kullanılan bayt; alt sistemde tip (slave grubu / cmd_seq), kendi penceresi ve cmd_seq
+  parametreleri (I-mem / D-mem bitleri, zaman aşımları). Yazmaç haritası, HDL Generator, bağlantıya git ve sil
+  başlığın sağında küçük simgeler.
+- **Bağlantı sayfası**: master'lar ve slave'ler ↑ ↓ ile yeniden sıralanır (bir alt sistemin M0'ı sabit);
+  modül adı burada kalır.
+- **Wrapper biçimi HDL Generator'a taşındı**: bir interconnect bloğu seçildiğinde "Packed AXI wrapper for HDL
+  Designer" kutusu tüm interconnect'ler için ayarlar.
+
 ## early-alpha 0.1.76 — Her alt sistemde bir komut sıralayıcı
 - **Kural**: bir alt sistem = köprü (cmd_seq ya da düz bridge) + arkasındaki ağaç; bir alt sisteme ikinci bir
   komut sıralayıcı bağlanmaz. Sıralayıcının register'ları alt sistem penceresinin başında durur, gerisini alt bus'a

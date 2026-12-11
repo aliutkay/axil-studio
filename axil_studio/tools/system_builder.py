@@ -23,15 +23,17 @@ Other tools still ask for "addrmap" or "interconnect": both open this one.
 
 from PySide6.QtCore import QPoint, QPointF, QRectF, QSize, Qt, Signal
 from PySide6.QtGui import QAction, QColor, QFont, QIcon, QPainter, QPainterPath, QPen, QPixmap
-from PySide6.QtWidgets import (QButtonGroup, QComboBox, QFormLayout, QInputDialog, QMessageBox, QFrame, QHBoxLayout, QHeaderView, QLineEdit, QMenu,
-                               QPushButton, QScrollArea, QSplitter, QStackedWidget, QStyle, QStyledItemDelegate, QTabBar, QTreeWidget,
+from PySide6.QtWidgets import (QButtonGroup, QComboBox, QFormLayout, QGridLayout, QInputDialog, QMessageBox, QFrame, QHBoxLayout, QHeaderView, QLineEdit, QMenu,
+                               QPushButton, QScrollArea, QSpinBox, QSplitter, QStackedWidget, QStyle, QStyledItemDelegate, QTabBar, QTreeWidget,
                                QToolTip, QTreeWidgetItem, QVBoxLayout, QWidget)
 
 from axil_studio import icons, theme, ui
 from axil_studio.core import addrmap as A
 from axil_studio.core import regmap_xlsx
 from axil_studio.core.model import hex32
-from axil_studio.dialogs import size_text
+from axil_studio.core import cmdseq
+from axil_studio.core.model import parse_int
+from axil_studio.dialogs import mono_edit, size_text, window_choices
 from axil_studio.i18n import tr
 from axil_studio.tools.address_map import BRIDGE, AddressMapPage
 from axil_studio.tools.base import ToolPage
@@ -337,15 +339,50 @@ class SystemTree(QTreeWidget):
         super().mouseMoveEvent(ev)
 
 
+class PropGrid(QWidget):
+    """A property sheet: muted names on the left, values (monospace, selectable) on the right,
+    an optional muted note after a value. set_rows() replaces the rows."""
+
+    def __init__(self):
+        super().__init__()
+        self.grid = QGridLayout(self)
+        self.grid.setContentsMargins(0, 2, 0, 2)
+        self.grid.setHorizontalSpacing(14)
+        self.grid.setVerticalSpacing(5)
+        self.grid.setColumnStretch(1, 1)
+        self._cells = []
+
+    def set_rows(self, rows):
+        while len(self._cells) < len(rows):
+            k = len(self._cells)
+            name = ui.label("", "muted")
+            value = ui.label("", "mono", wrap=True)
+            value.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+            note = ui.label("", "muted")
+            note.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+            self.grid.addWidget(name, k, 0, Qt.AlignmentFlag.AlignTop)
+            self.grid.addWidget(value, k, 1)
+            self.grid.addWidget(note, k, 2, Qt.AlignmentFlag.AlignTop)
+            self._cells.append((name, value, note))
+        for k, cells in enumerate(self._cells):
+            on = k < len(rows)
+            for c in cells:
+                c.setVisible(on)
+            if on:
+                key, val, note = (tuple(rows[k]) + ("",))[:3]
+                cells[0].setText(key)
+                cells[1].setText(val)
+                cells[2].setText(note)
+
+
 class RoleLegend(QWidget):
     """One swatch per block role, in the diagram's colours."""
 
-    ROLES = (("master", tr("Master")), ("bridge", tr("Sequencer / bridge")), ("ip", tr("Slave IP")),
-             ("ext", tr("External slave")), ("xbar", tr("Interconnect")))
-    REF_TEXT = tr("Another master of the same interconnect")
+    ROLES = (("master", tr("Master")), ("ip", tr("Slave")), ("xbar", tr("Interconnect")),
+             ("bridge", tr("Bridge (sequencer)")))
 
     def sizeHint(self):
-        return QSize(220, 22 * ((len(self.ROLES) + 1) // 2 + 1) + 4)
+        return QSize(220, 22 * ((len(self.ROLES) + 1) // 2) + 4)
 
     def paintEvent(self, _):
         t = theme.manager().tokens
@@ -360,11 +397,6 @@ class RoleLegend(QWidget):
             p.drawRoundedRect(QRectF(x + 1, y + 3, 16, 12), 3, 3)
             p.setPen(QColor(t["text"]))
             p.drawText(QRectF(x + 24, y, col_w - 26, 18), Qt.AlignmentFlag.AlignVCenter, text)
-        y = ((len(self.ROLES) + 1) // 2) * 22 + 4            # the "↗" rows of the tree
-        p.setPen(QColor(t["muted"]))
-        p.drawText(QRectF(1, y, 16, 18), Qt.AlignmentFlag.AlignCenter, "↗")
-        p.setPen(QColor(t["text"]))
-        p.drawText(QRectF(24, y, self.width() - 26, 18), Qt.AlignmentFlag.AlignVCenter, self.REF_TEXT)
 
 
 class SystemBuilderPage(ToolPage):
@@ -379,6 +411,7 @@ class SystemBuilderPage(ToolPage):
     def __init__(self, ctx, parent=None):
         super().__init__(ctx, parent)
         self._syncing = False
+        self._filling = False
         self.node = ("proj",)
         self.am = _AddressMap(ctx, self)
         self.ic = _Interconnect(ctx, self)
@@ -514,12 +547,12 @@ class SystemBuilderPage(ToolPage):
         self.inspector = QStackedWidget()
 
         # ---- a connection: the link from a master (or a bridge) to its slaves
-        bus = QWidget()
-        bl = QVBoxLayout(bus)
-        bl.setContentsMargins(14, 12, 14, 12)
-        bl.setSpacing(8)
+        bus, bl = self._page()
         self.bus_title, self.bus_chip, self.bus_sub = self._head(bl)
-        bl.addWidget(ui.section(tr("CONNECTION TYPE"), tr("Auto: an interconnect (crossbar) when the connection has more than one master or slave; with one of each the master is wired straight to the slave (at the top level only when that slave decodes the whole address itself, as a command sequencer does, so a wrong address still gets a decode error). Crossbar: always an interconnect (room for more ports). Direct: no interconnect; only with one master and one slave.")))
+        self.bus_props = PropGrid()
+        bl.addWidget(self.bus_props)
+        bl.addWidget(ui.Divider())
+        bl.addWidget(ui.section(tr("TYPE"), tr("Auto: an interconnect (crossbar) when the connection has more than one master or slave; with one of each the master is wired straight to the slave (at the top level only when that slave decodes the whole address itself, as a command sequencer does, so a wrong address still gets a decode error). Crossbar: always an interconnect (room for more ports). Direct: no interconnect; only with one master and one slave.")))
         mrow = QHBoxLayout()
         mrow.setSpacing(0)
         self.mode_group = QButtonGroup(self)
@@ -537,23 +570,33 @@ class SystemBuilderPage(ToolPage):
         self.xbar_form = QWidget()
         form = QFormLayout(self.xbar_form)
         form.setContentsMargins(0, 0, 0, 0)
-        form.setHorizontalSpacing(12)
-        form.setVerticalSpacing(8)
-        form.addRow(tr("Module name"), ic.module_ed)
-        form.addRow("Wrapper", ic.style_cb)
+        form.setHorizontalSpacing(14)
+        form.setVerticalSpacing(6)
+        form.addRow(ui.label(tr("Module"), "muted"), ic.module_ed)
         bl.addWidget(self.xbar_form)
         bl.addWidget(ui.Divider())
         mh = QHBoxLayout()
+        mh.setSpacing(2)
         mh.addWidget(ui.label(tr("MASTERS"), "section"))
         mh.addStretch(1)
+        self.m_up, self.m_down = self._updown(lambda: ic.move_master(-1), lambda: ic.move_master(1),
+                                              tr("Move the selected master one port up"),
+                                              tr("Move the selected master one port down"))
+        mh.addWidget(self.m_up)
+        mh.addWidget(self.m_down)
         mh.addWidget(ui.button(tr("Add master"), "plus", "ghost", ic.add_master, tr("New master on this connection")))
         bl.addLayout(mh)
-        ic.master_tbl.setMinimumHeight(90)
         bl.addWidget(ic.master_tbl)
         bl.addWidget(ui.Divider())
         sh = QHBoxLayout()
+        sh.setSpacing(2)
         sh.addWidget(ui.label(tr("SLAVES"), "section"))
         sh.addStretch(1)
+        self.s_up, self.s_down = self._updown(lambda: self.move_slave(-1), lambda: self.move_slave(1),
+                                              tr("Move the selected slave one port up"),
+                                              tr("Move the selected slave one port down"))
+        sh.addWidget(self.s_up)
+        sh.addWidget(self.s_down)
         self.add_slave_btn = ui.button(tr("Add slave"), "plus", "ghost", None,
                                        tr("Add a slave or a bridge to this connection"))
         self.slave_menu = QMenu(self.add_slave_btn)
@@ -562,97 +605,129 @@ class SystemBuilderPage(ToolPage):
         sh.addWidget(self.add_slave_btn)
         bl.addLayout(sh)
         bl.addWidget(ic.slave_note)
-        ic.slave_tbl.setMinimumHeight(110)
-        bl.addWidget(ic.slave_tbl, 1)
+        bl.addWidget(ic.slave_tbl)
+        bl.addStretch(1)
         self.inspector.addWidget(self._scroll(bus))
 
-        # ---- a slave: an IP instance or an external slave
-        sl = QWidget()
-        ll = QVBoxLayout(sl)
-        ll.setContentsMargins(14, 12, 14, 12)
-        ll.setSpacing(8)
-        self.sl_title, self.sl_chip, self.sl_sub = self._head(ll)
+        # ---- a slave: an IP instance or an external slave; every setting is edited right here
+        sl, ll = self._page()
+        self.sl_regs = self._tool("regmap", am.edit_regs, tr("Open the register map in the Register Map Editor"))
+        self.sl_hdl = self._tool("generator", self._open_hdl, tr("The block of this instance in the HDL Generator"))
+        self.sl_title, self.sl_chip, self.sl_sub = self._head(
+            ll, [self.sl_regs, self.sl_hdl, self._tool("trash", lambda: am.delete_slave(self._inst()),
+                                                      tr("Remove from the address map"), "danger")])
+        ll.addWidget(ui.label(tr("SETTINGS"), "section"))
+        g = self._grid(ll)
+        self.sl_name = self._name_edit(g, 0)
+        self.sl_base, self.sl_lock = self._base_edit(g, 1)
+        self.sl_size = self._holder(g, 2, tr("Size"))
+        self.sl_span = mono_edit()
+        self.sl_span.setToolTip(tr("Bytes the external slave uses (its window is at least this large)"))
+        self.sl_span.editingFinished.connect(self._span_edited)
+        self.sl_span_lbl = ui.label(tr("Used"), "muted")
+        g.addWidget(self.sl_span_lbl, 3, 0)
+        g.addWidget(self.sl_span, 3, 1, 1, 2)
+        ll.addWidget(ui.Divider())
         ll.addWidget(ui.label(tr("ADDRESS"), "section"))
-        af = QFormLayout()
-        af.setHorizontalSpacing(12)
-        self.sl_base, self.sl_size, self.sl_end = (ui.label("", None) for _ in range(3))
-        for w in (self.sl_base, self.sl_size, self.sl_end):
-            w.setProperty("mono", "true")
-            w.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
-        af.addRow(tr("Base"), self.sl_base)
-        af.addRow(tr("Size"), self.sl_size)
-        af.addRow(tr("End"), self.sl_end)
-        ll.addLayout(af)
-        arow = QHBoxLayout()
-        arow.addWidget(ui.button(tr("Edit address…"), "edit", "ghost", lambda: am.edit_slave(self._inst())))
-        self.sl_lock = ui.button("", None, "ghost", lambda: self._inst() and am._toggle_lock(self._inst()))
-        arow.addWidget(self.sl_lock)
-        arow.addStretch(1)
-        ll.addLayout(arow)
+        self.sl_addr = PropGrid()
+        ll.addWidget(self.sl_addr)
         ll.addWidget(ui.Divider())
-        ll.addWidget(ui.label(tr("CONNECTION"), "section"))
-        self.sl_conn = ui.label("", None, wrap=True)
-        ll.addWidget(self.sl_conn)
-        ll.addWidget(ui.Divider())
-        ll.addWidget(ui.label(tr("OPEN IN"), "section"))
-        self.sl_regs = ui.button(tr("Register Map Editor"), "regmap", "ghost", am.edit_regs,
-                                 tr("Open the selected IP's register map in the Register Map Editor"))
-        ll.addWidget(self.sl_regs)
-        self.sl_hdl = ui.button(tr("HDL Generator"), "generator", "ghost", self._open_hdl,
-                                tr("The block of this instance in the HDL Generator"))
-        ll.addWidget(self.sl_hdl)
+        ll.addWidget(ui.label(tr("PORT"), "section"))
+        self.sl_port = PropGrid()
+        ll.addWidget(self.sl_port)
         ll.addStretch(1)
-        ll.addWidget(ui.button(tr("Remove from the address map"), "trash", "danger",
-                               lambda: am.delete_slave(self._inst())))
         self.inspector.addWidget(self._scroll(sl))
 
         # ---- the project: where automatic addresses start
-        pj = QWidget()
-        pl = QVBoxLayout(pj)
-        pl.setContentsMargins(14, 12, 14, 12)
-        pl.setSpacing(8)
+        pj, pl = self._page()
         self.pj_title, self.pj_chip, self.pj_sub = self._head(pl)
-        pl.addWidget(ui.label(tr("ADDRESS"), "section"))
+        pl.addWidget(ui.label(tr("SUMMARY"), "section"))
+        self.pj_sum = PropGrid()
+        pl.addWidget(self.pj_sum)
+        pl.addWidget(ui.Divider())
+        pl.addWidget(ui.section(tr("ADDRESSING"), tr("Automatic slaves are placed from the start address, in list order, aligned to their windows; an IP without a size of its own gets the default window.")))
         tf = QFormLayout()
-        tf.setHorizontalSpacing(12)
-        tf.addRow(tr("Start address"), am.start_ed)
-        tf.addRow(tr("Default window"), am.window_cb)
+        tf.setContentsMargins(0, 0, 0, 0)
+        tf.setHorizontalSpacing(14)
+        tf.setVerticalSpacing(6)
+        tf.addRow(ui.label(tr("Start address"), "muted"), am.start_ed)
+        tf.addRow(ui.label(tr("Default window"), "muted"), am.window_cb)
         pl.addLayout(tf)
         pl.addWidget(ui.Divider())
         pl.addWidget(ui.label(tr("CONNECTIONS"), "section"))
-        self.pj_conns = ui.label("", None, wrap=True)
+        self.pj_conns = PropGrid()
         pl.addWidget(self.pj_conns)
         pl.addStretch(1)
         self.inspector.addWidget(self._scroll(pj))
 
-        # ---- a bridge (in the address map: a subsystem)
-        br = QWidget()
-        rl = QVBoxLayout(br)
-        rl.setContentsMargins(14, 12, 14, 12)
-        rl.setSpacing(8)
-        self.br_title, self.br_chip, self.br_sub = self._head(rl)
+        # ---- a bridge (in the address map: a subsystem); every setting is edited right here
+        br, rl = self._page()
+        self.br_own = self._tool("interconnect", self._select_own_conn,
+                                 tr("The connection this bridge drives: type, masters and slaves"))
+        self.br_hdl = self._tool("generator", self._open_hdl, tr("The block of this bridge in the HDL Generator"))
+        self.br_title, self.br_chip, self.br_sub = self._head(
+            rl, [self.br_own, self.br_hdl, self._tool("trash", lambda: am.delete_slave(self._inst()),
+                                                     tr("Remove the subsystem with its contents"), "danger")])
+        rl.addWidget(ui.label(tr("SETTINGS"), "section"))
+        g = self._grid(rl)
+        self.br_name = self._name_edit(g, 0)
+        self.br_kind = QComboBox()
+        self.br_kind.addItem(tr("Group of slaves"), "")
+        self.br_kind.addItem(tr("Command sequencer (cmd_seq)"), cmdseq.TYPE)
+        self.br_kind.setToolTip(tr("Group of slaves: the subsystem only groups the slaves behind it. Command sequencer: a cmd_seq block runs programs on the slaves behind it; its registers are the first 64 KB of the window and everything else is forwarded unchanged."))
+        self.br_kind.currentIndexChanged.connect(self._kind_edited)
+        g.addWidget(ui.label(tr("Type"), "muted"), 1, 0)
+        g.addWidget(self.br_kind, 1, 1, 1, 2)
+        self.br_base, self.br_lock = self._base_edit(g, 2)
+        self.br_size = self._holder(g, 3, tr("Size"))
+        self.br_ownw = QComboBox()
+        self.br_ownw.addItem(tr("none"), 0)
+        for w in window_choices(0x100):
+            self.br_ownw.addItem(size_text(w), w)
+        self.br_ownw.currentIndexChanged.connect(self._own_edited)
+        g.addWidget(ui.label(tr("Own window"), "muted"), 4, 0)
+        g.addWidget(self.br_ownw, 4, 1, 1, 2)
+        self.br_seq = QWidget()
+        sq = QVBoxLayout(self.br_seq)
+        sq.setContentsMargins(0, 0, 0, 0)
+        sq.setSpacing(8)
+        sq.addWidget(ui.Divider())
+        sq.addWidget(ui.label(tr("SEQUENCER"), "section"))
+        sg = QGridLayout()
+        sg.setContentsMargins(0, 0, 0, 0)
+        sg.setHorizontalSpacing(14)
+        sg.setVerticalSpacing(6)
+        sg.setColumnStretch(1, 1)
+        texts = {"IMEM_AW": (tr("I-mem bits"), tr("I-mem address bits")),
+                 "DMEM_AW": (tr("D-mem bits"), tr("D-mem address bits")),
+                 "PT_TIMEOUT": (tr("Pass-through"), tr("Pass-through timeout (cycles)")),
+                 "BUS_TIMEOUT": (tr("Bus timeout"), tr("Sequencer bus timeout (cycles, 0 = none)"))}
+        self.br_spin = {}
+        for k, (key, (lo, hi)) in enumerate(cmdseq.LIMITS.items()):
+            sp = QSpinBox()
+            sp.setRange(lo, hi)
+            sp.setKeyboardTracking(False)
+            sp.valueChanged.connect(self._seq_edited)
+            sp.setToolTip(texts[key][1])
+            self.br_spin[key] = sp
+            lbl = ui.label(texts[key][0], "muted")
+            lbl.setToolTip(texts[key][1])
+            sg.addWidget(lbl, k, 0)
+            sg.addWidget(sp, k, 1)
+        sq.addLayout(sg)
+        sg.setColumnStretch(1, 1)
+        self.br_seq_info = ui.label("", "muted", wrap=True)
+        sq.addWidget(self.br_seq_info)
+        rl.addWidget(self.br_seq)
+        rl.addWidget(ui.Divider())
         rl.addWidget(ui.label(tr("ADDRESS"), "section"))
-        self.br_addr = ui.label("", None, wrap=True)
-        self.br_addr.setProperty("mono", "true")
-        self.br_addr.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        self.br_addr = PropGrid()
         rl.addWidget(self.br_addr)
-        rl.addWidget(ui.button(tr("Edit…"), "edit", "ghost", lambda: am.edit_slave(self._inst()),
-                               tr("Name, type, base, own window and size of the subsystem")), 0, Qt.AlignmentFlag.AlignLeft)
         rl.addWidget(ui.Divider())
-        rl.addWidget(ui.label(tr("CONNECTIONS"), "section"))
-        self.br_conn = ui.label("", None, wrap=True)
-        rl.addWidget(self.br_conn)
-        self.br_own = ui.button("", "interconnect", "ghost", self._select_own_conn,
-                                tr("The connection this bridge drives: type, masters and slaves"))
-        rl.addWidget(self.br_own, 0, Qt.AlignmentFlag.AlignLeft)
-        rl.addWidget(ui.Divider())
-        rl.addWidget(ui.label(tr("OPEN IN"), "section"))
-        self.br_hdl = ui.button(tr("HDL Generator"), "generator", "ghost", self._open_hdl,
-                                tr("The block of this bridge in the HDL Generator"))
-        rl.addWidget(self.br_hdl)
+        rl.addWidget(ui.label(tr("PORTS"), "section"))
+        self.br_ports = PropGrid()
+        rl.addWidget(self.br_ports)
         rl.addStretch(1)
-        rl.addWidget(ui.button(tr("Remove from the address map"), "trash", "danger",
-                               lambda: am.delete_slave(self._inst())))
         self.inspector.addWidget(self._scroll(br))
 
         right = ui.Card(margins=0, spacing=0)
@@ -661,17 +736,84 @@ class SystemBuilderPage(ToolPage):
         return right
 
     @staticmethod
-    def _head(lay):
+    def _page():
+        w = QWidget()
+        lay = QVBoxLayout(w)
+        lay.setContentsMargins(16, 14, 16, 14)
+        lay.setSpacing(8)
+        return w, lay
+
+    @staticmethod
+    def _head(lay, tools=()):
+        """Kind (small caps) over the name, a chip and small tool buttons on the right."""
+        sub = ui.label("", "section")
+        lay.addWidget(sub)
         row = QHBoxLayout()
+        row.setSpacing(4)
         title = ui.label("", "cardTitle")
+        title.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         chip = ui.label("", "pill")
         row.addWidget(title)
+        row.addSpacing(4)
         row.addWidget(chip)
         row.addStretch(1)
+        for t in tools:
+            row.addWidget(t)
         lay.addLayout(row)
-        sub = ui.label("", "muted", wrap=True)
-        lay.addWidget(sub)
+        lay.addSpacing(4)
         return title, chip, sub
+
+    @staticmethod
+    def _tool(icon, slot, tip, token=None):
+        b = ui.button("", icon, "ghost", slot, tip, icon_token=token)
+        b.setFixedSize(30, 28)
+        return b
+
+    @staticmethod
+    def _updown(up, down, tip_up, tip_down):
+        u = ui.button("↑", None, "ghost", up, tip_up)
+        d = ui.button("↓", None, "ghost", down, tip_down)
+        for b in (u, d):
+            b.setFixedWidth(30)
+        return u, d
+
+    @staticmethod
+    def _grid(lay):
+        g = QGridLayout()
+        g.setContentsMargins(0, 0, 0, 0)
+        g.setHorizontalSpacing(14)
+        g.setVerticalSpacing(6)
+        g.setColumnStretch(1, 1)
+        lay.addLayout(g)
+        return g
+
+    def _name_edit(self, g, row):
+        ed = QLineEdit()
+        ed.setToolTip(tr("Name of the instance: a letter, then letters, digits and _"))
+        ed.editingFinished.connect(lambda ed=ed: self._name_edited(ed))
+        g.addWidget(ui.label(tr("Name"), "muted"), row, 0)
+        g.addWidget(ed, row, 1, 1, 2)
+        return ed
+
+    def _base_edit(self, g, row):
+        ed = mono_edit()
+        ed.setToolTip(tr("Base address; a typed address is kept (locked)"))
+        ed.editingFinished.connect(lambda ed=ed: self._base_edited(ed))
+        lock = ui.button("", "unlock", "ghost", lambda: self._inst() and self.am._toggle_lock(self._inst()))
+        lock.setFixedWidth(30)
+        g.addWidget(ui.label(tr("Base"), "muted"), row, 0)
+        g.addWidget(ed, row, 1)
+        g.addWidget(lock, row, 2)
+        return ed, lock
+
+    @staticmethod
+    def _holder(g, row, text):
+        box = QWidget()
+        lay = QHBoxLayout(box)
+        lay.setContentsMargins(0, 0, 0, 0)
+        g.addWidget(ui.label(text, "muted"), row, 0)
+        g.addWidget(box, row, 1, 1, 2)
+        return lay
 
     @staticmethod
     def _scroll(w):
@@ -1092,17 +1234,26 @@ class SystemBuilderPage(ToolPage):
         xbar = A.has_xbar(proj, b)
         nm, ns = len(A.xbar_masters(proj, b)), len(proj.level(b))
         self.bus_title.setText(self.conn_name(b))
-        self.bus_chip.setText(tr("interconnect") if xbar else tr("direct link"))
+        self.bus_chip.setText(f"{nm}×{ns}" if xbar else tr("direct"))
         self.bus_chip.setProperty("state", "accent" if xbar else "ok")
         theme.repolish(self.bus_chip)
-        driver = tr("from the top-level master") if b is None else tr("driven by bridge {0}").format(b.name)
-        self.bus_sub.setText(tr("Connection · {0} masters, {1} slaves · {2}").format(nm, ns, driver))
+        self.bus_sub.setText(tr("INTERCONNECT") if xbar else tr("DIRECT LINK"))
+        rows = [(tr("Upstream"), tr("main bus") if b is None else tr("bridge {0}").format(b.name)),
+                (tr("Masters"), str(nm)), (tr("Slaves"), str(ns))]
+        if b is not None:
+            w = A.window_of(proj, b)
+            rows.append((tr("Window"), f"{hex32(b.base + b.self_window)} – {hex32(b.base + w - 1)}"))
+        self.bus_props.set_rows(rows)
         mode = A.connect_mode(proj, b)
         needs = A.needs_xbar(proj, b)
         self.mode_btns[mode].setChecked(True)
         self.mode_btns["direct"].setEnabled(not needs or mode == "direct")
         self.mode_btns["direct"].setToolTip("" if not needs else tr("A direct link needs one master and one slave"))
         self.xbar_form.setVisible(xbar)
+        for tbl in (self.ic.master_tbl, self.ic.slave_tbl):       # as tall as its rows, no empty well
+            h = tbl.horizontalHeader().height() + sum(tbl.rowHeight(r) for r in range(tbl.rowCount()))
+            tbl.setFixedHeight(h + 2 * tbl.frameWidth() + (tbl.horizontalScrollBar().sizeHint().height()
+                                                            if tbl.horizontalScrollBar().isVisible() else 0) + 2)
 
     def _show_project(self):
         proj = self.proj
@@ -1110,14 +1261,20 @@ class SystemBuilderPage(ToolPage):
         self.pj_chip.setText(tr("project"))
         self.pj_chip.setProperty("state", "accent")
         theme.repolish(self.pj_chip)
-        self.pj_sub.setText(tr("{0} blocks · {1} masters at the top level").format(
-            len(proj.all_instances()), len(A.xbar_masters(proj, None))))
-        rows = []
-        for b in A.levels(proj):
-            if proj.level(b):
-                kind = tr("interconnect") if A.has_xbar(proj, b) else tr("direct link")
-                rows.append(f"{self.conn_name(b)}  ·  {kind}")
-        self.pj_conns.setText("\n".join(rows) or tr("No connections yet."))
+        self.pj_sub.setText(tr("SYSTEM"))
+        lv = [b for b in A.levels(proj) if proj.level(b)]
+        nx = sum(1 for b in lv if A.has_xbar(proj, b))
+        sl = A.xbar_slaves(proj) if proj.instances else []
+        rows = [(tr("Blocks"), str(len(proj.all_instances()))),
+                (tr("Top masters"), ", ".join(m.name for m in A.xbar_masters(proj, None))),
+                (tr("Interconnects"), str(nx)), (tr("Direct links"), str(len(lv) - nx))]
+        if sl:
+            rows.append((tr("Address range"), f"{hex32(min(x.base for x in sl))} – "
+                                              f"{hex32(max(x.base + x.window for x in sl) - 1)}"))
+        self.pj_sum.set_rows(rows)
+        conns = [(self.conn_name(b), "", f"{len(A.xbar_masters(proj, b))}×{len(proj.level(b))}"
+                  if A.has_xbar(proj, b) else tr("direct")) for b in lv]
+        self.pj_conns.set_rows(conns or [(tr("No connections yet."), "")])
 
     def _upper(self, inst):
         """How a block is reached: its port on the connection above."""
@@ -1125,52 +1282,191 @@ class SystemBuilderPage(ToolPage):
         parent = proj.parent_of(inst)
         j = proj.level(parent).index(inst)
         if A.has_xbar(proj, parent):
-            return tr("Slave port S{0} of the interconnect {1}").format(j, A.xbar_module(proj, parent))
+            return f"S{j} · {A.xbar_module(proj, parent)}"
         m = A.xbar_masters(proj, parent)
-        return tr("Direct link from {0}").format(m[0].name if m else "—")
+        return tr("direct from {0}").format(m[0].name if m else "—")
+
+    # ---- inline edits of the selected slave or bridge
+    def _name_edited(self, ed):
+        inst = self._inst()
+        name = ed.text().strip()
+        if self._filling or inst is None or not ed.isModified() or name == inst.name:
+            return
+        ed.setModified(False)
+        if not name or not self.am._name_ok(inst, name):
+            return self.sync()
+        old = self.node
+        self.node = ("inst", name)
+        if self.am._guarded(lambda: self.am._rename(inst, name), name) is False:
+            self.node = old
+            self.sync()
+
+    def _base_edited(self, ed):
+        inst = self._inst()
+        if self._filling or inst is None or not ed.isModified():
+            return
+        ed.setModified(False)
+        text = ed.text().strip()
+        try:
+            v = parse_int(text)
+        except ValueError:
+            self.status(tr("The address must be a number (e.g. 0x80000000)"))
+            return self.sync()
+        if v == inst.base and inst.fixed:
+            return
+        w = A.window_of(self.proj, inst)
+        if not 0 <= v <= 0xFFFFFFFF:
+            QMessageBox.warning(self, self.title, tr("Base address must fit in 32 bits"))
+            return self.sync()
+        if v & (w - 1):
+            QMessageBox.warning(self, self.title, tr("{0} is not aligned to the {2} window of {1}.").format(hex32(v), inst.name, size_text(w)))
+            return self.sync()
+        if self.am._guarded(lambda: A.set_base(self.proj, inst, v), inst) is False:
+            self.sync()
+
+    def _span_edited(self):
+        inst = self._inst()
+        if self._filling or inst is None or not inst.external or not self.sl_span.isModified():
+            return
+        self.sl_span.setModified(False)
+        try:
+            v = parse_int(self.sl_span.text().strip())
+        except ValueError:
+            return self.sync()
+        if v == inst.span:
+            return
+        if v <= 0:
+            return self.sync()
+        if self.am._guarded(lambda: setattr(inst, "span", v), inst) is False:
+            self.sync()
+
+    def _kind_edited(self, *_):
+        inst = self._inst()
+        kind = self.br_kind.currentData() or ""
+        if self._filling or inst is None or kind == inst.kind:
+            return
+
+        def apply():
+            inst.kind = kind
+            if kind:
+                inst.self_window = cmdseq.OWN_WINDOW
+                inst.seq = dict(cmdseq.DEFAULTS, **(inst.seq or {}))
+            else:
+                inst.seq = None
+        if self.am._guarded(apply, inst) is False:
+            self.sync()
+
+    def _own_edited(self, *_):
+        inst = self._inst()
+        w = self.br_ownw.currentData() or 0
+        if self._filling or inst is None or w == inst.self_window:
+            return
+        if self.am._guarded(lambda: setattr(inst, "self_window", w), inst) is False:
+            self.sync()
+
+    def _seq_edited(self, *_):
+        inst = self._inst()
+        if self._filling or inst is None or not inst.sequencer:
+            return
+        seq = {k: sp.value() for k, sp in self.br_spin.items()}
+        if seq == dict(cmdseq.DEFAULTS, **(inst.seq or {})):
+            return
+        self.am._guarded(lambda: setattr(inst, "seq", seq), inst)
+
+    def move_slave(self, delta):
+        """Move the selected slave of the connection one port up or down (its place in the bus)."""
+        rows = self.ic.slave_tbl.selectionModel().selectedRows()
+        if not rows:
+            return
+        j = rows[0].row()
+        level = self.proj.level(self._bus())
+        if not (0 <= j < len(level) and 0 <= j + delta < len(level)):
+            return
+        if self.am._guarded(lambda: level.insert(j + delta, level.pop(j))) is not False:
+            self.ic.slave_tbl.selectRow(j + delta)
+
+    def _fill_common(self, inst, name_ed, base_ed, lock, size_lay):
+        name_ed.setText(inst.name)
+        base_ed.setText(hex32(inst.base))
+        lock.setIcon(icons.icon("lock" if inst.fixed else "unlock", "accent" if inst.fixed else "text", 16))
+        lock.setToolTip(tr("Fixed address: click to make it automatic") if inst.fixed
+                        else tr("Automatic address: click to lock it"))
+        while size_lay.count():
+            w = size_lay.takeAt(0).widget()
+            if w is not None:
+                w.deleteLater()
+        cb = self.am._size_combo(inst, A.xbar_slaves(self.proj, self.proj.parent_of(inst))[
+            self.proj.level(self.proj.parent_of(inst)).index(inst)] if not inst.bridge else None)
+        size_lay.addWidget(cb, 1)
 
     def _show_bridge(self, inst):
         proj = self.proj
+        self._filling = True
         self.br_title.setText(inst.name)
-        self.br_chip.setText(tr("Command Sequencer") if inst.sequencer else tr("Bridge"))
+        self.br_chip.setText("cmd_seq" if inst.sequencer else tr("bridge"))
         self.br_chip.setProperty("state", "ok")
         theme.repolish(self.br_chip)
+        self.br_sub.setText(tr("SUBSYSTEM · COMMAND SEQUENCER") if inst.sequencer else tr("SUBSYSTEM · BRIDGE"))
+        self._fill_common(inst, self.br_name, self.br_base, self.br_lock, self.br_size)
+        self.br_kind.setCurrentIndex(max(0, self.br_kind.findData(inst.kind or "")))
+        self.br_ownw.setCurrentIndex(max(0, self.br_ownw.findData(inst.self_window)))
+        self.br_ownw.setEnabled(not inst.sequencer)
+        self.br_ownw.setToolTip(tr("A command sequencer's own window is its 64 KB register space") if inst.sequencer
+                                else tr("Space at the start of the window for the subsystem itself; its slaves are placed after it"))
+        self.br_seq.setVisible(inst.sequencer)
+        if inst.sequencer:
+            st = dict(cmdseq.DEFAULTS, **{k: int(v) for k, v in (inst.seq or {}).items() if k in cmdseq.DEFAULTS})
+            for k, sp in self.br_spin.items():
+                sp.setValue(st[k])
+            self.br_seq_info.setText(tr("{0} instructions · D-mem {1} words × 2 banks").format(1 << st["IMEM_AW"], 1 << st["DMEM_AW"]))
         w = A.window_of(proj, inst)
-        self.br_sub.setText(tr("Bridge · in the address map a subsystem of {0} with {1} entries").format(
-            size_text(w), len(inst.children)))
-        self.br_addr.setText(f"{hex32(inst.base)} – {hex32(inst.base + w - 1)}  ·  {size_text(w)}"
-                             + (tr("\nown window {0}").format(size_text(inst.self_window)) if inst.self_window else ""))
+        rows = [(tr("Range"), f"{hex32(inst.base)} – {hex32(inst.base + w - 1)}", size_text(w))]
+        if inst.self_window:
+            rows.append((tr("Registers") if inst.sequencer else tr("Own window"),
+                         f"{hex32(inst.base)} – {hex32(inst.base + inst.self_window - 1)}", size_text(inst.self_window)))
+        rows.append((tr("Forwarded"), f"{hex32(inst.base + inst.self_window)} – {hex32(inst.base + w - 1)}",
+                     tr("1 slave") if len(inst.children) == 1 else tr("{0} slaves").format(len(inst.children))))
+        self.br_addr.set_rows(rows)
         own = self.conn_name(inst) if inst.children else ""
-        if own:
-            side = tr("Master side: drives {0}").format(own)
+        if not own:
+            down = tr("— (nothing behind it yet)")
+        elif A.has_xbar(proj, inst):
+            down = f"M0 · {A.xbar_module(proj, inst)}"
         else:
-            side = tr("Master side: nothing behind it yet")
-        self.br_conn.setText(tr("Slave side: {0}").format(self._upper(inst)) + "\n" + side)
-        self.br_own.setText(tr("Show {0}").format(own) if own else "")
-        self.br_own.setVisible(bool(own))
+            down = tr("direct to {0}").format(inst.children[0].name)
+        self.br_ports.set_rows([(tr("Slave"), self._upper(inst)), (tr("Master"), down)])
+        self.br_own.setEnabled(bool(own))
         self.br_hdl.setEnabled(inst.sequencer)
+        self._filling = False
 
     def _show_slave(self, inst):
         proj = self.proj
+        self._filling = True
         ip = proj.get_ip(inst.ip) if inst.ip else None
         self.sl_title.setText(inst.name)
         if inst.external:
             self.sl_chip.setText(tr("external"))
-            self.sl_sub.setText(tr("External slave · {0} used").format(size_text(inst.span)))
+            self.sl_sub.setText(tr("SLAVE · EXTERNAL"))
         else:
-            self.sl_chip.setText(ip.version if ip is not None and ip.version else "IP")
-            self.sl_sub.setText(tr("Slave IP · {0} · {1} registers").format(inst.ip, len(ip.registers)) if ip is not None
-                                else tr("{0} (not in the project)").format(inst.ip))
+            self.sl_chip.setText(f"{inst.ip} {ip.version}".strip() if ip is not None else inst.ip)
+            self.sl_sub.setText(tr("SLAVE · IP"))
         self.sl_chip.setProperty("state", "accent")
         theme.repolish(self.sl_chip)
+        self._fill_common(inst, self.sl_name, self.sl_base, self.sl_lock, self.sl_size)
+        self.sl_span_lbl.setVisible(inst.external)
+        self.sl_span.setVisible(inst.external)
+        self.sl_span.setText(f"{inst.span:#x}" if inst.external else "")
         w = A.window_of(proj, inst)
-        self.sl_base.setText(hex32(inst.base) + "   " + (tr("fixed") if inst.fixed else tr("automatic")))
-        self.sl_size.setText(size_text(w) + ("" if inst.window else "   " + tr("default")))
-        self.sl_end.setText(hex32(inst.base + w - 1))
-        self.sl_lock.setText(tr("Make the address automatic") if inst.fixed else tr("Lock the address"))
-        self.sl_conn.setText(self._upper(inst))
+        rows = [(tr("Range"), f"{hex32(inst.base)} – {hex32(inst.base + w - 1)}", size_text(w))]
+        if ip is not None:
+            rows.append((tr("Registers"), str(len(ip.registers))))
+        elif not inst.external:
+            rows.append((tr("IP"), tr("{0} (not in the project)").format(inst.ip)))
+        self.sl_addr.set_rows(rows)
+        self.sl_port.set_rows([(tr("Slave"), self._upper(inst))])
         self.sl_regs.setEnabled(ip is not None)
         self.sl_hdl.setEnabled(not inst.external)
+        self._filling = False
 
     def sync(self):
         """After either half redrew: the system tree, the inspector, the problems."""

@@ -82,7 +82,7 @@ def test_page(qapp, no_dialogs):
     page.am.select_instance("UART1")
     assert page.ic.level_name == "SEQ_UART"
     assert page.node == ("inst", "UART1") and page.inspector.currentIndex() == 1
-    assert "SEQ_UART" in page.sl_conn.text()
+    assert "SEQ_UART" in page.sl_port._cells[0][1].text()           # S0 · axil_xbar_SEQ_UART
     assert page.tree.currentItem().text(0) == "UART1"
     page.select_level("SEQ_UART")
     assert page.inspector.currentIndex() == 0
@@ -138,7 +138,7 @@ def test_page(qapp, no_dialogs):
     page.select_node(("proj",))
     assert page.inspector.currentIndex() == 2
     page.select_node(("inst", "SEQ_MAIN"))
-    assert page.inspector.currentIndex() == 3 and "axil_xbar_SEQ_MAIN" in page.br_conn.text()
+    assert page.inspector.currentIndex() == 3 and page.br_ports._cells[1][1].text() == "M0 · axil_xbar_SEQ_MAIN"
     page._select_own_conn()
     assert page.node == ("conn", "SEQ_MAIN") and page.inspector.currentIndex() == 0
     assert page.bus_title.text() == "axil_xbar_SEQ_MAIN" and page.xbar_form.isVisibleTo(page)
