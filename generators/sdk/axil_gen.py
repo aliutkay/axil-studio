@@ -33,6 +33,7 @@ from typing import Callable, List, Optional
 
 CANCELLED = 3
 LANG = "en"
+REQUEST = {}        # the IN data ("name", "base", "module" ...), read by run()
 
 
 def T(v):
@@ -87,11 +88,19 @@ class Result:
     info: list = field(default_factory=list)       # [(label, value)] shown next to the settings
     errors: list = field(default_factory=list)     # block OK / batch
     warnings: list = field(default_factory=list)   # labels and messages: str or {"en": .., "tr": ..}
+    # generators with "scope": "ip" only
+    regspec: Optional[dict] = None   # the IP's register spec for these settings
+    files: dict = field(default_factory=dict)   # {file name: HDL text} in place of the IP's source of that name
 
     def out(self, settings):
-        return {"settings": settings, "summary": T(self.summary),
-                "params": {k: (v if isinstance(v, str) else int(v)) for k, v in self.params.items()},
-                "info": [[T(a), T(b)] for a, b in self.info], "warnings": [T(w) for w in self.warnings]}
+        d = {"settings": settings, "summary": T(self.summary),
+             "params": {k: (v if isinstance(v, str) else int(v)) for k, v in self.params.items()},
+             "info": [[T(a), T(b)] for a, b in self.info], "warnings": [T(w) for w in self.warnings]}
+        if self.regspec is not None:
+            d["regspec"] = self.regspec
+        if self.files:
+            d["files"] = dict(self.files)
+        return d
 
 
 def settings_from(fields, given):
@@ -122,6 +131,8 @@ def run(title, fields, compute, argv=None):
     LANG = a.lang
     with open(a.fin, encoding="utf-8") as fh:
         req = json.load(fh)
+    REQUEST.clear()
+    REQUEST.update(req if isinstance(req, dict) else {})
     settings, errors = settings_from(fields, req.get("settings") or {})
     if a.batch:
         if not errors:
@@ -238,7 +249,8 @@ def _window(title, fields, compute, settings, req, fout):
             r = Result(errors=[f"{type(exc).__name__}: {exc}"])
         state["s"], state["r"] = s, r
         hdr.setText(T(r.summary))
-        rows = [(T(a), T(b)) for a, b in r.info] + [("", "")] + [(k, str(v)) for k, v in r.params.items()]
+        rows = [(T(a), T(b)) for a, b in r.info] + ([("", "")] if r.params else []) + \
+            [(k, str(v)) for k, v in r.params.items()]
         table.setRowCount(len(rows))
         for i, (a, b) in enumerate(rows):
             table.setItem(i, 0, QTableWidgetItem(str(a)))

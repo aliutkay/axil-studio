@@ -78,6 +78,7 @@ class Plan:
     errors: List[str] = field(default_factory=list)
     warnings: List[str] = field(default_factory=list)
     groups: List[str] = field(default_factory=list)     # in export order (common first)
+    rows: list = field(default_factory=list)            # generators.rows(project, gens)
 
     def in_group(self, group):
         return [i for i in self.items if i.group == group]
@@ -109,9 +110,17 @@ def plan(project, gens=None, project_dir=""):
             order.append(name)
         return name
 
-    def add_sources(grp, owner, entries, base_dir):
+    def add_sources(grp, owner, entries, base_dir, made=None):
+        """`made`: {file name: text} made by the IP's generator, in place of the source of that name."""
+        made = dict(made or {})
         for e in entries:
             path = SRC.resolve(e, base_dir)
+            text = made.pop(os.path.basename(path), None)
+            if text is not None:
+                key = os.path.normcase(path)
+                statics[key] = Item("", grp, "source", owner, src=path, entry=e, make=lambda text=text: text,
+                                    users=[grp])
+                continue
             if not os.path.isfile(path):
                 p.errors.append(tr("{0}: source file not found: {1}").format(owner, e))
                 continue
@@ -120,6 +129,9 @@ def plan(project, gens=None, project_dir=""):
                 it = statics[os.path.normcase(path)] = Item("", grp, "source", owner, src=path, entry=e)
             if grp not in it.users:
                 it.users.append(grp)
+        for fname, text in made.items():           # made files that replace no source: after them
+            statics[f"\0{grp}/{fname}"] = Item("", grp, "source", owner, src=os.path.join(base_dir or "", fname),
+                                                make=lambda text=text: text, users=[grp])
 
     def add_text(grp, kind, owner, name, make):
         generated.append(Item(f"ip/{grp}/{name}", grp, kind, owner, make=make))
@@ -130,14 +142,19 @@ def plan(project, gens=None, project_dir=""):
         d = project.definition_of(inst)
         if d is not None and not inst.bridge and d.name not in used:
             used.append(d.name)
-    rows = {n: (g, k) for n, g, k in GN.rows(project)}
+    p.rows = GN.rows(project, gens)
+    rows = {n: (g, k) for n, g, k in p.rows}
+    stored = (project.hdl_gen or {}).get("blocks", {})
     for ip in (project.get_ip(n) for n in used):
         grp = group(ip.name)
         gen = gens.get(ip.hdl_gen) if ip.hdl_gen else None
+        made = stored.get(ip.name, {}).get("files") if rows.get(ip.name, ("", ""))[1] == "ip" else None
         if ip.sources:
-            add_sources(grp, ip.name, ip.sources, project_dir)
+            add_sources(grp, ip.name, ip.sources, project_dir, made)
         elif gen is not None:
-            add_sources(grp, ip.name, gen.sources, gen.folder)
+            add_sources(grp, ip.name, gen.sources, gen.folder, made)
+        elif made:
+            add_sources(grp, ip.name, [], project_dir, made)
         if _has_slave(ip):
             try:
                 spec = G.spec_from_ipblock(ip)
@@ -155,9 +172,12 @@ def plan(project, gens=None, project_dir=""):
             p.warnings.append(tr("{0}: no HDL files listed (add its source files in the IP Library)").format(ip.name))
 
     # ---- HDL Generator blocks (instances of IPs with a generator, blocks added by hand)
-    stored = (project.hdl_gen or {}).get("blocks", {})
     for name, (gid, kind) in rows.items():
         gen = gens.get(gid)
+        if kind == "ip":            # configured as a whole: its files are among the IP's sources above
+            if not stored.get(name):
+                p.warnings.append(tr("{0}: not configured yet, the generator's defaults are used").format(name))
+            continue
         if kind == "instance":
             inst = project.get_instance(name)
             d = project.definition_of(inst) if inst is not None else None
@@ -367,7 +387,7 @@ class Block:
 def blocks(project, pl: Plan):
     """[Block] of the project, in section order (SECTIONS)."""
     stored = (project.hdl_gen or {}).get("blocks", {})
-    rows = {n: (g, k) for n, g, k in GN.rows(project)}
+    rows = {n: (g, k) for n, g, k in pl.rows}
 
     def of(groups, owners=None):
         """Items of `groups` (and of ip/common/ used by them), optionally only those of `owners`
@@ -397,6 +417,11 @@ def blocks(project, pl: Plan):
             for i in gen_insts:
                 out.append(Block(f"instance:{i.name}", "slaves", i.name, "instance", ip.name, rows[i.name][0], i.base,
                                  bool(stored.get(i.name, {}).get("params")), ip.name, of({ip.name}, {ip.name, i.name})))
+            done.add(ip.name)
+            continue
+        if rows.get(ip.name, ("", ""))[1] == "ip":
+            out.append(Block(f"ip:{ip.name}", "slaves", ip.name, "ip", ip.name, rows[ip.name][0], insts[0].base,
+                             bool(stored.get(ip.name)), ip.name, of({ip.name})))
             done.add(ip.name)
             continue
         kind = "slave" if _has_slave(ip) else "source"

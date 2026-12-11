@@ -19,11 +19,21 @@ library folders) and in <AXIL Studio>/generators.
 
 Protocol (the application is started in its folder, generators/sdk on PYTHONPATH):
     <command> --in IN.json --out OUT.json [--batch] [--lang tr]
-IN:  {"name": "UART1", "ip": "axiluart_phy", "base": 327680, "settings": {...}}  (settings {} = defaults)
+IN:  {"name": "UART1", "ip": "axiluart_phy", "base": 327680, "settings": {...}}  (settings {} = defaults;
+     scope "ip" adds "module": the name of the IP's slave module)
 OUT: {"settings": {...}, "params": {"INITIAL_SETUP": "31'd434", ...}, "summary": "115200 8N1 ..."}
 With --batch the application computes OUT from the settings without a window (Generate all).
 Exit code 0 = OUT written; the window's Cancel exits with 3 and writes nothing; other codes are
 errors (stderr says why).
+
+An IP whose settings change more than parameter values (its register map, its own top file) has a
+generator with `"scope": "ip"`: one configuration for the IP (every instance of it), and no
+<instance>_pk.v (`module` and `source` may be left out). IN's "name" is the IP's name, its "module" the
+name of the IP's slave module (axil_gen.REQUEST in the SDK). OUT may add:
+    "regspec": {...}   the IP's register spec for these settings (axilgen.ModuleSpec): it becomes the
+                       project's register map of the IP (Debug Bridge, C header, generated slave)
+    "files": {"top.vhd": "..."}   HDL files made for these settings: each replaces the IP source of
+                       the same file name in the export (or is added after the sources)
 
 This module has no Qt.
 """
@@ -64,6 +74,7 @@ class Generator:
     protocol: int = PROTOCOL
     shadowed: List[str] = field(default_factory=list)
     sources: List[str] = field(default_factory=list)   # absolute paths: the module's HDL in compile order
+    scope: str = "instance"     # "instance": a block per instance; "ip": one configuration of the IP
 
     @staticmethod
     def _text(v, lang):
@@ -94,15 +105,18 @@ def load_manifest(path):
         raise GeneratorError(f"{path}: not an HDL generator manifest")
     gid, cmd = str(d.get("id", "")).strip(), d.get("command")
     module, source = str(d.get("module", "")).strip(), str(d.get("source", "")).strip()
-    if not gid or not module or not source or not isinstance(cmd, list) or not cmd:
+    scope = str(d.get("scope", "instance")).strip() or "instance"
+    if scope not in ("instance", "ip"):
+        raise GeneratorError(f"{path}: 'scope' must be \"instance\" or \"ip\"")
+    if not gid or not isinstance(cmd, list) or not cmd or (scope == "instance" and (not module or not source)):
         raise GeneratorError(f"{path}: 'id', 'module', 'source' and 'command' (a list) are required")
     folder = os.path.dirname(os.path.abspath(path))
-    src = source if os.path.isabs(source) else os.path.normpath(os.path.join(folder, source))
+    src = "" if not source else source if os.path.isabs(source) else os.path.normpath(os.path.join(folder, source))
     from axil_studio.core import sources as SRC
-    srcs = [SRC.resolve(x, folder) for x in d.get("sources", []) if str(x).strip()] or [src]
+    srcs = [SRC.resolve(x, folder) for x in d.get("sources", []) if str(x).strip()] or ([src] if src else [])
     return Generator(gid, d.get("title") or gid, module, src, [str(c) for c in cmd], folder,
                      d.get("desc", ""), str(d.get("version", "")), int(d.get("protocol", PROTOCOL)),
-                     sources=srcs)
+                     sources=srcs, scope=scope)
 
 
 def _manifests(folder, depth=2):
@@ -192,15 +206,25 @@ def masters(project):
     return out
 
 
-def rows(project):
+def ip_scoped(gens, gid):
+    g = (gens or {}).get(gid)
+    return g is not None and g.scope == "ip"
+
+
+def rows(project, gens=None):
     """[(name, generator id, kind)] the HDL Generator makes blocks for: address-map instances whose IP
-    has a generator ("instance"), the bus masters of the System Builder that have one
+    has a generator ("instance"; with `gens`, an IP whose generator has scope "ip" gives one row
+    named after the IP: "ip"), the bus masters of the System Builder that have one
     ("master", e.g. the hexbus Debug Bridge), then the blocks added by hand ("block")."""
     out = []
     for inst, _ in project.walk():
         d = project.definition_of(inst)
         if d is not None and getattr(d, "hdl_gen", "") and not inst.bridge:
-            out.append((inst.name, d.hdl_gen, "instance"))
+            if ip_scoped(gens, d.hdl_gen):
+                if not any(n == d.name and k == "ip" for n, _, k in out):
+                    out.append((d.name, d.hdl_gen, "ip"))
+            else:
+                out.append((inst.name, d.hdl_gen, "instance"))
     names = {n for n, _, _ in out}
     for name, gid, _where in masters(project):
         if gid and name not in names:
@@ -212,8 +236,22 @@ def rows(project):
     return out
 
 
+def row_of(project, name, gens=None):
+    """The row of `name`; for an instance of an IP configured as a whole ("ip"), the IP's row."""
+    rs = rows(project, gens)
+    row = next((r for r in rs if r[0] == name), None)
+    if row is None:
+        inst = project.get_instance(name)
+        d = project.definition_of(inst) if inst is not None else None
+        if d is not None:
+            row = next((r for r in rs if r[0] == d.name and r[2] == "ip"), None)
+    return row
+
+
 def instance_base(project, name):
     inst = project.get_instance(name)
+    if inst is None and project.get_ip(name) is not None:
+        inst = next((i for i, _ in project.walk() if i.ip == name and not i.bridge), None)
     return inst.base if inst is not None else 0
 
 
@@ -227,8 +265,16 @@ def app_command(gen, infile, outfile, batch=False, lang="en"):
 
 def request(project, name, gen):
     e = blocks(project).get(name, {})
-    return {"name": name, "ip": gen.module, "base": instance_base(project, name),
-            "settings": dict(e.get("settings") or {})}
+    req = {"name": name, "ip": gen.module or name, "base": instance_base(project, name),
+           "settings": dict(e.get("settings") or {})}
+    ip = project.get_ip(name) if gen.scope == "ip" else None
+    if ip is not None:              # the name of the IP's slave module (the generator's files use it)
+        from . import axilgen as G
+        try:
+            req["module"] = G.spec_from_ipblock(ip).module
+        except (G.SpecError, TypeError, KeyError, ValueError):
+            req["module"] = ip.name
+    return req
 
 
 def run_batch(gen, req, timeout=60, lang="en"):
@@ -253,15 +299,54 @@ def read_result(path):
         out = json.load(fh)
     if not isinstance(out, dict) or not isinstance(out.get("params"), dict):
         raise GeneratorError(tr("The generator gave no parameter values"))
+    if out.get("regspec") is not None and not isinstance(out["regspec"], dict):
+        raise GeneratorError(tr("The generator gave a register spec that is not valid"))
+    files = out.get("files")
+    if files is not None:
+        if not isinstance(files, dict) or not all(isinstance(k, str) and isinstance(v, str) for k, v in files.items()):
+            raise GeneratorError(tr("The generator gave files that are not valid"))
+        for k in files:
+            if not k or k != os.path.basename(k) or k in (".", "..") or "/" in k or "\\" in k:
+                raise GeneratorError(tr("The generator gave a file name that is not valid: {0}").format(k))
     return out
 
 
+def apply_regspec(project, name, regspec):
+    """Make `regspec` the register map of the project's IP `name` (its instances follow)."""
+    from . import addrmap
+    from . import axilgen as G
+    ip = project.get_ip(name)
+    if ip is None:
+        raise GeneratorError(tr("{0}: the generator gave a register map but the project has no such IP").format(name))
+    try:
+        spec = G.ModuleSpec.from_dict(regspec)
+        errs = spec.validate()
+    except (G.SpecError, TypeError, KeyError, AttributeError, ValueError) as exc:
+        errs = [str(exc)]
+    if errs:
+        raise GeneratorError(tr("{0}: the generator gave a register map with errors: {1}").format(name, "; ".join(errs)))
+    made = G.to_ipblock(spec)
+    ip.registers, ip.regspec = made.registers, dict(regspec)
+    ip.desc = made.desc or ip.desc
+    try:
+        addrmap.readdress(project)
+    except ValueError:
+        pass
+
+
 def store(project, name, gen_id, result, free=False):
-    """Keep a generator's result in the project (settings, params, summary)."""
+    """Keep a generator's result in the project (settings, params, summary; files made for the
+    settings). A register spec in the result becomes the IP's register map."""
+    if result.get("regspec") is not None:
+        apply_regspec(project, name, result["regspec"])
     e = blocks(project).setdefault(name, {})
     e.update({"generator": gen_id, "settings": result.get("settings") or {},
               "params": {k: str(v) for k, v in result["params"].items()},
               "summary": str(result.get("summary", ""))})
+    if result.get("files"):
+        e["files"] = dict(result["files"])
+    else:
+        e.pop("files", None)
     if free:
         e["free"] = True
     return e
@@ -305,7 +390,7 @@ def run_all(project, gens, names=None, lang="en"):
     """Run every listed block's generator in batch mode with its stored settings and store the
     result (the values the export builds in). Returns [errors]."""
     errors = []
-    for name, gid, kind in rows(project):
+    for name, gid, kind in rows(project, gens):
         if names is not None and name not in names:
             continue
         gen = gens.get(gid)
@@ -323,7 +408,7 @@ def generate_all(project, gens, outdir, names=None, lang="en"):
     """Run every listed block's generator in batch mode with its stored settings (defaults when it
     has none), store the result and write <name>_pk.v. Returns ([paths], [errors])."""
     paths, errors = [], []
-    for name, gid, kind in rows(project):
+    for name, gid, kind in rows(project, gens):
         if names is not None and name not in names:
             continue
         gen = gens.get(gid)
@@ -333,7 +418,8 @@ def generate_all(project, gens, outdir, names=None, lang="en"):
         try:
             res = run_batch(gen, request(project, name, gen), lang=lang)
             e = store(project, name, gid, res, free=(kind == "block"))
-            paths.append(write_block(gen, name, e["params"], outdir, e.get("summary", "")))
+            if kind != "ip":
+                paths.append(write_block(gen, name, e["params"], outdir, e.get("summary", "")))
         except (GeneratorError, OSError, ValueError) as exc:
             errors.append(str(exc))
     return paths, errors

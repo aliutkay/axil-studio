@@ -11,6 +11,27 @@ Geliştirme aşamaları: **early-alpha → alpha → beta → release**. AXIL St
 - Her sürüm için bu dosyaya bir bölüm eklenir ve `early-alpha-<hub sürümü>` etiketi atılır.
 - early-alpha boyunca eski dosya biçimleriyle geriye dönük uyumluluk yoktur; alpha'dan itibaren sağlanır.
 
+## early-alpha 0.1.80 — ARINC 429 IP'si HDL Generator'dan yapılandırılır
+- **IP üreticileri** (`"scope": "ip"`): ayarları yalnız parametre değil, register haritasını ve IP'nin kendi top
+  dosyasını da değiştiren IP'ler için yeni üretici türü. IP başına tek yapılandırma vardır; HDL Generator IP'yi
+  bir kez listeler, System Builder'da herhangi bir örneğin *HDL bloğunu yapılandır* komutu da onu açar.
+  - Üreticinin döndürdüğü `regspec` IP'nin projedeki register haritası olur; Debug Bridge, C header ve üretilen
+    AXI4-Lite slave yeni haritayı izler, adres penceresi gerekirse büyür.
+  - Üreticinin döndürdüğü `files` (örn. `arinc429_ip.vhd`) export'ta IP'nin aynı adlı kaynak dosyasının yerine
+    yazılır, derleme sırası korunur. Dosya listesinde "generator üretti" olarak görünür.
+  - Üreticiye IP'nin slave modül adı (`module`) gönderilir; IP projede başka adla kullanılsa da dosyalar uyumlu kalır.
+  - Bozuk sonuç (geçersiz register haritası, klasörlü dosya adı) reddedilir, IP'nin haritası değişmez.
+  - SDK: `Result.regspec`, `Result.files`, `axil_gen.REQUEST`; parametresi olmayan üreticide sonuç tablosunun
+    sonundaki boş satır kalktı.
+- **ARINC 429** (a429 deposu): `generator/` klasöründe IP üreticisi. Saat, RX kanal sayısı, TX / TX BIT, Word /
+  Error RAM derinliği, Bit Diagnostic, RAM stili ve top portları HDL Generator'daki *Configure…* penceresinden
+  seçilir; HS / LS preset'leri saatten hesaplanır. Varsayılan ayarlar depodaki `arinc429_ip.vhd` ve kütüphanedeki
+  haritanın aynısını verir. Kütüphane kaydına `"hdl_gen": "arinc429"` eklendi.
+- HDL Generator: IP üreticisinin bloğunda "Packed AXI wrapper" kutusu gösterilmez (top portlarını üretici seçer).
+- Testler: `tests/test_ip_generator.py` (örnek bir IP üreticisiyle register haritası, kaynak değişimi, bozuk
+  sonuçlar; a429 deposu yanındaysa ARINC 429 üreticisi). 2, 4 ve 16 RX ile üretilen VHDL GHDL'de, slave
+  Icarus Verilog'da hatasız derlendi.
+
 ## early-alpha 0.1.79 — Bozuk dosyalar programı kilitlemez
 - **Takılma düzeltildi**: elle düzenlenmiş ya da bozulmuş bir proje, kütüphane veya register spec dosyasında bir bit
   alanının konumu ya da genişliği dev bir sayı olunca (örn. `"width": 1099511627776`) maske hesabı milyonlarca bitlik

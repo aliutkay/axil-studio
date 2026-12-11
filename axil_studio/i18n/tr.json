@@ -1844,5 +1844,11 @@
  "project file": "proje dosyası",
  "register spec": "register spec",
  "text expected": "metin olmalı",
- "{0} is outside {1}…{2}": "{0}, {1}…{2} aralığının dışında"
+ "{0} is outside {1}…{2}": "{0}, {1}…{2} aralığının dışında",
+ "made by the generator": "generator üretti",
+ "The generator gave a register spec that is not valid": "Generator'ın verdiği register spec geçerli değil",
+ "The generator gave files that are not valid": "Generator'ın verdiği dosyalar geçerli değil",
+ "The generator gave a file name that is not valid: {0}": "Generator'ın verdiği dosya adı geçerli değil: {0}",
+ "{0}: the generator gave a register map but the project has no such IP": "{0}: generator bir register haritası verdi ama projede böyle bir IP yok",
+ "{0}: the generator gave a register map with errors: {1}": "{0}: generator'ın verdiği register haritasında hata var: {1}"
 }

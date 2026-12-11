@@ -585,6 +585,12 @@ blok generic görmez, 32 bitlik değerler taşmaz.
 | `axiluart_phy` | saat, baud, veri / parite / stop, hat (TTL/RS-232, RS-422, RS-485 4 / 2 telli, yankılı), DE lead / tail µs, FIFO, pinler, RTS/CTS | `INITIAL_SETUP`, `DEF_CTRL`, `DEF_TIMING`, `LGFLEN`, `HAS_*` |
 | `hexbus_axil_top` | saat, baud, adres genişliği | `CLK_FREQ_HZ`, `BAUD_RATE`, `C_AXI_ADDR_WIDTH` |
 | `axilgpio` | çıkış / giriş sayısı, reset sonrası çıkışlar | `NOUT`, `NIN`, `DEFAULT_OUTPUT` |
+| `arinc429` (a429 deposu, `generator/`) | saat, RX kanal sayısı, TX / TX BIT, Word / Error RAM derinliği, Bit Diagnostic, RAM stili, top portları | parametre yok: register haritası ve `arinc429_ip.vhd` |
+
+**IP üreticileri** (`"scope": "ip"`): ayarları register haritasını da değiştiren IP'ler (ARINC 429) için IP başına
+tek yapılandırma. HDL Generator IP'yi bir kez listeler; sonuç IP'nin projedeki register haritası olur (Debug Bridge,
+C header ve slave onu izler) ve üreticinin yazdığı dosyalar (örn. `arinc429_ip.vhd`) export'ta IP'nin aynı adlı
+kaynak dosyasının yerine geçer. `<örnek>_pk.v` yazılmaz.
 
 IP, üreticisini kütüphane kaydında belirtir (`"hdl_gen": "axiluart_phy"`). Yeni üretici yazmak
 (manifest, `generators/sdk/axil_gen.py`, protokol): `generators/README.md`.

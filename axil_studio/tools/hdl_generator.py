@@ -43,6 +43,7 @@ from axil_studio.tools import hdl_editor
 from axil_studio.tools.base import ToolPage
 
 ROLE = Qt.ItemDataRole.UserRole
+GEN_KINDS = ("instance", "ip", "master", "block")      # blocks a generator makes (Configure…)
 SECTION_TEXT = {"slaves": tr("Slaves · System Builder"),
                 "masters": tr("Masters · System Builder"),
                 "xbars": tr("Interconnects · System Builder → ip/interconnect/"),
@@ -248,7 +249,7 @@ class HdlGeneratorPage(ToolPage):
 
     def _comes_from(self, b):
         where = f" · {hex32(b.base)}" if b.base is not None else ""
-        if b.kind in ("instance", "master", "block"):
+        if b.kind in GEN_KINDS:
             return self._gen_label(b.gen) + where
         if b.kind == "slave":
             return tr("Register map → slave") + where
@@ -264,7 +265,7 @@ class HdlGeneratorPage(ToolPage):
 
     def _settings_text(self, b):
         stored = (self.proj.hdl_gen or {}).get("blocks", {})
-        if b.kind in ("instance", "master", "block"):
+        if b.kind in GEN_KINDS:
             if b.gen not in self.gens:
                 return tr("generator '{0}' not found").format(b.gen)
             return stored.get(b.name, {}).get("summary") if b.configured else tr("⚠ not configured")
@@ -342,12 +343,13 @@ class HdlGeneratorPage(ToolPage):
             top.addChild(row)
             for f in b.files:
                 fs = self._states.get(f.rel, "")
-                frow = QTreeWidgetItem([f.name, FILE_KIND.get(f.kind, f.kind) if f.group != E.COMMON
-                                        else tr("shared → common/"), "",
+                kind = tr("made by the generator") if f.make is not None and f.kind == "source" \
+                    else FILE_KIND.get(f.kind, f.kind)
+                frow = QTreeWidgetItem([f.name, kind if f.group != E.COMMON else tr("shared → common/"), "",
                                         STATE_TEXT.get(fs, ""), ""])
                 frow.setData(0, ROLE, ("file", b.key, f.rel))
                 frow.setToolTip(0, f.rel)
-                if f.kind == "source":
+                if f.kind == "source" and f.make is None:
                     frow.setToolTip(0, f"{f.rel}\n{f.src}")
                 for c in (1, 2):
                     frow.setForeground(c, muted)
@@ -463,17 +465,20 @@ class HdlGeneratorPage(ToolPage):
 
     def selected_name(self):
         b = self._block()
-        return b.name if b is not None and b.kind in ("instance", "master", "block") else None
+        return b.name if b is not None and b.kind in GEN_KINDS else None
 
     def config_targets(self):
         """Generator blocks the selection stands for."""
         b = self._block()
-        return [b.name] if b is not None and b.kind in ("instance", "master", "block") else []
+        return [b.name] if b is not None and b.kind in GEN_KINDS else []
 
     def slave_ip(self):
         """The project IP whose slave (made from its register map) the selected block is."""
         b = self._block()
-        return self.proj.get_ip(b.ip) if b is not None and b.kind == "slave" else None
+        if b is None or b.kind not in ("slave", "ip"):
+            return None
+        ip = self.proj.get_ip(b.ip)
+        return ip if ip is not None and (b.kind == "slave" or E._has_slave(ip)) else None
 
     def spec_data(self):
         """HDL spec of the selected slave or crossbar (what its Verilog is made from), or None."""
@@ -525,7 +530,7 @@ class HdlGeneratorPage(ToolPage):
             self.refresh()
             return
         ip = self.slave_ip()
-        if ip is None:
+        if ip is None or b is None or b.kind != "slave":
             return
         spec = G.spec_from_ipblock(ip)
         if spec.packed == on:
@@ -540,7 +545,7 @@ class HdlGeneratorPage(ToolPage):
 
     def _selection_changed(self):
         b = self._block()
-        cfg = b is not None and b.kind in ("instance", "master", "block") and b.gen in self.gens
+        cfg = b is not None and b.kind in GEN_KINDS and b.gen in self.gens
         self.cfg_btn.setEnabled(cfg)
         self.d_cfg.setVisible(cfg)
         self.rm_btn.setEnabled(b is not None and b.section == "hand")
@@ -553,7 +558,7 @@ class HdlGeneratorPage(ToolPage):
         self.tb_btn.setVisible(ip is not None)
         self.tb_btn.setEnabled(self.has_iverilog and ip is not None)
         xbar = b is not None and b.kind == "xbar"
-        self.packed_cb.setVisible(ip is not None or xbar)
+        self.packed_cb.setVisible((ip is not None and b.kind == "slave") or xbar)   # "ip": its generator decides
         self.packed_cb.setToolTip(tr("For every interconnect: besides the crossbar with separate AXI ports, also a block with packed\nREQ / RSP ports (<module>_pk.v) for HDL Designer.") if xbar else
                                   tr("Besides the IP with S_AXI_* ports, also generates a block with packed\nSLAVE_AXI_REQ / SLAVE_AXI_RSP ports (<module>_pk.v) for HDL Designer."))
         if xbar:
@@ -600,7 +605,7 @@ class HdlGeneratorPage(ToolPage):
 
     def _details(self, b):
         parts = [self._comes_from(b)]
-        if b.kind in ("instance", "master", "block"):
+        if b.kind in GEN_KINDS:
             g = self.gens.get(b.gen)
             parts.append(f"{b.gen} {g.version}" if g else tr("generator '{0}' not found").format(b.gen))
             if not b.configured:
@@ -679,7 +684,7 @@ class HdlGeneratorPage(ToolPage):
             return tr("Give the block a name.")
         if not name.replace("_", "").isalnum() or name[0].isdigit():
             return tr("Use letters, digits and _ (not starting with a digit).")
-        if any(n == name for n, _, _ in GN.rows(self.proj)) or self.proj.get_instance(name) is not None \
+        if any(n == name for n, _, _ in GN.rows(self.proj, self.gens)) or self.proj.get_instance(name) is not None \
                 or self.proj.get_ip(name) is not None:
             return tr("'{0}' is already used.").format(name)
         return ""
@@ -772,7 +777,7 @@ class HdlGeneratorPage(ToolPage):
         if b is None:
             return m
         f = self._selected_item()
-        if b.kind in ("instance", "master", "block"):
+        if b.kind in GEN_KINDS:
             self._act(m, tr("Configure {0}…").format(b.name), self.configure_selected,
                       "" if b.gen in self.gens else tr("generator '{0}' not found").format(b.gen))
         else:
@@ -784,9 +789,10 @@ class HdlGeneratorPage(ToolPage):
             m.addAction(tr("Edit register map"), self._edit_regmap)
         ip = self.slave_ip()
         if ip is not None:
-            a = m.addAction(self.packed_cb.text(), lambda: self.packed_cb.setChecked(not self.packed_cb.isChecked()))
-            a.setCheckable(True)
-            a.setChecked(self.packed_cb.isChecked())
+            if b.kind == "slave":
+                a = m.addAction(self.packed_cb.text(), lambda: self.packed_cb.setChecked(not self.packed_cb.isChecked()))
+                a.setCheckable(True)
+                a.setChecked(self.packed_cb.isChecked())
             self._act(m, tr("Run testbench"), self.run_testbench, "" if self.has_iverilog else tr("iverilog not found"))
         if b.section in ("masters", "xbars"):
             m.addAction(tr("Connections in the System Builder…"), lambda: self.open_tool("interconnect"))
@@ -812,7 +818,7 @@ class HdlGeneratorPage(ToolPage):
         f = item or self._selected_item()
         if f is None:
             return None
-        if f.kind == "source":
+        if f.kind == "source" and f.make is None:
             path, generated = f.src, False
         else:
             out = self.outdir()
@@ -835,9 +841,10 @@ class HdlGeneratorPage(ToolPage):
         return r
 
     def configure(self, name):
-        row = next((r for r in GN.rows(self.proj) if r[0] == name), None)
+        row = GN.row_of(self.proj, name, self.gens)
         if row is None:
             return
+        name = row[0]
         gen = self.gens.get(row[1])
         if gen is None:
             return QMessageBox.warning(self, self.title, tr("Generator '{0}' not found.").format(row[1]))
@@ -873,7 +880,10 @@ class HdlGeneratorPage(ToolPage):
         self.apply_result(name, row[1], res, row[2] == "block")
 
     def apply_result(self, name, gid, res, free=False):
-        GN.store(self.proj, name, gid, res, free)
+        try:
+            GN.store(self.proj, name, gid, res, free)
+        except GN.GeneratorError as exc:
+            return QMessageBox.warning(self, self.title, str(exc))
         self.ctx.mark_modified(self.tool_id)
         self.refresh()
         self.select(name)
@@ -903,11 +913,11 @@ class HdlGeneratorPage(ToolPage):
         if not out:
             return None
         chosen = [b for b in self._blocks if keys is None or b.key in keys]
-        names = None if keys is None else {b.name for b in chosen if b.kind in ("instance", "master", "block")}
+        names = None if keys is None else {b.name for b in chosen if b.kind in GEN_KINDS}
         QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
         try:
             errors = GN.run_all(self.proj, self.gens, names, language()) if names is None or names else []
-            if GN.rows(self.proj) and (names is None or names):
+            if GN.rows(self.proj, self.gens) and (names is None or names):
                 self.ctx.mark_modified(self.tool_id)
             pl = self.plan()
             errors += pl.errors

@@ -83,4 +83,23 @@ Protocol, if you write the application in another language:
 - **`--batch`:** no window; exit 1 with the errors on stderr.
 - **Exit code 3:** Cancel.
 
-Tests: `tests/test_hdl_generator.py`.
+## IP generators (`"scope": "ip"`)
+Some IPs change more than parameter values with their settings: the number of channels changes the
+register map, and the IP's own top file is written for the settings. Their generator has
+`"scope": "ip"` in its manifest (`module` and `source` may be left out):
+
+- One configuration for the IP: the HDL Generator lists the IP once (all its instances), and
+  *Configure HDL block* on any instance opens it. No `<instance>_pk.v` / `_axi.v` is written.
+- IN has `"module"`: the name of the IP's slave module in the project (the SDK gives it as
+  `axil_gen.REQUEST["module"]`; the generator's files must use it).
+- OUT may add `"regspec"` (the IP's register spec for these settings, `Result.regspec`): it becomes
+  the project's register map of the IP, so the Debug Bridge, the C header and the generated slave follow.
+- OUT may add `"files"` (`{"file name": "text"}`, `Result.files`): each replaces the IP source of the
+  same file name in the export (compile order kept); other names are added after the sources.
+  File names are plain names, without folders.
+
+Example: the ARINC 429 IP (`a429` repository, `generator/`): clock, RX channels, TX / TX BIT, RAM
+depths, Bit Diagnostic, RAM style, top ports → its register map and `arinc429_ip.vhd`. The script
+`vhdl/scripts/gen_axil_spec.py` of that repository makes the same files from the command line.
+
+Tests: `tests/test_hdl_generator.py`, `tests/test_ip_generator.py`.
