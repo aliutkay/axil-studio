@@ -392,7 +392,30 @@ class Project:
             return cmdseq.register_map(st["DMEM_AW"], st["IMEM_AW"])
         if inst.bridge or not inst.ip:
             return None
-        return self.get_ip(inst.ip)
+        d = self.get_ip(inst.ip)
+        if d is None or not d.hdl_gen:
+            return d
+        e = ((self.hdl_gen or {}).get("blocks") or {}).get(inst.name)
+        spec = e.get("regspec") if isinstance(e, dict) else None
+        return self._configured(inst.name, d, spec) if isinstance(spec, dict) else d
+
+    def _configured(self, name, d, spec):
+        """The register map of instance `name` that its HDL generator made from its settings (an IP
+        such as ARINC 429 whose channels change its registers): the definition `d` with the
+        registers of `spec`. One object per (definition, spec), so it can be compared with `is`."""
+        cache = self.__dict__.setdefault("_configured_cache", {})
+        hit = cache.get(name)
+        if hit is not None and hit[0] is d and hit[1] is spec:
+            return hit[2]
+        from . import axilgen as G
+        try:
+            made = G.to_ipblock(G.ModuleSpec.from_dict(spec))
+        except (G.SpecError, TypeError, KeyError, AttributeError, ValueError, OverflowError):
+            return d                     # a damaged stored map: the IP's own
+        ip = IPBlock(d.name, 0, made.desc or d.desc, made.registers, d.source, d.version, regspec=spec,
+                     panel=d.panel, hdl_gen=d.hdl_gen, sources=list(d.sources))
+        cache[name] = (d, spec, ip)
+        return ip
 
     def address_ips(self) -> List[IPBlock]:
         """One IPBlock per address-map entry with a register map: instance name, instance base and

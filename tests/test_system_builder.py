@@ -94,7 +94,8 @@ def test_page(qapp, no_dialogs):
     assert not any(t.startswith("Add") or "register map" in t for t in texts)
     page._fill_add_menu(page.add_menu, True)
     acts = [a.text() for a in page.add_menu.actions() if a.text()]
-    assert len(acts) == 4 and all("SEQ_GPIO" in a for a in acts)
+    assert len(acts) == 5 and all("SEQ_GPIO" in a for a in acts)
+    assert any(a.startswith("Command sequencer") for a in acts)       # a sequencer without the type choice
     page.search.setText("uart2")
     shown = []
     def walk(it):
@@ -233,3 +234,51 @@ def test_diagram_is_symmetric(qapp, no_dialogs):
             mid = (min(m) + max(m)) / 2
             assert abs(r.center().y() - mid) < 0.6, (mode, name)
             assert abs((min(s) + max(s)) / 2 - mid) < 0.6, (mode, name)
+
+
+def test_ip_settings_in_the_inspector(qapp, tmp_path, monkeypatch):
+    """An instance whose IP has an HDL generator shows its settings in the right panel and configures
+    it from there (here: a UART PHY instance)."""
+    from axil_studio import hub
+    from axil_studio.core import generators as GN
+    from axil_studio.dialogs import BridgeDialog
+    from axil_studio.project import ProjectContext
+    from axil_studio.tools import gen_config
+    ctx = ProjectContext(qapp)
+    ctx.project = Project.load(RS485)
+    GN.blocks(ctx.project).pop("UART1", None)
+    w = hub.ToolWindow(ctx, "system", owned=False)
+    page = w.page
+    inst = ctx.project.get_instance("UART1")
+    page.select_node(("inst", inst.name), "tree")
+    assert not page.gen_box.isHidden() and page.gen_btn.isEnabled()
+    assert "defaults" in page.gen_card.note.text()
+    calls = []
+
+    def fake_start(parent, project, gens, name, done, failed):
+        calls.append(name)
+        gid = "hexbus_axil_top" if name == "hexbus" else "axiluart_phy"
+        done(name, gid, {"settings": {"baud": 9600}, "params": {"LGFLEN": 4}, "summary": "9600",
+                                    "info": [["Baud", "9600"]]}, False)
+        return None
+    monkeypatch.setattr(gen_config, "start", fake_start)
+    page.configure_ip()
+    assert calls == [inst.name]
+    assert GN.blocks(ctx.project)[inst.name]["info"] == [["Baud", "9600"]]
+    page.select_node(("inst", inst.name), "tree")
+    assert "defaults" not in page.gen_card.note.text()
+    assert page.gen_card.state.text() == "configured" and not page.gen_card.tiles_w.isHidden()
+    # the master with a generator (hexbus) has its card on the connection page
+    page.select_node(("master", "", 0), "tree")
+    assert not page.m_gen_box.isHidden() and page.m_gen_card.btn.isEnabled()
+    page.configure_master()
+    assert calls[-1] == "hexbus"
+    # Add -> Command sequencer: the dialog opens with the sequencer type chosen
+    seen = {}
+
+    def ask(cls, parent, *args, **kw):
+        seen.update(kw)
+        return None
+    monkeypatch.setattr(BridgeDialog, "ask", classmethod(ask))
+    page.am.add_sequencer()
+    assert seen.get("kind") == "cmd_seq"

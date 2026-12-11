@@ -88,9 +88,10 @@ class Result:
     info: list = field(default_factory=list)       # [(label, value)] shown next to the settings
     errors: list = field(default_factory=list)     # block OK / batch
     warnings: list = field(default_factory=list)   # labels and messages: str or {"en": .., "tr": ..}
-    # generators with "scope": "ip" only
-    regspec: Optional[dict] = None   # the IP's register spec for these settings
-    files: dict = field(default_factory=dict)   # {file name: HDL text} in place of the IP's source of that name
+    # generators with "wrap": false only (they write the instance's HDL)
+    regspec: Optional[dict] = None   # the instance's register spec for these settings (module: REQUEST["module"])
+    files: dict = field(default_factory=dict)   # {file name: HDL text} of the instance
+    drop: list = field(default_factory=list)    # IP sources the instance does not use
 
     def out(self, settings):
         d = {"settings": settings, "summary": T(self.summary),
@@ -100,7 +101,31 @@ class Result:
             d["regspec"] = self.regspec
         if self.files:
             d["files"] = dict(self.files)
+        if self.drop:
+            d["drop"] = list(self.drop)
         return d
+
+
+def shown(fields, settings):
+    """[[label, value text]] of the settings as the window shows them (enabled fields only): AXIL Studio
+    shows them where the instance is configured (System Builder)."""
+    out = []
+    for f in fields:
+        if f.enabled is not None and not f.enabled(settings):
+            continue
+        v = settings.get(f.key, f.default)
+        if f.kind == "choice":
+            text = T(next((lab for val, lab in f.choices if val == v), v))
+        elif f.kind == "bool":
+            text = "✓" if v else "✗"
+        elif f.kind == "float":
+            text = f"{v:g}"
+        else:
+            text = str(v)
+        if f.unit and f.kind in ("int", "float", "choice"):
+            text += f" {T(f.unit)}"
+        out.append([T(f.label), text])
+    return out
 
 
 def settings_from(fields, given):
@@ -141,7 +166,7 @@ def run(title, fields, compute, argv=None):
         if errors:
             sys.stderr.write("; ".join(errors) + "\n")
             return 1
-        _write(a.fout, res.out(settings))
+        _write(a.fout, dict(res.out(settings), shown=shown(fields, settings)))
         return 0
     return _window(title, fields, compute, settings, req, a.fout)
 
@@ -268,5 +293,5 @@ def _window(title, fields, compute, settings, req, fout):
     update()
     if dlg.exec() != QDialog.DialogCode.Accepted:
         return CANCELLED
-    _write(fout, state["r"].out(state["s"]))
+    _write(fout, dict(state["r"].out(state["s"]), shown=shown(fields, state["s"])))
     return 0

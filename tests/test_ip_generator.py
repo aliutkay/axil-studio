@@ -1,5 +1,5 @@
-"""HDL generators with "scope": "ip" (core/generators.py): one configuration of an IP that gives its
-register map and files that replace its own sources in the export (the ARINC 429 IP works this way)."""
+"""HDL generators with "wrap": false (core/generators.py): every instance has its own settings, which
+give its own register map, slave module and HDL files (the ARINC 429 IP works this way)."""
 
 import json
 import os
@@ -21,12 +21,14 @@ GEN = textwrap.dedent('''
 
     def compute(s):
         mod = axil_gen.REQUEST.get("module", "my_axil")
+        top = mod.replace("_axil", "_top")
         r = Result(summary=f"{s['regs']} registers")
         r.regspec = {"format": "axil-regspec", "version": 1, "module": mod, "desc": f"IP with {s['regs']}",
                      "registers": [{"name": f"R{k}", "offset": hex(4 * k),
                                     "fields": [{"name": f"R{k}", "lsb": 0, "width": 8, "kind": "RW"}]}
                                    for k in range(s["regs"])]}
-        r.files = {"top.vhd": f"-- top of {mod}: {s['regs']} registers\\n", "extra.vhd": "-- extra\\n"}
+        r.files = {f"{top}.vhd": f"-- top of {mod}: {s['regs']} registers\\n"}
+        r.drop = ["top.vhd"]
         if s["bad"] == "name":
             r.files["../evil.vhd"] = "x"
         if s["bad"] == "spec":
@@ -43,7 +45,7 @@ def setup(tmp_path):
     gdir = tmp_path / "gens" / "myip"
     gdir.mkdir(parents=True)
     (gdir / "axil-generator.json").write_text(json.dumps(
-        {"format": "axil-generator", "protocol": 1, "id": "myip", "scope": "ip", "title": "My IP",
+        {"format": "axil-generator", "protocol": 1, "id": "myip", "wrap": False, "title": "My IP",
          "command": ["{python}", "gen.py"]}))
     (gdir / "gen.py").write_text(GEN)
     hdl = tmp_path / "proj" / "hdl"
@@ -51,7 +53,7 @@ def setup(tmp_path):
     (hdl / "core.vhd").write_text("-- core\n")
     (hdl / "top.vhd").write_text("-- top from the repository\n")
     gens, errors = GN.discover([str(tmp_path / "gens")])
-    assert not errors and gens["myip"].scope == "ip"
+    assert not errors and gens["myip"].wrap is False
     ip = IPBlock("MYIP", hdl_gen="myip", sources=["hdl/core.vhd", "hdl/top.vhd"],
                  regspec={"format": "axil-regspec", "version": 1, "module": "myip_axil", "desc": "",
                           "registers": [{"name": "R0", "offset": "0x0",
@@ -64,55 +66,63 @@ def setup(tmp_path):
     return proj, gens, str(tmp_path / "proj")
 
 
-def test_one_row_for_the_ip(setup):
+def test_a_row_per_instance(setup):
     proj, gens, _ = setup
-    rows = GN.rows(proj, gens)
-    assert [r for r in rows if r[1] == "myip"] == [("MYIP", "myip", "ip")]
     inst = [i.name for i, _ in proj.walk()]
-    assert len(inst) == 2 and all(GN.row_of(proj, n, gens)[0] == "MYIP" for n in inst)
-    # without the generators (not found) each instance is listed as before
-    assert [r[2] for r in GN.rows(proj) if r[1] == "myip"] == ["instance", "instance"]
-    req = GN.request(proj, "MYIP", gens["myip"])
-    assert req["module"] == "myip_axil" and req["base"] == proj.get_instance(inst[0]).base
+    assert [r for r in GN.rows(proj, gens) if r[1] == "myip"] == [(n, "myip", "instance") for n in inst]
+    req = GN.request(proj, inst[1], gens["myip"])
+    assert req["module"] == inst[1].lower() + "_axil" and req["base"] == proj.get_instance(inst[1]).base
 
 
-def test_result_becomes_register_map_and_sources(setup):
+def test_each_instance_its_own_register_map_and_files(setup):
     proj, gens, pdir = setup
-    pl = E.plan(proj, gens, pdir)
-    assert not pl.errors
-    assert [b.kind for b in E.blocks(proj, pl) if b.ip == "MYIP"] == ["ip"]
-    assert not E.blocks(proj, pl)[0].configured
-    GN.blocks(proj)["MYIP"] = {"generator": "myip", "settings": {"regs": 5}}
-    assert GN.run_all(proj, gens) == []
+    a, b = [i.name for i, _ in proj.walk()]
     ip = proj.get_ip("MYIP")
-    assert [r.name for r in ip.registers] == ["R0", "R1", "R2", "R3", "R4"] and ip.desc == "IP with 5"
-    assert ip.regspec["module"] == "myip_axil"
-    assert GN.blocks(proj)["MYIP"]["summary"] == "5 registers"
+    pl = E.plan(proj, gens, pdir)
+    assert not pl.errors and {it.name for it in pl.items if it.group == "MYIP"} >= {"core.vhd", "top.vhd", "myip_axil.v"}
+    GN.blocks(proj)[a] = {"generator": "myip", "settings": {"regs": 5}}
+    assert GN.run_all(proj, gens) == []               # b: its defaults (2 registers)
+    da, db = proj.definition_of(proj.get_instance(a)), proj.definition_of(proj.get_instance(b))
+    assert [r.name for r in da.registers] == ["R0", "R1", "R2", "R3", "R4"] and len(db.registers) == 2
+    assert len(ip.registers) == 1 and da is not ip and da.name == "MYIP"   # the IP's own map stays
+    assert da is proj.definition_of(proj.get_instance(a))                  # one object while unchanged
+    assert [r.name for r in proj.address_ips()[0].registers][-1] == "R4"
     pl = E.plan(proj, gens, pdir)
     assert not pl.errors
-    srcs = [i for i in pl.items if i.group == "MYIP" and i.kind == "source"]
-    assert [i.name for i in srcs] == ["core.vhd", "top.vhd", "extra.vhd"]      # compile order kept
-    assert srcs[0].make is None and srcs[1].text() == "-- top of myip_axil: 5 registers\n"
-    assert not any(i.kind == "block" and i.group == "MYIP" for i in pl.items)   # no <instance>_pk.v
-    slave = [i for i in pl.items if i.kind == "slave" and i.group == "MYIP"]
-    assert slave and "r4" in slave[0].text().lower()
-    b = next(b for b in E.blocks(proj, pl) if b.ip == "MYIP")
-    assert b.configured and {"top.vhd", "extra.vhd"} <= {f.name for f in b.files}
+    names = [it.name for it in pl.items if it.group == "MYIP"]
+    assert "top.vhd" not in names and "myip_axil.v" not in names         # dropped by every instance
+    for n in (a, b):
+        assert f"{n.lower()}_axil.v" in names and f"{n.lower()}_top.vhd" in names
+    top = next(it for it in pl.items if it.name == f"{a.lower()}_top.vhd")
+    assert top.text() == f"-- top of {a.lower()}_axil: 5 registers\n" and top.owner == a
+    slave = next(it for it in pl.items if it.name == f"{a.lower()}_axil.v")
+    assert "r4" in slave.text().lower()
+    blk = {x.name: x for x in E.blocks(proj, pl)}
+    assert blk[a].configured and f"{b.lower()}_top.vhd" not in {f.name for f in blk[a].files}
+    # renaming the instance keeps its settings
+    from axil_studio.tools.address_map import AddressMapPage  # noqa: F401  (the rename is the page's)
+    GN.rename_block(proj, a, "NEWNAME")
+    proj.get_instance(a).name = "NEWNAME"
+    assert len(proj.definition_of(proj.get_instance("NEWNAME")).registers) == 5
 
 
 def test_bad_results_are_refused(setup):
     proj, gens, _ = setup
-    before = [r.name for r in proj.get_ip("MYIP").registers]
+    a = next(i for i, _ in proj.walk())
+    GN.blocks(proj)[a.name] = {"generator": "myip", "settings": {"regs": 3}}
+    assert GN.run_all(proj, gens) == []
     for bad in ("name", "spec"):
-        GN.blocks(proj)["MYIP"] = {"generator": "myip", "settings": {"regs": 3, "bad": bad}}
+        GN.blocks(proj)[a.name]["settings"] = {"regs": 4, "bad": bad}
         errors = GN.run_all(proj, gens)
         assert len(errors) == 1
-        assert [r.name for r in proj.get_ip("MYIP").registers] == before
+        assert len(proj.definition_of(a).registers) == 3           # the last good map stays
+    GN.blocks(proj)[a.name]["regspec"] = {"format": "axil-regspec", "registers": "damaged"}
+    assert proj.definition_of(a) is proj.get_ip("MYIP")            # a damaged stored map: the IP's own
 
 
-def test_manifest_scope(tmp_path):
+def test_manifest_wrap(tmp_path):
     p = tmp_path / "axil-generator.json"
-    p.write_text(json.dumps({"format": "axil-generator", "id": "x", "scope": "both", "command": ["a"]}))
+    p.write_text(json.dumps({"format": "axil-generator", "id": "x", "wrap": "no", "command": ["a"]}))
     with pytest.raises(GN.GeneratorError):
         GN.load_manifest(str(p))
     p.write_text(json.dumps({"format": "axil-generator", "id": "x", "command": ["a"]}))
@@ -131,16 +141,20 @@ def test_arinc429_generator():
     gens, _ = GN.discover((), [lib])
     entry = L.IPLibrary.load(lib).entries[0]
     ip = entry.definition()
-    assert ip.hdl_gen == "arinc429"
+    assert ip.hdl_gen == "arinc429" and gens["arinc429"].wrap is False
     proj = Project("t", [ip], "")
-    A.add_instance(proj, ip.name)
-    GN.blocks(proj)[ip.name] = {"generator": "arinc429", "settings": {}}
+    A.add_instance(proj, ip.name, "A429_A")
+    A.add_instance(proj, ip.name, "A429_B")
+    GN.blocks(proj)["A429_B"] = {"generator": "arinc429", "settings": {"num_rx": 2, "clock_mhz": 100}}
     assert GN.run_all(proj, gens) == []
-    assert proj.get_ip(ip.name).regspec == entry.regspec               # defaults: the library's map
-    top = GN.blocks(proj)[ip.name]["files"]["arinc429_ip.vhd"]
+    a, b = (proj.definition_of(proj.get_instance(n)) for n in ("A429_A", "A429_B"))
+    spec = dict(entry.regspec, module="a429_a_axil")
+    assert a.regspec == spec                                          # defaults: the library's map
+    assert len(b.registers) > len(a.registers) == len(entry.ip.registers)
     with open(os.path.join(A429, "vhdl", "rtl", "arinc429_ip.vhd"), encoding="utf-8") as fh:
-        assert top == fh.read()                                       # and the repository's top
-    GN.blocks(proj)[ip.name]["settings"] = {"num_rx": 2, "clock_mhz": 100}
-    assert GN.run_all(proj, gens) == []
-    assert len(proj.get_ip(ip.name).registers) > len(entry.ip.registers)
-    assert "std_logic_vector(1 downto 0)" in GN.blocks(proj)[ip.name]["files"]["arinc429_ip.vhd"]
+        repo = fh.read()
+    top = GN.blocks(proj)["A429_A"]["files"]["a429_a_ip.vhd"]
+    assert top == repo.replace("arinc429_ip", "a429_a_ip").replace("arinc429_axil", "a429_a_axil")
+    assert "std_logic_vector(1 downto 0)" in GN.blocks(proj)["A429_B"]["files"]["a429_b_ip.vhd"]
+    pl = E.plan(proj, gens, A429)
+    assert not pl.errors and not any(it.name == "arinc429_ip.vhd" for it in pl.items)

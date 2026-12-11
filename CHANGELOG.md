@@ -11,6 +11,31 @@ Geliştirme aşamaları: **early-alpha → alpha → beta → release**. AXIL St
 - Her sürüm için bu dosyaya bir bölüm eklenir ve `early-alpha-<hub sürümü>` etiketi atılır.
 - early-alpha boyunca eski dosya biçimleriyle geriye dönük uyumluluk yoktur; alpha'dan itibaren sağlanır.
 
+## early-alpha 0.1.81 — Her ARINC 429 örneği kendi ayarıyla; IP ayarları System Builder'da
+- **Örnek başına ayar** (0.1.80'deki "IP başına tek ayar" geri alındı): aynı projede farklı ayarlı ARINC 429'lar
+  (örn. 2 RX ve 4 RX, farklı saat) olabilir. HDL'i kendisi yazan üreticiler (`"wrap": false`, eski `"scope": "ip"`
+  yerine) her örnek için çalışır:
+  - Üreticinin verdiği register haritası **örneğin** haritası olur; IP'nin kendi haritası değişmez. Debug Bridge,
+    C header ve adres penceresi örneğin haritasını kullanır (örn. RX'siz bir ARINC 429 4 KB'lık pencereye sığar).
+  - Export'ta her örneğe kendi slave'i (`<örnek>_axil.v`, `_pk.v`) ve üreticinin yazdığı dosyalar
+    (`<örnek>_ip.vhd`) yazılır; modül adları örnekten türediği için çakışmaz. Ortak kaynaklar bir kez kopyalanır;
+    bütün örneklerin kullanmadığı kaynak (depodaki `arinc429_ip.vhd`) export'a girmez.
+  - Bir örneği yeniden adlandırmak üretici ayarlarını kaybettirmez (önceden tüm üreticilerde kayboluyordu).
+  - Kayıtlı harita bozuksa örnek IP'nin kendi haritasına döner.
+- **System Builder → IP AYARLARI kartı**: üreticisi olan bir örnek seçilince sağ panelde üretici, durum etiketi
+  (yapılandırıldı / varsayılan), üreticinin bildirdiği değerler (saat, RX kanalı, RAM'ler, register sayısı …)
+  kutucuklar halinde ve *Configure…* düğmesi. Ayar değişince register haritası ve adres bilgisi hemen güncellenir.
+- **UART, GPIO ve hexbus de aynı kartı kullanır**: SDK artık her üreticinin ayarlarını etiket ve birimleriyle
+  (`shown`, yalnız etkin alanlar) yazar; kartta ayarlar kutucuklarda, üreticinin hesapladığı değerler
+  (gerçek baud, baud hatası, register'lar …) altta **SONUÇ** listesinde görünür. Üreticisi olan master
+  (hexbus) bağlantı sayfasında **MASTER AYARLARI** kartıyla oradan yapılandırılır.
+- **Add → Command sequencer…**: sol paneldeki Add menüsünde, System menüsünde ve sağ tık menüsünde; alt sistem
+  penceresi türü "Command sequencer" seçili olarak açılır (ad SEQ_0, SEQ_1 …).
+- HDL Generator ve System Builder üretici penceresini ortak koddan açar (`tools/gen_config.py`).
+- ARINC 429 (a429 deposu): üretici her örnek için `<örnek>_ip` entity'si ve `<örnek>_axil` slave'i üretir.
+  Örnek adlı top ile a429'un entegrasyon testleri (AXI okuma/yazma, TX→RX loopback) geçti; 4 RX'li örnek
+  GHDL'de sentezlendi.
+
 ## early-alpha 0.1.80 — ARINC 429 IP'si HDL Generator'dan yapılandırılır
 - **IP üreticileri** (`"scope": "ip"`): ayarları yalnız parametre değil, register haritasını ve IP'nin kendi top
   dosyasını da değiştiren IP'ler için yeni üretici türü. IP başına tek yapılandırma vardır; HDL Generator IP'yi

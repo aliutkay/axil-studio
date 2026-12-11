@@ -698,6 +698,7 @@ class AddressMapPage(ToolPage):
         m.addAction(tr("Add IP…{0}").format(where), self.add_ip)
         m.addAction(tr("Add external slave…{0}").format(where), self.add_external)
         m.addAction(tr("Add {0}…{1}").format(BRIDGE, where), self.add_bridge)
+        m.addAction(tr("Add command sequencer…{0}").format(where), self.add_sequencer)
         return m
 
     def configure_hdl(self, name):
@@ -755,6 +756,8 @@ class AddressMapPage(ToolPage):
             self._collapsed.add(name)
         inst.name = name
         rename_interface_settings(self.proj, old, name)
+        from axil_studio.core import generators as GN
+        GN.rename_block(self.proj, old, name)
         return True
 
     def _item_changed(self, item, col):
@@ -954,9 +957,16 @@ class AddressMapPage(ToolPage):
         inst = IPInstance(new.name, "", new.base, window, new.fixed, new.span)
         self._guarded(lambda: self._add(inst), inst)
 
-    def add_bridge(self):
-        name = A.unique_name(self.proj, A.BRIDGE_STEM)
-        new = BridgeDialog.ask(self, tr("Add {0}").format(BRIDGE), name, 0, 0, 0, False, 0)
+    def add_sequencer(self):
+        """A subsystem with a command sequencer, without choosing the type in the dialog."""
+        from axil_studio.core import cmdseq
+        return self.add_bridge(cmdseq.TYPE)
+
+    def add_bridge(self, kind=""):
+        kind = kind if isinstance(kind, str) else ""
+        name = A.unique_name(self.proj, "SEQ" if kind else A.BRIDGE_STEM)
+        title = tr("Add command sequencer") if kind else tr("Add {0}").format(BRIDGE)
+        new = BridgeDialog.ask(self, title, name, 0, 0, 0, False, 0, kind=kind)
         if new is None:
             return
         name, base, own, window, fixed, kind, seq = new

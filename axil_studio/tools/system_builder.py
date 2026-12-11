@@ -23,7 +23,7 @@ Other tools still ask for "addrmap" or "interconnect": both open this one.
 
 from PySide6.QtCore import QPoint, QPointF, QRectF, QSize, Qt, Signal
 from PySide6.QtGui import QAction, QColor, QFont, QIcon, QPainter, QPainterPath, QPen, QPixmap
-from PySide6.QtWidgets import (QButtonGroup, QComboBox, QFormLayout, QGridLayout, QInputDialog, QMessageBox, QFrame, QHBoxLayout, QHeaderView, QLineEdit, QMenu,
+from PySide6.QtWidgets import (QButtonGroup, QComboBox, QFormLayout, QGridLayout, QInputDialog, QMessageBox, QFrame, QHBoxLayout, QHeaderView, QLabel, QLineEdit, QMenu,
                                QPushButton, QScrollArea, QSpinBox, QSplitter, QStackedWidget, QStyle, QStyledItemDelegate, QTabBar, QTreeWidget,
                                QToolTip, QTreeWidgetItem, QVBoxLayout, QWidget)
 
@@ -32,10 +32,12 @@ from axil_studio.core import addrmap as A
 from axil_studio.core import regmap_xlsx
 from axil_studio.core.model import hex32
 from axil_studio.core import cmdseq
+from axil_studio.core import generators as GN
 from axil_studio.core.model import parse_int
 from axil_studio.dialogs import mono_edit, size_text, window_choices
-from axil_studio.i18n import tr
+from axil_studio.i18n import language, tr
 from axil_studio.tools.address_map import BRIDGE, AddressMapPage
+from axil_studio.tools import gen_config
 from axil_studio.tools.base import ToolPage
 from axil_studio.tools.interconnect import InterconnectPage
 
@@ -339,6 +341,138 @@ class SystemTree(QTreeWidget):
         super().mouseMoveEvent(ev)
 
 
+class GenSettingsCard(QFrame):
+    """IP settings of an instance whose IP has an HDL generator: a card with the generator, a state
+    badge, the values the generator reported as tiles (two columns) and the Configure… button."""
+
+    def __init__(self, on_configure):
+        super().__init__()
+        self.setObjectName("GenCard")
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(12, 12, 12, 12)
+        lay.setSpacing(10)
+        head = QHBoxLayout()
+        head.setSpacing(10)
+        self.tile_icon = QLabel()
+        self.tile_icon.setObjectName("GenIcon")
+        self.tile_icon.setFixedSize(30, 30)
+        self.tile_icon.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        head.addWidget(self.tile_icon, 0, Qt.AlignmentFlag.AlignTop)
+        col = QVBoxLayout()
+        col.setSpacing(1)
+        self.title = QLabel()
+        self.title.setObjectName("GenTitle")
+        self.title.setWordWrap(True)
+        self.sub = ui.label("", "muted", wrap=True)
+        col.addWidget(self.title)
+        col.addWidget(self.sub)
+        head.addLayout(col, 1)
+        self.state = ui.Pill()
+        head.addWidget(self.state, 0, Qt.AlignmentFlag.AlignTop)
+        lay.addLayout(head)
+        self.tiles_w = QWidget()
+        self.tiles = QGridLayout(self.tiles_w)
+        self.tiles.setContentsMargins(0, 0, 0, 0)
+        self.tiles.setHorizontalSpacing(6)
+        self.tiles.setVerticalSpacing(6)
+        self.tiles.setColumnStretch(0, 1)
+        self.tiles.setColumnStretch(1, 1)
+        lay.addWidget(self.tiles_w)
+        self._tiles = []
+        # values the generator computed from the settings (divider, real baud, register count …)
+        self.res_w = QFrame()
+        self.res_w.setObjectName("GenResults")
+        rl = QVBoxLayout(self.res_w)
+        rl.setContentsMargins(10, 8, 10, 8)
+        rl.setSpacing(4)
+        cap = QLabel(tr("RESULT"))
+        cap.setObjectName("GenResCap")
+        rl.addWidget(cap)
+        self.res = QGridLayout()
+        self.res.setHorizontalSpacing(12)
+        self.res.setVerticalSpacing(3)
+        self.res.setColumnStretch(0, 3)
+        self.res.setColumnStretch(1, 2)
+        rl.addLayout(self.res)
+        self._res = []
+        lay.addWidget(self.res_w)
+        self.note = ui.label("", "muted", wrap=True)
+        lay.addWidget(self.note)
+        self.btn = ui.button(tr("Configure…"), "generator", "primary", on_configure,
+                             tr("Open the IP's generator: its settings (clock, channels …) and the register map they give"))
+        lay.addWidget(self.btn)
+        theme.manager().changed.connect(self.restyle)
+        self.restyle()
+
+    def restyle(self):
+        t = theme.manager().tokens
+        self.setStyleSheet(
+            f"#GenCard {{ background: {t['surface2']}; border: 1px solid {t['border']}; border-radius: 10px; }}"
+            f"#GenIcon {{ background: {t['accent_soft']}; border-radius: 8px; }}"
+            f"#GenTitle {{ font-weight: 600; color: {t['text']}; }}"
+            f"#GenTile {{ background: {t['surface']}; border: 1px solid {t['border']}; border-radius: 8px; }}"
+            f"#GenTileCap {{ color: {t['muted']}; font-size: 11px; }}"
+            f"#GenTileVal {{ color: {t['text']}; font-weight: 600; }}"
+            f"#GenResults {{ background: {t['surface']}; border: 1px dashed {t['border']}; border-radius: 8px; }}"
+            f"#GenResCap {{ color: {t['faint']}; font-size: 10px; font-weight: 600; letter-spacing: 0.5px; }}"
+            f"#GenResKey {{ color: {t['muted']}; }}"
+            f"#GenResVal {{ color: {t['text']}; font-weight: 600; }}")
+        self.tile_icon.setPixmap(icons.pixmap("generator", 16, t["accent"]))
+
+    def set(self, title, sub, state, state_kind, rows, note, enabled=True, results=()):
+        self.title.setText(title)
+        self.sub.setText(sub)
+        self.sub.setVisible(bool(sub))
+        self.state.set(state, state_kind)
+        self.state.setVisible(bool(state))
+        while len(self._tiles) < len(rows):
+            k = len(self._tiles)
+            box = QFrame()
+            box.setObjectName("GenTile")
+            bl = QVBoxLayout(box)
+            bl.setContentsMargins(9, 6, 9, 7)
+            bl.setSpacing(1)
+            cap, val = QLabel(), QLabel()
+            cap.setObjectName("GenTileCap")
+            val.setObjectName("GenTileVal")
+            cap.setWordWrap(True)
+            val.setWordWrap(True)
+            val.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+            bl.addWidget(cap)
+            bl.addWidget(val)
+            self.tiles.addWidget(box, k // 2, k % 2)
+            self._tiles.append((box, cap, val))
+        for k, (box, cap, val) in enumerate(self._tiles):
+            box.setVisible(k < len(rows))
+            if k < len(rows):
+                cap.setText(str(rows[k][0]))
+                val.setText(str(rows[k][1]))
+        self.tiles_w.setVisible(bool(rows))
+        while len(self._res) < len(results):
+            k = len(self._res)
+            key, val = QLabel(), QLabel()
+            key.setObjectName("GenResKey")
+            val.setObjectName("GenResVal")
+            key.setWordWrap(True)
+            val.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignTop)
+            val.setWordWrap(True)
+            val.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+            self.res.addWidget(key, k, 0, Qt.AlignmentFlag.AlignTop)
+            self.res.addWidget(val, k, 1)
+            self._res.append((key, val))
+        for k, (key, val) in enumerate(self._res):
+            on = k < len(results)
+            key.setVisible(on)
+            val.setVisible(on)
+            if on:
+                key.setText(str(results[k][0]))
+                val.setText(str(results[k][1]))
+        self.res_w.setVisible(bool(results))
+        self.note.setText(note)
+        self.note.setVisible(bool(note))
+        self.btn.setEnabled(enabled)
+
+
 class PropGrid(QWidget):
     """A property sheet: muted names on the left, values (monospace, selectable) on the right,
     an optional muted note after a value. set_rows() replaces the rows."""
@@ -587,6 +721,16 @@ class SystemBuilderPage(ToolPage):
         mh.addWidget(ui.button(tr("Add master"), "plus", "ghost", ic.add_master, tr("New master on this connection")))
         bl.addLayout(mh)
         bl.addWidget(ic.master_tbl)
+        # the selected master's settings when a generator makes it (e.g. the hexbus Debug Bridge)
+        self.m_gen_box = QWidget()
+        mgl = QVBoxLayout(self.m_gen_box)
+        mgl.setContentsMargins(0, 4, 0, 0)
+        mgl.setSpacing(8)
+        mgl.addWidget(ui.label(tr("MASTER SETTINGS"), "section"))
+        self.m_gen_card = GenSettingsCard(self.configure_master)
+        mgl.addWidget(self.m_gen_card)
+        self.m_gen_box.hide()
+        bl.addWidget(self.m_gen_box)
         bl.addWidget(ui.Divider())
         sh = QHBoxLayout()
         sh.setSpacing(2)
@@ -627,6 +771,19 @@ class SystemBuilderPage(ToolPage):
         self.sl_span_lbl = ui.label(tr("Used"), "muted")
         g.addWidget(self.sl_span_lbl, 3, 0)
         g.addWidget(self.sl_span, 3, 1, 1, 2)
+        # IP settings (the IP's HDL generator): they can change the register map, so they are set here
+        self.gen_box = QWidget()
+        gl = QVBoxLayout(self.gen_box)
+        gl.setContentsMargins(0, 0, 0, 0)
+        gl.setSpacing(8)
+        gl.addWidget(ui.Divider())
+        gl.addWidget(ui.label(tr("IP SETTINGS"), "section"))
+        self.gen_card = GenSettingsCard(self.configure_ip)
+        self.gen_btn = self.gen_card.btn
+        gl.addWidget(self.gen_card)
+        ll.addWidget(self.gen_box)
+        self._gen_cache = None
+        self._gen_procs = []
         ll.addWidget(ui.Divider())
         ll.addWidget(ui.label(tr("ADDRESS"), "section"))
         self.sl_addr = PropGrid()
@@ -831,7 +988,7 @@ class SystemBuilderPage(ToolPage):
         win = self.window()
         am, ic = self.am, self.ic
         for text, slot in ((tr("Add slave from IP Library…"), am.add_ip), (tr("Add external slave…"), am.add_external),
-                           (tr("Add bridge (subsystem)…"), am.add_bridge), (tr("Add master"), ic.add_master),
+                           (tr("Add bridge (subsystem)…"), am.add_bridge), (tr("Add command sequencer…"), am.add_sequencer), (tr("Add master"), ic.add_master),
                            (None, None),
                            (tr("Sort by address"), am.sort_slaves),
                            (tr("Lock / unlock every address"), am.toggle_all_addr_locks),
@@ -862,6 +1019,7 @@ class SystemBuilderPage(ToolPage):
         m.addAction(tr("Slave from IP Library…") + where, am.add_ip)
         m.addAction(tr("External slave…") + where, am.add_external)
         m.addAction(tr("Bridge (subsystem)…") + where, am.add_bridge)
+        m.addAction(tr("Command sequencer…") + where, am.add_sequencer)
         if with_master:
             m.addSeparator()
             m.addAction(tr("Master") + where, self.ic.add_master)
@@ -916,6 +1074,112 @@ class SystemBuilderPage(ToolPage):
 
     def show_view(self, view):
         self.views.setCurrentIndex(VIEWS.index(view))
+
+    # ---------------------------------------------------------------- IP settings (HDL generator)
+    def _gens(self, fresh=False):
+        libs = tuple(getattr(lib, "path", "") for lib in getattr(self.ctx, "libraries", []))
+        cache = getattr(self, "_gen_cache", None)
+        if fresh or cache is None or cache[0] != libs:
+            self._gen_cache = (libs, gen_config.discover(self.ctx)[0])
+        return self._gen_cache[1]
+
+    def _show_ip_settings(self, inst, ip):
+        gid = getattr(ip, "hdl_gen", "") if ip is not None else ""
+        self.gen_box.setVisible(bool(gid))
+        if not gid:
+            return
+        gen = self._gens().get(gid)
+        if gen is None:
+            self.gen_card.set(gid, "", tr("not found"), "err", [],
+                              tr("Generator '{0}' not found: add the folder of its IP package or open its library.").format(gid),
+                              enabled=False)
+            return
+        e = ((self.proj.hdl_gen or {}).get("blocks", {})).get(inst.name, {})
+        rows, results = self._gen_rows(e)
+        if gen.wrap:
+            note = tr("Settings of this instance (its HDL block).")
+        else:
+            note = tr("Settings of this instance: its register map, its slave and its HDL follow them.")
+        sub = gen.label(language()) + (f" · {gen.version}" if gen.version else "")
+        if e:
+            self.gen_card.set(tr("This instance"), sub, tr("configured"), "ok", rows, note, results=results)
+        else:
+            self.gen_card.set(tr("This instance"), sub, tr("defaults"), "", rows,
+                              note + " " + tr("Not configured yet: the generator's defaults are used."),
+                              results=results)
+
+    @staticmethod
+    def _gen_rows(e):
+        """(setting tiles, computed results) of a stored generator result. Results stored before the
+        generators reported their settings: the raw settings."""
+        info = [tuple(r) for r in e.get("info") or [] if r and r[0]]
+        shown = [tuple(r) for r in e.get("shown") or [] if r and r[0]]
+        if not shown:
+            shown = [(k, str(v)) for k, v in sorted((e.get("settings") or {}).items())]
+        if not shown and not info and e.get("summary"):
+            shown = [(tr("Summary"), e["summary"])]
+        return shown, info
+
+    def configure_ip(self):
+        inst = self._inst()
+        return self.configure_block(inst.name) if inst is not None else None
+
+    def configure_master(self):
+        name = self._sel_master()
+        return self.configure_block(name) if name else None
+
+    def configure_block(self, name):
+        """Open the generator window of an instance or a master; its result is kept in the project."""
+
+        def done(name, gid, res, free):
+            try:
+                GN.store(self.proj, name, gid, res, free)
+            except GN.GeneratorError as exc:
+                QMessageBox.warning(self, self.title, str(exc))
+                return
+            self.ctx.mark_modified(self.am.tool_id)
+            self.status(tr("{0}: {1}").format(name, res.get("summary", "")))
+
+        def failed(text):
+            QMessageBox.warning(self, self.title, text)
+
+        self._gen_procs = [p for p in self._gen_procs if p.state() != p.ProcessState.NotRunning]
+        p = gen_config.start(self, self.proj, self._gens(True), name, done, failed)
+        if p is not None:
+            self._gen_procs.append(p)
+            self.status(tr("{0}: generator window open").format(name))
+        return p
+
+    def _sel_master(self):
+        """The name of the selected master (a master node of the tree), else ""."""
+        if self.node[0] != "master":
+            return ""
+        b = self.proj.get_instance(self.node[1]) if self.node[1] else None
+        ms = A.xbar_masters(self.proj, b)
+        i = self.node[2]
+        return ms[i].name if 0 <= i < len(ms) else ""
+
+    def _show_master_settings(self):
+        name = self._sel_master()
+        gid = next((g for n, g, _w in GN.masters(self.proj) if n == name), "") if name else ""
+        self.m_gen_box.setVisible(bool(gid))
+        if not gid:
+            return
+        gen = self._gens().get(gid)
+        if gen is None:
+            self.m_gen_card.set(name, gid, tr("not found"), "err", [],
+                                tr("Generator '{0}' not found: add the folder of its IP package or open its library.").format(gid),
+                                enabled=False)
+            return
+        e = ((self.proj.hdl_gen or {}).get("blocks", {})).get(name, {})
+        rows, results = self._gen_rows(e)
+        sub = gen.label(language()) + (f" · {gen.version}" if gen.version else "")
+        note = tr("Settings of this master (its HDL block).")
+        if e:
+            self.m_gen_card.set(name, sub, tr("configured"), "ok", rows, note, results=results)
+        else:
+            self.m_gen_card.set(name, sub, tr("defaults"), "", rows,
+                                note + " " + tr("Not configured yet: the generator's defaults are used."), results=results)
 
     def _open_hdl(self):
         inst = self._inst()
@@ -1250,6 +1514,7 @@ class SystemBuilderPage(ToolPage):
         self.mode_btns["direct"].setEnabled(not needs or mode == "direct")
         self.mode_btns["direct"].setToolTip("" if not needs else tr("A direct link needs one master and one slave"))
         self.xbar_form.setVisible(xbar)
+        self._show_master_settings()
         for tbl in (self.ic.master_tbl, self.ic.slave_tbl):       # as tall as its rows, no empty well
             h = tbl.horizontalHeader().height() + sum(tbl.rowHeight(r) for r in range(tbl.rowCount()))
             tbl.setFixedHeight(h + 2 * tbl.frameWidth() + (tbl.horizontalScrollBar().sizeHint().height()
@@ -1443,6 +1708,7 @@ class SystemBuilderPage(ToolPage):
         proj = self.proj
         self._filling = True
         ip = proj.get_ip(inst.ip) if inst.ip else None
+        regs = proj.definition_of(inst) if ip is not None else None
         self.sl_title.setText(inst.name)
         if inst.external:
             self.sl_chip.setText(tr("external"))
@@ -1459,11 +1725,12 @@ class SystemBuilderPage(ToolPage):
         w = A.window_of(proj, inst)
         rows = [(tr("Range"), f"{hex32(inst.base)} – {hex32(inst.base + w - 1)}", size_text(w))]
         if ip is not None:
-            rows.append((tr("Registers"), str(len(ip.registers))))
+            rows.append((tr("Registers"), str(len(regs.registers))))
         elif not inst.external:
             rows.append((tr("IP"), tr("{0} (not in the project)").format(inst.ip)))
         self.sl_addr.set_rows(rows)
         self.sl_port.set_rows([(tr("Slave"), self._upper(inst))])
+        self._show_ip_settings(inst, ip)
         self.sl_regs.setEnabled(ip is not None)
         self.sl_hdl.setEnabled(not inst.external)
         self._filling = False

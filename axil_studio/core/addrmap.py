@@ -95,7 +95,7 @@ def span_of(project, inst):
         return content_end(project, inst)
     if inst.external:
         return inst.span or 4
-    ip = project.get_ip(inst.ip)
+    ip = project.definition_of(inst)
     return ip.span if ip else 4
 
 

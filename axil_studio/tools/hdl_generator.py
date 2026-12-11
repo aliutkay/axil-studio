@@ -16,14 +16,13 @@ or in a small built-in editor.
 """
 
 import copy
-import json
 import os
 import re
 import shutil
 import subprocess
 import tempfile
 
-from PySide6.QtCore import QPoint, QProcess, QProcessEnvironment, Qt
+from PySide6.QtCore import QPoint, Qt
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (QApplication, QButtonGroup, QCheckBox, QDialog, QDialogButtonBox, QFileDialog,
                                QFormLayout, QHBoxLayout, QHeaderView, QLabel, QLineEdit, QListWidget,
@@ -39,11 +38,11 @@ from axil_studio.core import generators as GN
 from axil_studio.core import hdlspec as H
 from axil_studio.core.model import hex32
 from axil_studio.i18n import language, tr
-from axil_studio.tools import hdl_editor
+from axil_studio.tools import gen_config, hdl_editor
 from axil_studio.tools.base import ToolPage
 
 ROLE = Qt.ItemDataRole.UserRole
-GEN_KINDS = ("instance", "ip", "master", "block")      # blocks a generator makes (Configure…)
+GEN_KINDS = ("instance", "master", "block")      # blocks a generator makes (Configure…)
 SECTION_TEXT = {"slaves": tr("Slaves · System Builder"),
                 "masters": tr("Masters · System Builder"),
                 "xbars": tr("Interconnects · System Builder → ip/interconnect/"),
@@ -343,9 +342,8 @@ class HdlGeneratorPage(ToolPage):
             top.addChild(row)
             for f in b.files:
                 fs = self._states.get(f.rel, "")
-                kind = tr("made by the generator") if f.make is not None and f.kind == "source" \
-                    else FILE_KIND.get(f.kind, f.kind)
-                frow = QTreeWidgetItem([f.name, kind if f.group != E.COMMON else tr("shared → common/"), "",
+                frow = QTreeWidgetItem([f.name, FILE_KIND.get(f.kind, f.kind) if f.group != E.COMMON
+                                        else tr("shared → common/"), "",
                                         STATE_TEXT.get(fs, ""), ""])
                 frow.setData(0, ROLE, ("file", b.key, f.rel))
                 frow.setToolTip(0, f.rel)
@@ -475,10 +473,7 @@ class HdlGeneratorPage(ToolPage):
     def slave_ip(self):
         """The project IP whose slave (made from its register map) the selected block is."""
         b = self._block()
-        if b is None or b.kind not in ("slave", "ip"):
-            return None
-        ip = self.proj.get_ip(b.ip)
-        return ip if ip is not None and (b.kind == "slave" or E._has_slave(ip)) else None
+        return self.proj.get_ip(b.ip) if b is not None and b.kind == "slave" else None
 
     def spec_data(self):
         """HDL spec of the selected slave or crossbar (what its Verilog is made from), or None."""
@@ -843,41 +838,21 @@ class HdlGeneratorPage(ToolPage):
     def configure(self, name):
         row = GN.row_of(self.proj, name, self.gens)
         if row is None:
-            return
-        name = row[0]
-        gen = self.gens.get(row[1])
-        if gen is None:
-            return QMessageBox.warning(self, self.title, tr("Generator '{0}' not found.").format(row[1]))
-        tmp = tempfile.mkdtemp(prefix="axilgen_")
-        fin, fout = os.path.join(tmp, "in.json"), os.path.join(tmp, "out.json")
-        with open(fin, "w", encoding="utf-8") as fh:
-            json.dump(GN.request(self.proj, name, gen), fh)
-        argv, env = GN.app_command(gen, fin, fout, False, language())
-        p = QProcess(self)
-        p.setWorkingDirectory(gen.folder)
-        penv = QProcessEnvironment.systemEnvironment()
-        penv.insert("PYTHONPATH", env["PYTHONPATH"])
-        p.setProcessEnvironment(penv)
-        p.finished.connect(lambda code, _st, p=p: self._configured(p, name, row, fout, code))
-        self._procs.append(p)
-        self.status(tr("{0}: generator window open").format(name))
-        p.start(argv[0], argv[1:])
-        return p
+            return None
 
-    def _configured(self, p, name, row, fout, code):
-        if p in self._procs:
-            self._procs.remove(p)
-        err = bytes(p.readAllStandardError()).decode(errors="replace").strip()
-        if code == GN.CANCELLED:
-            self.status(tr("{0}: not changed").format(name))
-            return
-        try:
-            if code != 0:
-                raise GN.GeneratorError(err or tr("exit code {0}").format(code))
-            res = GN.read_result(fout)
-        except (OSError, ValueError) as exc:
-            return QMessageBox.warning(self, self.title, tr("{0}: the generator failed: {1}").format(name, exc))
-        self.apply_result(name, row[1], res, row[2] == "block")
+        def done(rname, gid, res, free, p=None):
+            self._procs[:] = [x for x in self._procs if x.state() != x.ProcessState.NotRunning]
+            self.apply_result(rname, gid, res, free)
+
+        def failed(text):
+            self._procs[:] = [x for x in self._procs if x.state() != x.ProcessState.NotRunning]
+            QMessageBox.warning(self, self.title, text)
+
+        p = gen_config.start(self, self.proj, self.gens, name, done, failed)
+        if p is not None:
+            self._procs.append(p)
+            self.status(tr("{0}: generator window open").format(row[0]))
+        return p
 
     def apply_result(self, name, gid, res, free=False):
         try:

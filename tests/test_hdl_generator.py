@@ -220,6 +220,20 @@ def test_open_in_editor_builtin(qapp, no_dialogs, monkeypatch, tmp_path):
     host.deleteLater()
 
 
+def test_shown_settings():
+    """Every generator reports its settings with labels and units (enabled fields only): the System
+    Builder shows them on the instance's card."""
+    gens = _gens()
+    r = GN.run_batch(gens["axiluart_phy"], _req("U", "axiluart_phy", {"baud": 9600}))
+    shown = dict(r["shown"])
+    assert shown["Baud rate"] == "9600 baud" and shown["RTS / CTS flow control"] == "✗"
+    assert not any("DE on" in k for k in shown)           # RS-485 timing only on an RS-485 line
+    r = GN.run_batch(gens["axiluart_phy"], _req("U", "axiluart_phy", {"line": "rs485_2w"}))
+    assert any("DE on" in k for k, _ in r["shown"])
+    r = GN.run_batch(gens["hexbus_axil_top"], _req("H", "hexbus_axil_top", {}))
+    assert ["AXI address width", "32 bit"] in r["shown"]
+
+
 def test_window_runs(qapp, tmp_path):
     """The SDK window opens, computes and writes OUT on OK (driven without a user)."""
     import sys

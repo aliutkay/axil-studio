@@ -79,27 +79,35 @@ Protocol, if you write the application in another language:
 ```
 
 - **IN:** `{"name", "ip", "base", "settings"}`.
-- **OUT:** `{"settings", "params", "summary"}`.
+- **OUT:** `{"settings", "params", "summary"}`; optional `"info"` and `"shown"`, each a list of
+  `[label, value]` pairs. `shown` is the settings as the window shows them (enabled fields, with
+  labels and units; the SDK writes it for you) and `info` the values computed from them. The System
+  Builder shows both on the instance's (or master's) settings card.
 - **`--batch`:** no window; exit 1 with the errors on stderr.
 - **Exit code 3:** Cancel.
 
-## IP generators (`"scope": "ip"`)
+## Generators that write the instance's HDL (`"wrap": false`)
 Some IPs change more than parameter values with their settings: the number of channels changes the
-register map, and the IP's own top file is written for the settings. Their generator has
-`"scope": "ip"` in its manifest (`module` and `source` may be left out):
+register map, and the IP's top file is written for the settings. Their generator has `"wrap": false`
+in its manifest (`module` and `source` may be left out). Every instance still has its own settings, so
+one design can hold, for example, two ARINC 429 blocks with 2 and 4 RX channels.
 
-- One configuration for the IP: the HDL Generator lists the IP once (all its instances), and
-  *Configure HDL block* on any instance opens it. No `<instance>_pk.v` / `_axi.v` is written.
-- IN has `"module"`: the name of the IP's slave module in the project (the SDK gives it as
-  `axil_gen.REQUEST["module"]`; the generator's files must use it).
-- OUT may add `"regspec"` (the IP's register spec for these settings, `Result.regspec`): it becomes
-  the project's register map of the IP, so the Debug Bridge, the C header and the generated slave follow.
-- OUT may add `"files"` (`{"file name": "text"}`, `Result.files`): each replaces the IP source of the
-  same file name in the export (compile order kept); other names are added after the sources.
-  File names are plain names, without folders.
+- No `<instance>_pk.v` / `_axi.v` is written: the generator gives the instance's files.
+- IN has `"module"`: the name the instance's slave module must have, `<instance>_axil` (the SDK gives
+  it as `axil_gen.REQUEST["module"]`). The generator's files must use it, and name their own modules
+  after the instance too, so the instances do not clash.
+- OUT may add `"regspec"` (`Result.regspec`): the instance's register spec for these settings. It is
+  the instance's register map (Debug Bridge, C header, address window) and AXIL Studio makes its slave
+  (`<instance>_axil.v`, `<instance>_axil_pk.v`); the IP's own register map does not change.
+- OUT may add `"files"` (`{"file name": "text"}`, `Result.files`): the instance's HDL, exported after
+  the IP's sources. File names are plain names, without folders.
+- OUT may add `"drop"` (`Result.drop`): IP sources the instance does not use (e.g. the repository's
+  own top); they are left out of the export when no instance uses them.
+- Settings are configured in the System Builder (the instance's *IP settings* card) or in the HDL
+  Generator. Renaming an instance keeps its settings; the export makes its files again with the new name.
 
 Example: the ARINC 429 IP (`a429` repository, `generator/`): clock, RX channels, TX / TX BIT, RAM
-depths, Bit Diagnostic, RAM style, top ports → its register map and `arinc429_ip.vhd`. The script
-`vhdl/scripts/gen_axil_spec.py` of that repository makes the same files from the command line.
+depths, Bit Diagnostic, RAM style, top ports → the instance's register map and `<instance>_ip.vhd`.
+The script `vhdl/scripts/gen_axil_spec.py` of that repository makes the repository's own files.
 
 Tests: `tests/test_hdl_generator.py`, `tests/test_ip_generator.py`.

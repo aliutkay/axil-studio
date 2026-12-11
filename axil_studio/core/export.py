@@ -110,16 +110,11 @@ def plan(project, gens=None, project_dir=""):
             order.append(name)
         return name
 
-    def add_sources(grp, owner, entries, base_dir, made=None):
-        """`made`: {file name: text} made by the IP's generator, in place of the source of that name."""
-        made = dict(made or {})
+    def add_sources(grp, owner, entries, base_dir, drop=()):
+        """`drop`: file names left out (sources that every instance of the IP replaces with its own)."""
         for e in entries:
             path = SRC.resolve(e, base_dir)
-            text = made.pop(os.path.basename(path), None)
-            if text is not None:
-                key = os.path.normcase(path)
-                statics[key] = Item("", grp, "source", owner, src=path, entry=e, make=lambda text=text: text,
-                                    users=[grp])
+            if os.path.basename(path) in drop:
                 continue
             if not os.path.isfile(path):
                 p.errors.append(tr("{0}: source file not found: {1}").format(owner, e))
@@ -129,59 +124,62 @@ def plan(project, gens=None, project_dir=""):
                 it = statics[os.path.normcase(path)] = Item("", grp, "source", owner, src=path, entry=e)
             if grp not in it.users:
                 it.users.append(grp)
-        for fname, text in made.items():           # made files that replace no source: after them
-            statics[f"\0{grp}/{fname}"] = Item("", grp, "source", owner, src=os.path.join(base_dir or "", fname),
-                                                make=lambda text=text: text, users=[grp])
 
     def add_text(grp, kind, owner, name, make):
         generated.append(Item(f"ip/{grp}/{name}", grp, kind, owner, make=make))
 
+    def add_slave(grp, owner, ip):
+        try:
+            spec = G.spec_from_ipblock(ip)
+            errs = spec.validate()
+            if errs:
+                raise G.SpecError("; ".join(errs))
+            hd = H.ip_hdlspec(spec)
+            for name in H.verilog_names(hd):
+                if not name.endswith(SKIP_SUFFIXES):
+                    add_text(grp, "slave", owner, name, lambda hd=hd, name=name: H.verilog(hd, name))
+            add_sources(grp, owner, SRC.SLAVE_SOURCES, "")
+        except (G.SpecError, H.HdlSpecError, ValueError) as exc:
+            p.errors.append(tr("{0}: the register map has errors: {1}").format(owner, exc))
+
     # ---- IPs placed in the address map
-    used = []
+    used: Dict[str, list] = {}
     for inst, _ in project.walk():
-        d = project.definition_of(inst)
-        if d is not None and not inst.bridge and d.name not in used:
-            used.append(d.name)
+        if not inst.bridge and inst.ip and project.get_ip(inst.ip) is not None:
+            used.setdefault(inst.ip, []).append(inst)
     p.rows = GN.rows(project, gens)
     rows = {n: (g, k) for n, g, k in p.rows}
     stored = (project.hdl_gen or {}).get("blocks", {})
-    for ip in (project.get_ip(n) for n in used):
+    for ipname, insts in used.items():
+        ip = project.get_ip(ipname)
         grp = group(ip.name)
         gen = gens.get(ip.hdl_gen) if ip.hdl_gen else None
-        made = stored.get(ip.name, {}).get("files") if rows.get(ip.name, ("", ""))[1] == "ip" else None
+        # instances with a register map of their own (made by their generator from their settings):
+        # their own slave and HDL files; the IP's sources they all drop are left out
+        own = [i for i in insts if project.definition_of(i) is not ip]
+        drop = set()
+        if own and len(own) == len(insts):
+            drop = set.intersection(*(set(stored.get(i.name, {}).get("drop") or []) for i in own))
         if ip.sources:
-            add_sources(grp, ip.name, ip.sources, project_dir, made)
+            add_sources(grp, ip.name, ip.sources, project_dir, drop)
         elif gen is not None:
-            add_sources(grp, ip.name, gen.sources, gen.folder, made)
-        elif made:
-            add_sources(grp, ip.name, [], project_dir, made)
+            add_sources(grp, ip.name, gen.sources, gen.folder, drop)
         if _has_slave(ip):
-            try:
-                spec = G.spec_from_ipblock(ip)
-                errs = spec.validate()
-                if errs:
-                    raise G.SpecError("; ".join(errs))
-                hd = H.ip_hdlspec(spec)
-                for name in H.verilog_names(hd):
-                    if not name.endswith(SKIP_SUFFIXES):
-                        add_text(grp, "slave", ip.name, name, lambda hd=hd, name=name: H.verilog(hd, name))
-                add_sources(grp, ip.name, SRC.SLAVE_SOURCES, "")
-            except (G.SpecError, H.HdlSpecError, ValueError) as exc:
-                p.errors.append(tr("{0}: the register map has errors: {1}").format(ip.name, exc))
+            if len(own) < len(insts):
+                add_slave(grp, ip.name, ip)
         elif not ip.sources and gen is None:
             p.warnings.append(tr("{0}: no HDL files listed (add its source files in the IP Library)").format(ip.name))
+        for i in own:
+            add_slave(grp, i.name, project.definition_of(i))
+            for fname, text in sorted((stored.get(i.name, {}).get("files") or {}).items()):
+                add_text(grp, "block", i.name, fname, lambda text=text: text)
 
     # ---- HDL Generator blocks (instances of IPs with a generator, blocks added by hand)
     for name, (gid, kind) in rows.items():
         gen = gens.get(gid)
-        if kind == "ip":            # configured as a whole: its files are among the IP's sources above
-            if not stored.get(name):
-                p.warnings.append(tr("{0}: not configured yet, the generator's defaults are used").format(name))
-            continue
         if kind == "instance":
             inst = project.get_instance(name)
-            d = project.definition_of(inst) if inst is not None else None
-            grp = group(d.name if d is not None else name)
+            grp = group(inst.ip if inst is not None and inst.ip else name)
         else:
             grp = group(name)
         if gen is None:
@@ -190,8 +188,10 @@ def plan(project, gens=None, project_dir=""):
         if kind in ("block", "master"):
             add_sources(grp, name, gen.sources, gen.folder)
         e = stored.get(name, {})
-        if not e.get("params"):
+        if not e.get("params") and not e.get("regspec"):
             p.warnings.append(tr("{0}: not configured yet, the generator's defaults are used").format(name))
+        if not gen.wrap:            # the generator writes the instance's HDL (its files, above)
+            continue
         add_text(grp, "block", name, GN.module_name(name) + ".v",
                  lambda gen=gen, name=name, e=e: GN.block_text(gen, name, e.get("params") or {}, e.get("summary", "")))
         add_text(grp, "block", name, GN.axi_module_name(name) + ".v",
@@ -404,8 +404,8 @@ def blocks(project, pl: Plan):
     out: List[Block] = []
     used = []
     for inst, _ in project.walk():
-        d = project.definition_of(inst)
-        if d is not None and not inst.bridge:
+        d = project.get_ip(inst.ip) if inst.ip and not inst.bridge else None
+        if d is not None:
             used.append((inst, d))
     done = set()
     for inst, ip in used:
@@ -415,13 +415,10 @@ def blocks(project, pl: Plan):
         gen_insts = [i for i in insts if rows.get(i.name, ("", ""))[1] == "instance"]
         if gen_insts:
             for i in gen_insts:
+                e = stored.get(i.name, {})
+                owners = {i.name} if project.definition_of(i) is not ip else {ip.name, i.name}
                 out.append(Block(f"instance:{i.name}", "slaves", i.name, "instance", ip.name, rows[i.name][0], i.base,
-                                 bool(stored.get(i.name, {}).get("params")), ip.name, of({ip.name}, {ip.name, i.name})))
-            done.add(ip.name)
-            continue
-        if rows.get(ip.name, ("", ""))[1] == "ip":
-            out.append(Block(f"ip:{ip.name}", "slaves", ip.name, "ip", ip.name, rows[ip.name][0], insts[0].base,
-                             bool(stored.get(ip.name)), ip.name, of({ip.name})))
+                                 bool(e.get("params") or e.get("regspec")), ip.name, of({ip.name}, owners)))
             done.add(ip.name)
             continue
         kind = "slave" if _has_slave(ip) else "source"
