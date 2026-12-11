@@ -754,9 +754,6 @@ class AddressMapPage(ToolPage):
             self._collapsed.discard(old)
             self._collapsed.add(name)
         inst.name = name
-        for b in self.proj.bridges():             # sequencers that drive it follow the new name
-            if b.drives == old:
-                b.drives = name
         rename_interface_settings(self.proj, old, name)
         return True
 
@@ -908,8 +905,6 @@ class AddressMapPage(ToolPage):
                 self._rename(inst, name)
                 inst.self_window, inst.window = own, window
                 inst.kind, inst.seq = kind, seq
-                if kind != "cmd_seq":
-                    inst.drives = ""
                 if fixed:
                     A.set_base(self.proj, inst, base)    # its contents move along
                 inst.fixed = fixed
@@ -991,10 +986,6 @@ class AddressMapPage(ToolPage):
         level = self.proj.level(parent)
         j = level.index(inst)
         level.remove(inst)
-        gone = {i.name for i, _ in self.proj.walk([inst])}
-        for b in self.proj.bridges():             # nothing left to drive
-            if b.drives in gone:
-                b.drives = ""
         nxt = level[min(j, len(level) - 1)] if level else parent
         self._changed(nxt)
 

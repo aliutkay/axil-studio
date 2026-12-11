@@ -11,6 +11,18 @@ Geliştirme aşamaları: **early-alpha → alpha → beta → release**. AXIL St
 - Her sürüm için bu dosyaya bir bölüm eklenir ve `early-alpha-<hub sürümü>` etiketi atılır.
 - early-alpha boyunca eski dosya biçimleriyle geriye dönük uyumluluk yoktur; alpha'dan itibaren sağlanır.
 
+## early-alpha 0.1.76 — Her alt sistemde bir komut sıralayıcı
+- **Kural**: bir alt sistem = köprü (cmd_seq ya da düz bridge) + arkasındaki ağaç; bir alt sisteme ikinci bir
+  komut sıralayıcı bağlanmaz. Sıralayıcının register'ları alt sistem penceresinin başında durur, gerisini alt bus'a
+  geçirir. Aynı birimleri başka bir sıralayıcıyla sürmek için bir alt seviyede yeni bir alt sistem kurulur
+  (ölçüm: iki 1×2 crossbar, bir 2×4 crossbar'dan yaklaşık %40 daha az mantık harcar; flip-flop sayısı aynı).
+- 0.1.71'de gelen `drives` (slave'i olmayan bir sıralayıcının başka bir alt sistemin interconnect'ine ek master
+  olarak bağlanması) kaldırıldı: sağ paneldeki **Drives**, *Ekle → Bir alt sistemi süren komut sıralayıcı…*,
+  ağaçtaki paylaşılan interconnect ve soluk slave satırları, diyagramdaki sıralayıcı hatları. Projedeki eski bir
+  `drives` alanı okunurken yok sayılır.
+- Kalanlar: sol paneldeki çoklu master gösterimi (ek master'lar, örn. bir DMA, `UART_DMA ↗` ile aynı çizgiye
+  bağlanır), diyagramda tek hat gösterimi, simetrik yerleşim ve master'larına ortalanmış interconnect'ler.
+
 ## early-alpha 0.1.75 — Simetrik diyagram yerleşimi
 - Sistem diyagramında her interconnect'in master'larının ortası slave'lerinin ortasıyla aynı hizadadır: bloklar hep
   üstten dizilmez, her blok kendi alt ağacının ortasında durur (hexbus ana interconnect'in slave'lerinin, bir bridge

@@ -645,16 +645,6 @@ class SystemBuilderPage(ToolPage):
         self.br_own = ui.button("", "interconnect", "ghost", self._select_own_conn,
                                 tr("The connection this bridge drives: type, masters and slaves"))
         rl.addWidget(self.br_own, 0, Qt.AlignmentFlag.AlignLeft)
-        self.br_drives_row = QWidget()
-        dl = QFormLayout(self.br_drives_row)
-        dl.setContentsMargins(0, 4, 0, 0)
-        dl.setHorizontalSpacing(12)
-        self.br_drives = QComboBox()
-        self.br_drives.setToolTip(tr("A command sequencer drives its own subsystem, or, holding no slaves, another "
-                                     "subsystem's interconnect as one more master of it (a subsystem beside it or below it)"))
-        self.br_drives.activated.connect(self._set_drives)
-        dl.addRow(tr("Drives"), self.br_drives)
-        rl.addWidget(self.br_drives_row)
         rl.addWidget(ui.Divider())
         rl.addWidget(ui.label(tr("OPEN IN"), "section"))
         self.br_hdl = ui.button(tr("HDL Generator"), "generator", "ghost", self._open_hdl,
@@ -730,50 +720,9 @@ class SystemBuilderPage(ToolPage):
         m.addAction(tr("Slave from IP Library…") + where, am.add_ip)
         m.addAction(tr("External slave…") + where, am.add_external)
         m.addAction(tr("Bridge (subsystem)…") + where, am.add_bridge)
-        m.addAction(tr("Command sequencer that drives a subsystem…") + where, self.add_driver)
         if with_master:
             m.addSeparator()
             m.addAction(tr("Master") + where, self.ic.add_master)
-
-    def add_driver(self):
-        """A command sequencer with no slaves of its own, on the selected bus, that is one more master
-        of a subsystem's interconnect (a subsystem beside it or below it)."""
-        proj = self.proj
-        bus = self._bus()
-        if bus is not None and bus.drives:
-            bus = proj.parent_of(bus)
-        seq = A.IPInstance(A.unique_name(proj, "SEQ"), bridge=True, kind="cmd_seq",
-                           xbar={"module": "", "masters": []})
-        proj.level(bus).append(seq)
-        targets = [b.name for b in A.drive_targets(proj, seq)]
-        proj.level(bus).remove(seq)
-        if not targets:
-            QMessageBox.information(self, self.title, tr("There is no subsystem here for a sequencer to drive: it drives a "
-                                                         "subsystem beside it or below it. Add a subsystem first."))
-            return
-        name, ok = QInputDialog.getItem(self, tr("Command sequencer"), tr("{0} drives:").format(seq.name), targets, 0, False)
-        if not ok:
-            return
-        seq.drives = name
-
-        def apply():
-            proj.level(bus).append(seq)
-            from axil_studio.core import cmdseq
-            seq.self_window = cmdseq.OWN_WINDOW
-        if self.am._guarded(apply, seq.name) is not False:
-            self.select_node(("inst", seq.name))
-
-    def _set_drives(self, _k):
-        inst = self._inst()
-        if inst is None or not inst.sequencer:
-            return
-        name = self.br_drives.currentData() or ""
-        if name == inst.drives:
-            return
-
-        def apply():
-            inst.drives = name
-        self.am._guarded(apply, inst.name)
 
     def _tree_menu(self, pos):
         it = self.tree.itemAt(pos)
@@ -859,8 +808,7 @@ class SystemBuilderPage(ToolPage):
     def _select_own_conn(self):
         inst = self._inst()
         if inst is not None and inst.bridge:
-            target = A.driven(self.proj, inst) if not inst.children else None
-            self.select_node(("conn", (target or inst).name))
+            self.select_node(("conn", inst.name))
 
     def select_node(self, node, source=None):
         if self._syncing:
@@ -984,8 +932,7 @@ class SystemBuilderPage(ToolPage):
         top masters join its line), each bridge under the block that drives it with its slaves under
         it; the connection between them is the coloured line and its knot, not a row of its own.
         A connection with more masters names the others under the block that drives it (↗, "also
-        drives this"); a command sequencer that drives another subsystem's interconnect opens that
-        interconnect, with its slaves greyed (they are shown in their own place too)."""
+        drives this"). One command sequencer per subsystem: the subsystem's bridge itself."""
         proj = self.proj
         t = theme.manager().tokens
         mono = theme.mono_font()
@@ -995,7 +942,7 @@ class SystemBuilderPage(ToolPage):
         found = {}
         rows = []
 
-        def knot(it, bridge, shared=False):
+        def knot(it, bridge):
             """The connection of `bridge` (None = the main bus), driven by `it`: a row of its own
             under it, after the other masters and before the slaves."""
             bus = bridge.name if bridge else ""
@@ -1004,7 +951,7 @@ class SystemBuilderPage(ToolPage):
             ns = len(proj.level(bridge))
             nm = len(A.xbar_masters(proj, bridge))
             label = f"{A.xbar_module(proj, bridge)} · {nm}×{ns}" if xbar else tr("direct link")
-            k = QTreeWidgetItem([" " + label, "", tr("shared ↗") if shared else ""])
+            k = QTreeWidgetItem([" " + label, "", ""])
             k.setData(0, NODE, ("conn", bus))
             k.setData(0, KNOT, (bus, xbar))
             k.setForeground(0, QColor(theme.block_colors("xbar", t)[2] if xbar else t["ok_t"]))
@@ -1013,19 +960,12 @@ class SystemBuilderPage(ToolPage):
             kf.setPixelSize(11)
             k.setFont(0, kf)
             k.setToolTip(0, (tr("Interconnect") if xbar else tr("Direct link")) + "\n"
-                         + (tr("Shared: {0} is its MASTER0, this sequencer another master").format(bus) + "\n" if shared else "")
                          + tr("Click: change the connection type"))
             it.addChild(k)
             rows.append(k)
-            if shared:
-                k.setForeground(2, muted)
-                ff = QFont(self.tree.font())
-                ff.setItalic(True)
-                k.setFont(2, ff)
-            else:
-                k.setFirstColumnSpanned(True)
-                found[("conn", bus)] = k
-                found[("knot", bus)] = k
+            k.setFirstColumnSpanned(True)
+            found[("conn", bus)] = k
+            found[("knot", bus)] = k
 
         def ref(parent, name, node, role, tip):
             """Another master of the connection `parent` drives: named, not repeated."""
@@ -1047,23 +987,14 @@ class SystemBuilderPage(ToolPage):
                 found.setdefault(node, it)
             return it
 
-        def others(parent, bridge, skip=None):
+        def others(parent, bridge):
             """The masters of `bridge`'s interconnect after the one that drives it in this tree."""
-            ms = A.xbar_masters(proj, bridge)
-            drivers = A.drivers_of(proj, bridge)
-            for i, m in enumerate(ms):
-                if m.name == (skip.name if skip is not None else bridge.name):
-                    continue
-                inst = proj.get_instance(m.name) if i <= len(drivers) else None
-                if inst is not None:
-                    ref(parent, m.name, ("inst", m.name), "bridge",
-                        tr("{0}: command sequencer, also a master of this interconnect (MASTER{1})").format(m.name, i)
-                        + "\n" + tr("Click: select it"))
-                else:
+            for i, m in enumerate(A.xbar_masters(proj, bridge)):
+                if i > 0:
                     ref(parent, m.name, ("master", bridge.name, i), "master",
                         tr("{0}: extra master of this interconnect (MASTER{1})").format(m.name, i))
 
-        def block(parent, inst, dim=False):
+        def block(parent, inst):
             it = QTreeWidgetItem([inst.name, "", hex32(inst.base)])
             it.setIcon(0, dot(role_of(inst)))
             it.setData(0, NODE, ("inst", inst.name))
@@ -1071,13 +1002,6 @@ class SystemBuilderPage(ToolPage):
             it.setForeground(2, muted)
             parent.addChild(it)
             rows.append(it)
-            if dim:
-                it.setData(0, REF, "dim")
-                it.setIcon(0, dot(role_of(inst), alpha=0.45))
-                pale = QColor(theme.mix(t["muted"], t["surface"], 0.3))
-                it.setForeground(0, pale)
-                it.setForeground(2, pale)
-                it.setToolTip(0, tr("{0}: a slave of the shared interconnect (shown in its own place too)").format(inst.name))
             return it
 
         def level(parent, bridge):
@@ -1089,24 +1013,12 @@ class SystemBuilderPage(ToolPage):
                     f = it.font(0)
                     f.setBold(True)
                     it.setFont(0, f)
-                    target = A.driven(proj, inst)
-                    if inst.sequencer and inst.drives:
-                        tip = tr("Command sequencer · drives {0}").format(inst.drives) + "\n" + \
-                            tr("A slave on the connection above, another master of {0}'s interconnect").format(inst.drives)
-                    else:
-                        tip = (tr("Command sequencer") if inst.sequencer else tr("Bridge")) + "\n" + \
-                            tr("A slave on the connection above, the master of its own")
-                    it.setToolTip(0, tip)
-                    if target is not None and not inst.children:
-                        others(it, target, inst)
-                        knot(it, target, True)
-                        for c in target.children:
-                            block(it, c, True)
-                    else:
-                        others(it, inst)
-                        if inst.children:
-                            knot(it, inst)
-                        level(it, inst)
+                    it.setToolTip(0, (tr("Command sequencer") if inst.sequencer else tr("Bridge")) + "\n" +
+                                  tr("A slave on the connection above, the master of its own"))
+                    others(it, inst)
+                    if inst.children:
+                        knot(it, inst)
+                    level(it, inst)
                 it.setExpanded(it.data(0, NODE) not in self.tree.collapsed)
 
         root = QTreeWidgetItem([proj.name or tr("Project"), "", ""])
@@ -1228,13 +1140,8 @@ class SystemBuilderPage(ToolPage):
             size_text(w), len(inst.children)))
         self.br_addr.setText(f"{hex32(inst.base)} – {hex32(inst.base + w - 1)}  ·  {size_text(w)}"
                              + (tr("\nown window {0}").format(size_text(inst.self_window)) if inst.self_window else ""))
-        target = A.driven(proj, inst)
-        own = self.conn_name(inst) if inst.children else self.conn_name(target) if target is not None else ""
-        if target is not None and not inst.children:
-            k = next((i for i, m in enumerate(A.xbar_masters(proj, target)) if m.name == inst.name), 0)
-            side = tr("Master side: MASTER{0} of {1}, shared with {2}").format(k, own, target.name)
-            self.br_sub.setText(tr("Command sequencer · drives the subsystem {0}").format(target.name))
-        elif own:
+        own = self.conn_name(inst) if inst.children else ""
+        if own:
             side = tr("Master side: drives {0}").format(own)
         else:
             side = tr("Master side: nothing behind it yet")
@@ -1242,19 +1149,6 @@ class SystemBuilderPage(ToolPage):
         self.br_own.setText(tr("Show {0}").format(own) if own else "")
         self.br_own.setVisible(bool(own))
         self.br_hdl.setEnabled(inst.sequencer)
-        self.br_drives_row.setVisible(inst.sequencer)
-        if inst.sequencer:
-            cb = self.br_drives
-            cb.blockSignals(True)
-            cb.clear()
-            cb.addItem(tr("its own subsystem"), "")
-            for b in A.drive_targets(proj, inst) if not inst.children else []:
-                cb.addItem(b.name, b.name)
-            if inst.drives and cb.findData(inst.drives) < 0:
-                cb.addItem(inst.drives + "  ⚠", inst.drives)
-            cb.setCurrentIndex(max(0, cb.findData(inst.drives)))
-            cb.setEnabled(not inst.children)
-            cb.blockSignals(False)
 
     def _show_slave(self, inst):
         proj = self.proj

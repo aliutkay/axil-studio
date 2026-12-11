@@ -265,12 +265,6 @@ class InterconnectPage(ToolPage):
             return [m.get("name", "master") for m in self._top()["masters"]]
         return b.xbar_masters
 
-    def _fixed(self):
-        """Master ports that are not edited here: a bridge's MASTER0 (the bridge itself) and the
-        command sequencers that drive its interconnect (set on the sequencer)."""
-        b = self.level
-        return 0 if b is None else 1 + len(A.drivers_of(self.proj, b))
-
     def _set_masters(self, names):
         b = self.level
         if b is None:
@@ -358,7 +352,7 @@ class InterconnectPage(ToolPage):
         self.module_ed.setText(spec.module)
         self.module_ed.setPlaceholderText(f"axil_xbar_{b.name}" if b else "axil_xbar")
         self.style_cb.setCurrentIndex(max(0, self.style_cb.findData(self.style)))
-        fixed = self._fixed()                 # a bridge's MASTER0 is the bridge, then its sequencers
+        fixed = 0 if b is None else 1         # a bridge's MASTER0 is the bridge itself
         self.master_tbl.setRowCount(spec.nm)
         for i, m in enumerate(spec.masters):
             port = QTableWidgetItem(f"MASTER{i}")
@@ -372,8 +366,7 @@ class InterconnectPage(ToolPage):
             if i < fixed:
                 name.setFlags(Qt.ItemFlag.ItemIsEnabled | Qt.ItemFlag.ItemIsSelectable)
                 name.setForeground(QColor(t["accent"]))
-                name.setToolTip(tr("Subsystem {0}: requests from the upper bus (fixed)").format(b.name) if i == 0 else
-                                tr("Command sequencer {0}: it drives this interconnect (set on the sequencer)").format(m.name))
+                name.setToolTip(tr("Subsystem {0}: requests from the upper bus (fixed)").format(b.name))
                 self.master_tbl.setItem(i, 1, name)
                 self.master_tbl.removeCellWidget(i, 2)
             else:
@@ -559,7 +552,7 @@ class InterconnectPage(ToolPage):
     def _master_changed(self, item):
         if self._loading or item.column() != 1:
             return
-        k = item.row() - self._fixed()
+        k = item.row() - (0 if self.level is None else 1)
         names = self.masters
         if 0 <= k < len(names):
             names[k] = item.text().strip() or names[k]
@@ -567,9 +560,9 @@ class InterconnectPage(ToolPage):
 
     def add_master(self):
         names = self.masters
-        if len(names) + self._fixed() >= 16:
+        if len(names) + (0 if self.level is None else 1) >= 16:
             return
-        names.append(f"master{len(names) + self._fixed()}")
+        names.append(f"master{len(names) + (0 if self.level is None else 1)}")
         self._set_masters(names)
         self.master_tbl.selectRow(self.master_tbl.rowCount() - 1)
 
@@ -579,7 +572,7 @@ class InterconnectPage(ToolPage):
             if not rows:
                 return
             i = rows[0].row()
-        k = i - self._fixed()
+        k = i - (0 if self.level is None else 1)
         names = self.masters
         if not 0 <= k < len(names):
             return
@@ -592,7 +585,7 @@ class InterconnectPage(ToolPage):
         self._set_masters(names)
 
     def rename_master(self, i):
-        k = i - self._fixed()
+        k = i - (0 if self.level is None else 1)
         names = self.masters
         if not 0 <= k < len(names):
             return

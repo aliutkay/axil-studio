@@ -203,16 +203,13 @@ Eski **Address Map Editor** ile **Interconnect Configurator** tek araçta birle�
 - **Yön**: bağlantının çizgisi master'ların **sağından** çıkar, düğümün ortasından geçer ve slave'lere **soldan**
   girer; çizgiler ikonların içinden geçmez.
 - **Birden fazla master**: bağlantıyı ilk master (ana bus'ta örn. hexbus, alt sistemde bridge) sürer; diğer
-  master'lar onunla aynı hizada, düğümden önce durur ve aynı çizgiye sağdan bağlanır (`axil_xbar · 2×1`). Başka
-  yerde duran bir master (örn. bir komut sıralayıcı) burada tekrarlanmaz: içi boş işaretle, italik `SEQ_LOG ↗` ve
-  sağda *also drives this* olarak anılır; tıklamak onu kendi yerinde seçer. M0 / M1 gibi port adları ağaçta yoktur.
-- **Alt sistemi süren sıralayıcı**: komut sıralayıcı ya kendi alt sistemini sürer (alt sistem = cmd_seq + arkasındaki
-  slave'ler) ya da içinde slave yokken başka bir alt sistemin interconnect'ine **bir master daha** olarak bağlanır
-  (`drives`, sağ panelde **Drives**; *Ekle → Bir alt sistemi süren komut sıralayıcı…*). Interconnect'te port sırası:
-  MASTER0 alt sistemin kendisi, sonra onu süren sıralayıcılar, sonra ek master'lar. Ağaçta sıralayıcı paylaşılan
-  interconnect'i açar (`axil_xbar_SEQ_UART · 2×2  paylaşılan ↗`), altındaki slave'ler soluk görünür (kendi
-  yerlerinde de durur). **Döngü olamaz**: sıralayıcı yalnızca bulunduğu bus'taki bir kardeş alt sistemi ya da onun
-  altındakileri sürebilir; kendisini, içinde durduğu alt sistemi ya da onun üstündekileri süremez.
+  master'lar (örn. bir DMA) onunla aynı hizada, düğümden önce durur ve aynı çizgiye sağdan bağlanır
+  (`axil_xbar · 2×1`); içi boş işaretle, italik `UART_DMA ↗` ve sağda *also drives this* olarak anılır. M0 / M1 gibi
+  port adları ağaçta yoktur.
+- **Her alt sistemde bir komut sıralayıcı**: alt sistem = köprü (cmd_seq ya da düz bridge) + arkasındaki ağaç.
+  Sıralayıcının register'ları alt sistem penceresinin başındadır, gerisini alt bus'a geçirir; bir alt sisteme
+  ikinci bir sıralayıcı bağlanmaz. Aynı birimleri başka bir sıralayıcıyla sürmek için bir alt seviyede yeni bir alt
+  sistem kurulur (iki 1×2 crossbar bir 2×4 crossbar'dan daha az mantık harcar).
 - **Diyagramda** da her bağlantının bir rozeti vardır: doğrudan bağlantıda kablonun üstünde `→ direct`,
   interconnect'te bloğun üst kenarında interconnect işareti ve `1×2`. Rozete tıklamak aynı menüyü açar; bloğa tıklamak yalnızca bloğu
   seçer. Bir bağlantıda birden fazla slave ya da master varsa *Direct link* soluk durur ve nedeni yazar.

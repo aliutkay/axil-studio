@@ -253,8 +253,6 @@ class IPInstance:
     xbar: Optional[dict] = None
     kind: str = ""          # subsystems: "" = group of slaves, "cmd_seq" = command sequencer (core/cmdseq.py)
     seq: Optional[dict] = None   # command sequencer settings (cmd_seq parameters)
-    drives: str = ""        # sequencers without children: the subsystem whose interconnect it is
-                            # another master of (addrmap.can_drive: a sibling or one below)
 
     @property
     def sequencer(self):
@@ -291,8 +289,6 @@ class IPInstance:
                 d["type"] = self.kind
             if self.seq:
                 d["seq"] = dict(self.seq)
-            if self.drives:
-                d["drives"] = self.drives
             d["children"] = [c.to_dict() for c in self.children]
         return d
 
@@ -304,8 +300,7 @@ class IPInstance:
                           bridge, parse_int(d.get("self_window", 0)),
                           [IPInstance.from_dict(c) for c in d.get("children", [])] if bridge else [],
                           d.get("xbar") if bridge else None,
-                          d.get("type", "") if bridge else "", d.get("seq") if bridge else None,
-                          str(d.get("drives", "")) if bridge else "")
+                          d.get("type", "") if bridge else "", d.get("seq") if bridge else None)
 
 
 @dataclass
