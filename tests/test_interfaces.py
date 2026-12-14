@@ -643,7 +643,8 @@ def test_tx_stall_is_not_a_hexbus_error_and_slverr_hint():
 
 def test_uart_selftest_program_fits_and_runs_on_the_rtl():
     """examples/selftest/uart_selftest.s: fits the sequencer's 512-word I-mem; on the RTL it passes with two
-    UARTs and reports a broken line (one baud rate, to keep it short)."""
+    UARTs and with two 2-wire transceivers on one bus in both directions, and reports a broken line
+    (one baud rate, to keep it short)."""
     sim = os.path.join(ROOT, "ips", "axiluart_phy", "examples", "selftest", "sim")
     sys.path.insert(0, sim)
     try:
@@ -652,6 +653,6 @@ def test_uart_selftest_program_fits_and_runs_on_the_rtl():
         assert len(prog) <= 512
         if not (shutil.which("iverilog") and shutil.which("vvp")):
             pytest.skip("needs Icarus Verilog")
-        assert run_selftest.main(wires=(1, 2), overrides={"BAUD2": 0}) == 0
+        assert run_selftest.main(wires=(1, 2, 4), overrides={"BAUD2": 0}) == 0
     finally:
         sys.path.remove(sim)

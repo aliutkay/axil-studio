@@ -4,9 +4,10 @@
     python3 ips/axiluart_phy/examples/selftest/sim/run_selftest.py
 
 The program's own .equ values are kept except the clock / baud rates (two fast rates so that the
-simulation stays short: divisors 16 and 23 at 50 MHz) and the bytes per format. Four wirings:
-one UART looped on itself, two UARTs, and two faults (line broken, line inverted) that the
-self-test must report. Needs Python 3.8+ and Icarus Verilog. Exit code 0 = passed.
+simulation stays short: divisors 16 and 23 at 50 MHz) and the bytes per format. Six wirings:
+one UART looped on itself, two UARTs, two UARTs with RS-485 2-wire transceivers on one bus (both
+directions, SWAP = 1), and three faults (line broken, line inverted, one transceiver that cannot
+drive) that the self-test must report. Needs Python 3.8+ and Icarus Verilog. Exit code 0 = passed.
 """
 import os
 import re
@@ -78,27 +79,31 @@ def describe(r):
     d = r["d"]
     fails = {NAMES.get(i - 16, i - 16): d[i] for i in range(17, 32) if d[i]}
     return (f"STATE {d[0]}, passed {d[1]}, failed {d[2]}, skipped {d[3]}, first failure "
-            f"{NAMES.get(d[4], d[4])} (SETUP 0x{d[5]:08X} expected 0x{d[6]:X} got 0x{d[7]:X}), "
+            f"{NAMES.get(d[4], d[4])} {'B -> A' if d[32] else 'A -> B'} (SETUP 0x{d[5]:08X} expected 0x{d[6]:X} got 0x{d[7]:X}), "
             f"per test {fails}, {r['cycles']} cycles, ERR_CODE {r['err']}")
 
 
-CASES = ((0, "one UART, TX looped to RX", 1, 2), (1, "two UARTs", 1, 1),
-         (2, "line broken (must fail)", 2, None), (3, "line inverted (must fail)", 2, None))
+RS485 = {"CTRL_A": "0x41", "CTRL_B": "0x80", "SWAP": 1}   # sender: DE high, TX on; receiver: RX on
+# wire, label, program values, STATE expected, skips per baud and direction / (direction of the first failure)
+CASES = ((0, "one UART, TX looped to RX", {}, 1, 2), (1, "two UARTs", {}, 1, 1),
+         (2, "line broken (must fail)", {}, 2, 0), (3, "line inverted (must fail)", {}, 2, 0),
+         (4, "two UARTs, 2-wire + 2-wire bus, both directions", RS485, 1, 1),
+         (5, "2-wire bus, B cannot drive (must fail B -> A)", RS485, 2, 1))
 
 
-def main(wires=(0, 1, 2, 3), overrides=None):
+def main(wires=(0, 1, 2, 3, 4, 5), overrides=None):
     """Run the wirings; overrides (e.g. {"BAUD2": 0}) go into the program like FAST."""
     errors = []
     nbaud = NBAUD - sum(1 for k, v in (overrides or {}).items() if k.startswith("BAUD") and not v)
-    for wire, label, state, skips in (c for c in CASES if c[0] in wires):
-        skips = skips and skips * nbaud
-        r = run(wire, overrides)
+    for wire, label, ov, state, skips in (c for c in CASES if c[0] in wires):
+        dirs = 2 if ov.get("SWAP") else 1
+        r = run(wire, {**ov, **(overrides or {})})
         d = r["d"]
         ok = r["status"] & 2 and not r["err"] and not r["busy"] and d[0] == state
         if state == 1:
-            ok = ok and d[2] == 0 and d[3] == skips and d[9] == 1
+            ok = ok and d[2] == 0 and d[3] == skips * nbaud * dirs and d[9] == 1
         else:
-            ok = ok and d[2] > 0 and d[4] == 3
+            ok = ok and d[2] > 0 and d[4] == 3 and d[32] == skips
         print(f"  {label}: {'ok' if ok else 'WRONG'} - {describe(r)}")
         if not ok:
             errors.append(label)

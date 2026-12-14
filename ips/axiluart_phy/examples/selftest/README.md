@@ -16,11 +16,19 @@ Programın başındaki `.equ` satırları:
 | `BAUD1..BAUD5` | Test edilecek baud hızları (0 = kullanılmaz) |
 | `NBYTES` | Format başına bayt |
 | `PASSES` | Tur sayısı; 0 = sonsuz (soak testi) |
+| `SWAP` | 1: testler bitince roller değişir (B gönderir, A alır) ve hepsi ters yönde tekrarlanır |
 
 - **Tek UART:** TX'i RX'e bir kabloyla bağla (RS-422/485 4 telli transceiver'da A–Y, B–Z). 2 telli
   RS-485 transceiver'da `CTRL = 0xCE` (echo) ile kablo bile gerekmez: transceiver kendi bus'ını duyar.
 - **İki UART:** A'nın TX'i B'nin RX'ine (ortak 2 telli bus ya da 4 telli hattın bir çifti). Bu
   bağlantıda parity ve frame hatası enjeksiyonu da çalışır (iki uçta farklı format).
+- **4 tel, 2 telli + 2 telli loopback:** her UART'ın kendi 2 telli RS-485 transceiver'ı var, iki
+  transceiver aynı bus'a bağlı (A–A, B–B). `CTRL_A = 0x41`, `CTRL_B = 0x80`, `SWAP = 1`:
+  gönderen tarafta DE sürekli high, TX açık, RX kapalı (/RE high); alan tarafta DE low, TX kapalı, RX
+  açık. Önce A gönderir, B alır; sonra roller değişir ve aynı testler B → A yönünde tekrarlanır.
+  Program önce alıcının PHY_CTRL'ini yazar, sonra göndericininkini: iki sürücü bus'ta hiç çakışmaz.
+  `0xC6` (otomatik DE, half duplex) da kullanılabilir, ancak POLAR testi kalır: sürücü boşta bus'ı
+  bırakır, fail-safe hat ters çevrilmediği için alıcı RX_INV ile sürekli low (break) görür.
 
 ## Testler (her baud hızında)
 | id | Test | Ne kontrol ediliyor |
@@ -50,6 +58,8 @@ Test bitince iki UART'ın SETUP / PHY_CTRL / PHY_TIMING'i eski değerlerine dön
 | D[1] / D[2] / D[3] | geçen / kalan / atlanan kontrol sayısı |
 | D[4..7] | ilk hata: test id, o anki SETUP, beklenen, okunan |
 | D[8] | şu an çalışan test |
+| D[11] | çalışan yön: 0 A → B, 1 B → A |
+| D[32] | ilk hatanın yönü: 0 A → B, 1 B → A |
 | D[9] | tamamlanan tur |
 | D[16 + id] | her testin hata sayısı |
 
@@ -60,10 +70,12 @@ Debug Bridge → sıralayıcıya çift tık → Program sekmesine `uart_selftest
 *Assemble* → *Load* → *Run*. Sıralayıcının altındaki UART'ı arayüzden aynı anda kullanma.
 
 ## Simülasyon
-`sim/run_selftest.py` programı gerçek RTL'de (cmd_seq + iki axiluart_phy) dört bağlantıyla çalıştırır:
-tek UART loopback ve iki UART (geçmeli), kopuk hat ve ters hat (kalmalı). Simülasyonda iki hızlı baud
-(50 MHz'de bölücü 16 ve 23) ve format başına 4 bayt kullanılır; tek UART'ta 479, iki UART'ta 488 kontrol
-geçer.
+`sim/run_selftest.py` programı gerçek RTL'de (cmd_seq + iki axiluart_phy) altı bağlantıyla çalıştırır:
+tek UART loopback, iki UART ve ortak bus'ta iki 2 telli transceiver (geçmeli); kopuk hat, ters hat ve
+B'nin transceiver'ı bus'ı süremiyor (kalmalı; sonuncusunda ilk hata B → A yönünde DATA olmalı). Bus
+modelinde transceiver yalnızca DE high iken sürer, /RE low iken okur; sürülmeyen bus 1 okunur.
+Simülasyonda iki hızlı baud (50 MHz'de bölücü 16 ve 23) ve format başına 4 bayt kullanılır; tek
+UART'ta 479, iki UART'ta 488, 2 telli + 2 telli bus'ta iki yönde 976 kontrol geçer.
 
 ## RTL simülasyonundan öğrenilenler
 - TX FIFO'nun bir yeri hiç dolmaz: `LGFLEN = 4` ile 15 bayt tutar, boşken FIFO register'ı 15 boş

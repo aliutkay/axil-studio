@@ -6,6 +6,10 @@
 //   WIRE 1: two UARTs, A's TX to B's RX and B's TX to A's RX
 //   WIRE 2: two UARTs, the line A -> B broken (B's RX idle high): the test must fail
 //   WIRE 3: two UARTs, the line A -> B inverted: the test must fail
+//   WIRE 4: two UARTs, each with an RS-485 2-wire transceiver, both on one bus (A-A, B-B): a
+//           transceiver drives the bus only while its DE is high, reads it only while its /RE is
+//           low; an undriven bus reads 1 (fail-safe bias)
+//   WIRE 5: as WIRE 4, but B's transceiver cannot drive the bus: the direction B -> A must fail
 `timescale 1ns/1ps
 `default_nettype none
 module tb_selftest;
@@ -78,9 +82,11 @@ module tb_selftest;
     always @* for (k = 0; k < 32; k = k + 1) rd_clean[k] = (rd_raw[k] === 1'b1);
     assign m_rdata   = rd_clean;
 
-    wire txd_a, txd_b, de_a, de_b;
-    wire rxd_a = (WIRE == 0) ? txd_a : txd_b;
-    wire rxd_b = (WIRE == 0) ? txd_b : (WIRE == 2) ? 1'b1 : (WIRE == 3) ? !txd_a : txd_a;
+    wire txd_a, txd_b, de_a, de_b, re_n_a, re_n_b;
+    wire bus   = (de_a ? txd_a : 1'b1) & ((de_b && WIRE != 5) ? txd_b : 1'b1);
+    wire rxd_a = (WIRE >= 4) ? (re_n_a ? 1'b1 : bus) : (WIRE == 0) ? txd_a : txd_b;
+    wire rxd_b = (WIRE >= 4) ? (re_n_b ? 1'b1 : bus) :
+                 (WIRE == 0) ? txd_b : (WIRE == 2) ? 1'b1 : (WIRE == 3) ? !txd_a : txd_a;
     integer edges_b = 0;
     always @(rxd_b) edges_b = edges_b + 1;
 `ifdef TRACE
@@ -101,7 +107,7 @@ module tb_selftest;
         .S_AXI_ARVALID(m_arvalid && !rsel), .S_AXI_ARREADY(arready[0]), .S_AXI_ARADDR(m_araddr[4:0]),
         .S_AXI_ARPROT(m_arprot), .S_AXI_RVALID(rvalid[0]), .S_AXI_RREADY(m_rready && !rsel_q),
         .S_AXI_RDATA(rdata0), .S_AXI_RRESP(rresp0),
-        .o_txd(txd_a), .i_rxd(rxd_a), .o_de(de_a), .o_re_n(), .o_rts_n(), .i_cts_n(1'b0),
+        .o_txd(txd_a), .i_rxd(rxd_a), .o_de(de_a), .o_re_n(re_n_a), .o_rts_n(), .i_cts_n(1'b0),
         .o_uart_rx_int(), .o_uart_tx_int(), .o_uart_rxfifo_int(), .o_uart_txfifo_int());
 
     axiluart_phy #(.INITIAL_SETUP(31'd434), .LGFLEN(4'd4), .DEF_CTRL(32'hC0), .DEF_TIMING(32'd0)) ub (
@@ -113,7 +119,7 @@ module tb_selftest;
         .S_AXI_ARVALID(m_arvalid && rsel), .S_AXI_ARREADY(arready[1]), .S_AXI_ARADDR(m_araddr[4:0]),
         .S_AXI_ARPROT(m_arprot), .S_AXI_RVALID(rvalid[1]), .S_AXI_RREADY(m_rready && rsel_q),
         .S_AXI_RDATA(rdata1), .S_AXI_RRESP(rresp1),
-        .o_txd(txd_b), .i_rxd(rxd_b), .o_de(de_b), .o_re_n(), .o_rts_n(), .i_cts_n(1'b0),
+        .o_txd(txd_b), .i_rxd(rxd_b), .o_de(de_b), .o_re_n(re_n_b), .o_rts_n(), .i_cts_n(1'b0),
         .o_uart_rx_int(), .o_uart_tx_int(), .o_uart_rxfifo_int(), .o_uart_txfifo_int());
 
     // ---- upstream master (the PC side)

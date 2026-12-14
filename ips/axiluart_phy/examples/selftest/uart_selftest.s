@@ -9,6 +9,10 @@
 ;              then no wire at all, the transceiver hears its own bus.
 ;   two UARTs  UA sends, UB receives: A's TX to B's RX (one 2-wire bus, or one pair of a 4-wire link).
 ;              Adds the parity- and frame-error injection tests (different formats on each side).
+;   2-wire + 2-wire  each UART has its own RS-485 2-wire transceiver, both on one bus (A-A, B-B):
+;              CTRL_A 0x41 (sender: DE high, TX on, RX off), CTRL_B 0x80 (receiver: DE low, RX on),
+;              SWAP 1: after A -> B every test runs again B -> A. The receiver's PHY_CTRL is written
+;              before the sender's, so the two drivers never fight.
 ;
 ; What is tested, at every baud rate of the table:
 ;   DATA    all 40 formats (5..8 data bits x N/E/O/M/S parity x 1/2 stop), NBYTES pseudo-random
@@ -33,7 +37,8 @@
 ;   D[0] STATE   0 running, 1 PASSED, 2 FAILED          D[8]  test running now (id below)
 ;   D[1] checks passed   D[2] checks failed   D[3] skipped     D[9]  completed passes
 ;   D[4] first failure: test id, D[5] its SETUP, D[6] expected, D[7] got
-;   D[16+id] failures of each test
+;   D[16+id] failures of each test   D[11] direction running, D[32] direction of the first failure
+;   (0 A -> B, 1 B -> A)
 ;   ids: 1 CAPS 2 REG 3 DATA 4 TXHOLD 5 BURST 6 TXRST 7 BREAK 8 OVFL 9 RXEN 10 POLAR 11 HALF
 ;        12 DRIVE 13 DEPIN 14 PERR 15 FERR
 ; The program ends with END (STATUS.DONE) and IRQ. PASSES = 0 repeats forever (soak test):
@@ -41,7 +46,7 @@
 
 .equ UA         0x0005_0000     ; transmitting UART (as the sequencer sees it)
 .equ UB         0x0005_1000     ; receiving UART (= UA for one UART)
-.equ CTRL_A     0xC0            ; PHY_CTRL of A: TTL / RS-232 (0xC1 RS-422, 0xC2 RS-485 4-wire, 0xCE 2-wire echo)
+.equ CTRL_A     0xC0            ; PHY_CTRL of A: TTL / RS-232 (0xC1 RS-422, 0xC2 RS-485 4-wire, 0xCE 2-wire echo, 0x41 2-wire sender)
 .equ CTRL_B     0xC0            ; PHY_CTRL of B (= CTRL_A for one UART)
 .equ TIMING     0               ; PHY_TIMING of both: DE lead [15:0] / tail [31:16] in ACLK cycles
 .equ CLK_HZ     50_000_000      ; ACLK
@@ -52,6 +57,7 @@
 .equ BAUD5      921600
 .equ NBYTES     16              ; bytes per format
 .equ PASSES     1               ; 0 = forever
+.equ SWAP       0               ; 1: then again with the roles swapped (B sends, A receives)
 
 ; axiluart_phy
 .equ SETUP      0x00
@@ -76,14 +82,14 @@
 .equ CUR        8
 .equ LOOPS      9
 .equ CAPA       10
+.equ DIR        11              ; direction running: 0 A -> B, 1 B -> A
 .equ RXD        12              ; RX FIFO depth of B
 .equ TXD        13              ; TX FIFO places of A (depth - 1)
 .equ FRAME      14              ; cycles of one frame at this baud (12 bits + margin)
 .equ RXTMO      15              ; receive timeout (cycles)
 .equ TFAIL      16              ; D[16..31]
-.equ BTAB       32              ; D[32..37] baud table
-.equ VB         40              ; loop variables
-.equ VD         41
+.equ F_DIR      32              ; direction of the first failure
+.equ VD         41              ; loop variables
 .equ VS         42
 .equ VP         43
 .equ SAVE       48              ; D[48..53] SETUP / PHY_CTRL / PHY_TIMING of A, then of B
@@ -100,16 +106,6 @@
 clr:    SUB   R15, 1
         STD   D[0+R15], R3
         BR    NZ, clr
-        LDI   R3, BAUD1
-        STD   D[BTAB+0], R3
-        LDI   R3, BAUD2
-        STD   D[BTAB+1], R3
-        LDI   R3, BAUD3
-        STD   D[BTAB+2], R3
-        LDI   R3, BAUD4
-        STD   D[BTAB+3], R3
-        LDI   R3, BAUD5
-        STD   D[BTAB+4], R3
         RD    D[SAVE+0], [R8+SETUP]
         RD    D[SAVE+1], [R8+PHYC]
         RD    D[SAVE+2], [R8+PHYT]
@@ -124,41 +120,30 @@ pass_lp: LDI  R3, 0
         LDI   R3, TIMING
         WR    [R8+PHYT], R3
         WR    [R9+PHYT], R3
-        LDI   R3, 0
-        STD   D[VB], R3
-baud_lp: LDI  R3, 2              ; test ids start again at DATA
-        STD   D[CUR], R3
-        LDD   R3, D[VB]
-        LDD   R1, D[BTAB+R3]
-        CMP   R1, 0
-        BR    Z, baud_nx
-        CALL  baudprep
-        CALL  t_data
-        LDI   R10, NOFLOW       ; the other tests in 8N1
-        OR    R10, R12
-        LDI   R11, 0xFF
-        CALL  t_burst
-        CALL  t_txrst
-        CALL  t_break
-        CALL  t_ovfl
-        CALL  t_rxen
-        CALL  t_polar
-        CALL  t_half
-        CALL  t_drive
-        CALL  t_err
-baud_nx: LDD  R3, D[VB]
-        ADD   R3, 1
-        STD   D[VB], R3
-        CMP   R3, 5
-        BR    LO, baud_lp
-        LDD   R3, D[LOOPS]
+        LDI   R1, BAUD1
+        CALL  dobaud
+        LDI   R1, BAUD2
+        CALL  dobaud
+        LDI   R1, BAUD3
+        CALL  dobaud
+        LDI   R1, BAUD4
+        CALL  dobaud
+        LDI   R1, BAUD5
+        CALL  dobaud
+        CMP   R0, SWAP          ; SWAP: the same again in the other direction
+        BR    Z, pass_nx
+        MOV   R3, R8
+        MOV   R8, R9
+        MOV   R9, R3
+        LDD   R3, D[DIR]
+        XOR   R3, 1
+        STD   D[DIR], R3        ; (STD keeps the flags of XOR)
+        BR    NZ, pass_lp       ; B -> A done after the second swap (R8 / R9 back)
+pass_nx: LDD  R3, D[LOOPS]
         ADD   R3, 1
         STD   D[LOOPS], R3
-        LDI   R6, PASSES
-        CMP   R6, 0
-        BR    Z, pass_lp
-        CMP   R3, R6
-        BR    LO, pass_lp
+        CMP   R3, PASSES        ; PASSES = 0 never matches: forever
+        BR    NZ, pass_lp
         LDD   R3, D[SAVE+3]     ; restore B, then A
         WR    [R9+SETUP], R3
         LDD   R3, D[SAVE+5]
@@ -181,6 +166,27 @@ baud_nx: LDD  R3, D[VB]
 fin:    STD   D[STATE], R3
         IRQ
         END
+
+; ---- one baud rate (R1, 0 = unused): DATA, then the other tests in 8N1
+dobaud: CMP   R1, 0
+        BR    Z, db_x
+        LDI   R3, 2             ; test ids start again at DATA
+        STD   D[CUR], R3
+        CALL  baudprep
+        CALL  t_data
+        LDI   R10, NOFLOW
+        OR    R10, R12
+        LDI   R11, 0xFF
+        CALL  t_burst
+        CALL  t_txrst
+        CALL  t_break
+        CALL  t_ovfl
+        CALL  t_rxen
+        CALL  t_polar
+        CALL  t_half
+        CALL  t_drive
+        CALL  t_err
+db_x:   RET
 
 ; ---- CAPS: A can send, B can receive; the FIFO depths
 t_caps: CALL  nid
@@ -641,6 +647,8 @@ fail:   LDD   R3, D[FAILN]
         CMP   R3, 0
         BR    NZ, fl_x
         STD   D[F_TEST], R6
+        LDD   R3, D[DIR]
+        STD   D[F_DIR], R3
         STD   D[F_SETUP], R10
         STD   D[F_EXP], R2
         STD   D[F_GOT], R1

@@ -11,6 +11,17 @@ Geliştirme aşamaları: **early-alpha → alpha → beta → release**. AXIL St
 - Her sürüm için bu dosyaya bir bölüm eklenir ve `early-alpha-<hub sürümü>` etiketi atılır.
 - early-alpha boyunca eski dosya biçimleriyle geriye dönük uyumluluk yoktur; alpha'dan itibaren sağlanır.
 
+## early-alpha 0.1.84 — UART self-test'i: 2 telli + 2 telli bus, iki yön
+- `uart_selftest.s`: yeni `SWAP` ayarı. 1 olunca testler bitince roller değişir (B gönderir, A alır)
+  ve hepsi ters yönde tekrarlanır. 4 telli kurulum: iki UART'ın her birinin 2 telli RS-485
+  transceiver'ı aynı bus'ta; gönderen `0x41` (DE high, TX açık, RX kapalı), alan `0x80` (DE low, RX
+  açık). Alıcının PHY_CTRL'i önce yazılır, iki sürücü bus'ta çakışmaz.
+- D-mem: D[11] çalışan yön, D[32] ilk hatanın yönü (0 A → B, 1 B → A).
+- Baud tablosu yerine `dobaud` alt programı; tur sayacı tek karşılaştırmaya indi. Program hâlâ
+  511 / 512 komut.
+- Simülasyon: ortak bus modeli (DE high iken sürer, /RE low iken okur, boş bus 1). 2 telli + 2 telli
+  bus iki yönde geçer (976 kontrol); B'nin transceiver'ı süremeyince ilk hata B → A yönünde DATA.
+
 ## early-alpha 0.1.83 — PC'siz UART self-test'i; doğrulama hatalarının nedeni
 - UART doğrulaması: SLVERR ile biten bir erişimin rapordaki açıklaması olası nedeni söyler (UART'ın
   üstündeki sıralayıcı program çalıştırırken PC'nin yazmalarını reddeder; durdur ya da PT_WR_RUN).
