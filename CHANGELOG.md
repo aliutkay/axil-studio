@@ -11,6 +11,13 @@ Geliştirme aşamaları: **early-alpha → alpha → beta → release**. AXIL St
 - Her sürüm için bu dosyaya bir bölüm eklenir ve `early-alpha-<hub sürümü>` etiketi atılır.
 - early-alpha boyunca eski dosya biçimleriyle geriye dönük uyumluluk yoktur; alpha'dan itibaren sağlanır.
 
+## early-alpha 0.1.82 — Kırmızı-yeşil LED şovu (cmd_seq + axilgpio)
+- `examples/cmd_seq_led_fade/led_show_rg.s`: 3 kırmızı + 3 yeşil LED (`o_gpio[0..5]`) için PCS
+  programı. Her LED'de 16 kademe yazılım PWM'i; efektler: kuyruklu yıldız, düello (kırmızı ↔ yeşil
+  nefes), buluşma, doldur, parıltı, flaşör. Hız ve efekt çalışırken D-mem'den seçilir.
+- `sim/run_show_rg.py`: program gerçek RTL'de (cmd_seq + axilgpio) çalıştırılır, her kare Python
+  modeliyle karşılaştırılır; `run_show.py` başka şov programlarını da denetleyebilir.
+
 ## early-alpha 0.1.81 — Her ARINC 429 örneği kendi ayarıyla; IP ayarları System Builder'da
 - **Örnek başına ayar** (0.1.80'deki "IP başına tek ayar" geri alındı): aynı projede farklı ayarlı ARINC 429'lar
   (örn. 2 RX ve 4 RX, farklı saat) olabilir. HDL'i kendisi yazan üreticiler (`"wrap": false`, eski `"scope": "ip"`

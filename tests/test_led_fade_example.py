@@ -73,3 +73,23 @@ def test_led_show_frames_on_the_rtl():
     """Every frame of the show (playlist, and D[MODE] = 2 / 3) equals the Python model; plane lengths exact."""
     import run_show
     assert run_show.main() == 0
+
+
+def test_led_show_rg_assembles_with_the_project_names():
+    import seq_core as S
+    with open(os.path.join(EX, "led_show_rg.s"), encoding="utf-8") as fh:
+        src = fh.read()
+    p = Project.load(os.path.join(EX, "led_fade.axproj.json"))
+    entries = [{"name": i.name, "base": i.base,
+                "registers": [r.to_dict() for r in (p.definition_of(i).registers if p.definition_of(i) else [])]}
+               for i, _ in p.walk()]
+    a, _, _ = S.assemble(src, 9, 8, S.symbols(entries))
+    b, _ = run_sim.seqasm.assemble(src)
+    assert [w for _, w, _ in a] == [w for _, w, _ in b] and len(b) < 512
+
+
+@pytest.mark.skipif(not (shutil.which("iverilog") and shutil.which("vvp")), reason="needs Icarus Verilog")
+def test_led_show_rg_frames_on_the_rtl():
+    """3 red + 3 green LEDs: every frame (playlist, and D[MODE] = 3 / 5 / 6) equals the model."""
+    import run_show_rg
+    assert run_show_rg.main() == 0

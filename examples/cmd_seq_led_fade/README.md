@@ -13,6 +13,7 @@ Süreler 100 MHz saat içindir.
 |---|---|
 | `led_fade.s` | PCS programı: iki LED yumuşak geçiş (47 komut) |
 | `led_show.s` | PCS programı: 8 LED şovu (179 komut), aşağıda |
+| `led_show_rg.s` | PCS programı: 3 kırmızı + 3 yeşil LED şovu (261 komut), en altta |
 | `axilgpio.axlib.json` | axilgpio IP kütüphanesi: 8 register (LOAD, SET, CLEAR, TOGGLE, IN_DATA, CHANGED, INT_MASK, INT_ACTIVE) |
 | `led_fade.axproj.json` | Proje: `SEQ0` komut sıralayıcı (0x0300_0000), altında `GPIO` (0x0301_0000) |
 | `sim/tb_led_fade.v`, `sim/run_sim.py` | cmd_seq + gerçek `ips/axilgpio/hdl/axilgpio.v` ile simülasyon ve dalga şekli kontrolü |
@@ -104,3 +105,27 @@ LED'in hiç aynı seviyede kalmadığını kontrol eder. İki çalıştırmada d
 ## axilgpio notu
 `INT_MASK`: RTL'de `o_int = |(INT_MASK & CHANGED)`, yani **1 = kesme açık**. axilgpio.v'nin baş
 yorumu tersini söylüyor; kütüphane RTL'e göre yazıldı.
+
+## Kırmızı-yeşil LED şovu (`led_show_rg.s`)
+6 LED yan yana: `o_gpio[0..2]` = kırmızı R1 R2 R3, `o_gpio[3..5]` = yeşil G1 G2 G3. Parlaklık
+`led_show.s` ile aynı yöntemle (bit-plane, 16 kademe) yazılımla PWM'lenir. Şov 163 adım sürer,
+100 MHz'de yaklaşık 5 saniye, sonra baştan başlar:
+
+| # | Efekt | Ne yapıyor |
+|---|---|---|
+| 1 | Kuyruklu yıldız | Parlak bir nokta kırmızıdan yeşile gider ve döner, arkasında sönen kuyruk (2 kez) |
+| 2 | Düello | Kırmızılar yanarken yeşiller söner, sonra tersi; yumuşak, iki nefes |
+| 3 | Buluşma | Kırmızı soldan, yeşil sağdan ortaya koşar, buluşunca hepsi birden çakar (3 kez) |
+| 4 | Doldur | LED'ler R1'den G3'e tek tek yanar, sonra aynı sırayla söner |
+| 5 | Parıltı | Rastgele LED'ler parlayıp söner |
+| 6 | Flaşör | Polis çakarı: kırmızı iki kez, yeşil iki kez (3 tur) |
+
+- Çalışırken PC'den kontrol (D-mem penceresi): `D[16]` SPEED (adım başına kare; 0 = 200 → 30 ms),
+  `D[17]` MODE (0 = sırayla hepsi, 1–6 = yalnız o efekt), `D[18]` NOW (çalışan efekt).
+- Kendi tasarımınızda yalnızca `LED_GPIO`'yu GPIO'nun sequencer'dan görülen adresine ayarlayın
+  (Command sequencer penceresinin Symbols listesindeki `GPIO_BASE`). Saat 100 MHz değilse `U`,
+  `U2`, `U4`, `U8`'i ölçekleyin.
+- Bağlantı farklıysa (örn. yeşiller 0–2'de) `RED_LO/RED_HI` ve `GRN_LO/GRN_HI` satırlarını
+  değiştirin; kuyruklu yıldız, buluşma ve doldur efektleri LED numarası sırasıyla ilerler.
+- `sim/run_show_rg.py` programı gerçek RTL'de çalıştırır ve her kareyi bir Python modeliyle
+  karşılaştırır (sırayla hepsi ve MODE 3, 5, 6).

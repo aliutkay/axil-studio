@@ -89,13 +89,14 @@ def main():
     return 1 if errors else 0
 
 
-def run(mode):
+def run(mode, prog="led_show.s", model_fn=None, nled=8, playlist=186):
     """mode 0: the playlist; mode k: D[MODE] = k, as if the PC had written it (the program
-    stores it before its main loop)."""
+    stores it before its main loop). prog / model_fn / nled / playlist: another show program
+    (led_show_rg.s) with its own model."""
     import shutil
     import subprocess
     import tempfile
-    src = open(os.path.join(run_sim.EX, "led_show.s"), encoding="utf-8").read()
+    src = open(os.path.join(run_sim.EX, prog), encoding="utf-8").read()
     for name, value in OVERRIDES.items():
         src, n = re.subn(rf"^(\.equ\s+{name}\s+)\S+", rf"\g<1>{value}", src, flags=re.M)
         assert n == 1, name
@@ -123,13 +124,13 @@ def run(mode):
         out = subprocess.run(["vvp", "-n", exe], check=True, capture_output=True, text=True).stdout
     finally:
         shutil.rmtree(work, ignore_errors=True)
-    errors = check(out, len(words), mode)
+    errors = check(out, len(words), mode, model_fn or model, nled, playlist)
     for e in errors[:20]:
         print("  FAIL", e)
     return errors
 
 
-def check(out, nwords, mode=0):
+def check(out, nwords, mode=0, model_fn=model, nled=8, playlist=186):
     errors = []
     status = int(re.search(r"STATUS (\w+)", out).group(1), 16)
     if "BUSERR 0" not in out or not status & 1 or status & 4:
@@ -147,14 +148,16 @@ def check(out, nwords, mode=0):
             errors.append(f"frame {f}: plane 3 lasts {w[4 * f + 4][0] - t[3]} cycles, expected >= {8 * U}")
         if f + 1 < nf:
             worst = max(worst, w[4 * f + 4][0] - t[3] - 8 * U)
-        frames.append([sum(((planes[k][1] >> i) & 1) << k for k in range(4)) for i in range(8)])
-    exp = model(nf, mode)
+        frames.append([sum(((planes[k][1] >> i) & 1) << k for k in range(4)) for i in range(nled)])
+        if any(p[1] >> nled for p in planes):
+            errors.append(f"frame {f}: an output above LED {nled - 1} is on")
+    exp = model_fn(nf, mode)
     for f, (got, want) in enumerate(zip(frames, exp)):
         if got != want:
             errors.append(f"frame {f}: levels {got}, expected {want}")
-    if nf < 186 + 14:
-        errors.append(f"only {nf} frames: the playlist (186 steps) did not run through")
-    print(f"  D[MODE] = {mode}: {nwords} instructions, {nf} frames checked (playlist = 186), plane 3 is at most "
+    if nf < playlist + 14:
+        errors.append(f"only {nf} frames: the playlist ({playlist} steps) did not run through")
+    print(f"  D[MODE] = {mode}: {nwords} instructions, {nf} frames checked (playlist = {playlist}), plane 3 is at most "
           f"{worst} cycles longer (the next frame is computed then), {len(errors)} errors")
     return errors
 
