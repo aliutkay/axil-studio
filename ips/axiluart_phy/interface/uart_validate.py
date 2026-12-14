@@ -48,6 +48,20 @@ class LinkError(Exception):
     """A register access failed (the link raises it, or an error derived from it)."""
 
 
+class TxStall(Exception):
+    """The UART does not send: its TX FIFO stays full. The link itself works."""
+
+
+SEQ_HINT = ("a command sequencer above the UART refuses the PC's writes while its program runs "
+            "(stop it, or set its CTRL.PT_WR_RUN)")
+
+
+def link_detail(exc):
+    """The link error's text, with the likely cause of an AXI error response."""
+    text = str(exc)
+    return f"{text} — {SEQ_HINT}" if "SLVERR" in text else text
+
+
 # ----------------------------------------------------------------------------
 # Settings (also the JSON settings file)
 # ----------------------------------------------------------------------------
@@ -249,7 +263,8 @@ class Dut:
             free = self.fifo()["tx_free"]
             if free == 0:
                 if time.monotonic() > deadline:
-                    raise LinkError("TX FIFO stays full")
+                    raise TxStall("TX FIFO stays full: the UART does not send (TX_EN off, CTS flow "
+                                  "control, or TX reset held)")
                 self.sleep(self.frame_s)
                 continue
             for b in data[:free]:
@@ -1036,7 +1051,10 @@ def run_validation(link, settings: Settings, report: Report, line_port=None, por
         report.add("INFO", "Stopped", "the run was stopped; the registers were restored")
         return "stopped"
     except LinkError as exc:
-        report.add("FAIL", "Hexbus communication", str(exc))
+        report.add("FAIL", "Hexbus communication", link_detail(exc))
+        return "error"
+    except TxStall as exc:
+        report.add("FAIL", "UART transmitter", str(exc))
         return "error"
     except SERIAL_ERRORS + (OSError,) as exc:
         report.add("FAIL", "Line adapter", str(exc))

@@ -84,6 +84,10 @@ vvp sim
 ```
 
 ## Hardware validation
+Without a PC: `examples/selftest/uart_selftest.s` is a loopback self-test for the command sequencer
+(cmd_seq) that tests one UART (TX looped to RX) or two UARTs on its own bus and leaves the result in
+its D-mem (see `examples/selftest/README.md`).
+
 The *Validation* tab of the UART interface runs the board tests (register access, data in every
 baud × format, bursts, parity / frame / break / overflow injection, DE timing, 2-wire echo, DE
 lead / tail sweep) through the Debug Bridge connection, with an optional PC adapter on the UART line.

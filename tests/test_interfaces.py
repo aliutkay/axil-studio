@@ -5,6 +5,7 @@ register-level stand-in of the IP, the window's form)."""
 import json
 import os
 import secrets
+import shutil
 import sys
 import textwrap
 import threading
@@ -615,3 +616,42 @@ def test_burst_and_periodic_scan_through_the_service(qapp, bridge):
         c.close()
     finally:
         link.close()
+
+
+def test_tx_stall_is_not_a_hexbus_error_and_slverr_hint():
+    class Stuck(FakeUart):          # TX never drains: the UART does not send
+        def read(self, addr):
+            if addr - BASE == U.FIFO:
+                return (4 << 12) | (4 << 28)                  # TX free 0
+            return super().read(addr)
+    rep = V.Report()
+    dev = Stuck()
+    dut = V.Dut(dev, BASE, 50e6)
+    dut.baud, dut.fmt = 115200, U.Fmt("8N1")
+    with pytest.raises(V.TxStall):
+        dut.send(b"x", timeout=0.01)
+    assert "PT_WR_RUN" in V.link_detail(V.LinkError("AXI bus error (SLVERR / DECERR) on write of 0x00050000"))
+    assert V.link_detail(V.LinkError("Timeout")) == "Timeout"
+
+    class Refused(FakeUart):
+        def write(self, addr, v):
+            raise V.LinkError("AXI bus error (SLVERR / DECERR) on write of 0x00050000")
+    assert V.run_validation(Refused(), _settings(), rep) == "error"
+    fail = [r for r in rep.rows if r["status"] == "FAIL"][-1]
+    assert fail["test"] == "Hexbus communication" and "sequencer" in fail["detail"]
+
+
+def test_uart_selftest_program_fits_and_runs_on_the_rtl():
+    """examples/selftest/uart_selftest.s: fits the sequencer's 512-word I-mem; on the RTL it passes with two
+    UARTs and reports a broken line (one baud rate, to keep it short)."""
+    sim = os.path.join(ROOT, "ips", "axiluart_phy", "examples", "selftest", "sim")
+    sys.path.insert(0, sim)
+    try:
+        import run_selftest
+        prog, _ = run_selftest.seqasm.assemble(run_selftest.source({}))
+        assert len(prog) <= 512
+        if not (shutil.which("iverilog") and shutil.which("vvp")):
+            pytest.skip("needs Icarus Verilog")
+        assert run_selftest.main(wires=(1, 2), overrides={"BAUD2": 0}) == 0
+    finally:
+        sys.path.remove(sim)

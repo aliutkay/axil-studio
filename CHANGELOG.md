@@ -11,6 +11,20 @@ Geliştirme aşamaları: **early-alpha → alpha → beta → release**. AXIL St
 - Her sürüm için bu dosyaya bir bölüm eklenir ve `early-alpha-<hub sürümü>` etiketi atılır.
 - early-alpha boyunca eski dosya biçimleriyle geriye dönük uyumluluk yoktur; alpha'dan itibaren sağlanır.
 
+## early-alpha 0.1.83 — PC'siz UART self-test'i; doğrulama hatalarının nedeni
+- UART doğrulaması: SLVERR ile biten bir erişimin rapordaki açıklaması olası nedeni söyler (UART'ın
+  üstündeki sıralayıcı program çalıştırırken PC'nin yazmalarını reddeder; durdur ya da PT_WR_RUN).
+- "TX FIFO stays full" artık "Hexbus communication" değil, **UART transmitter** hatası olarak
+  raporlanır: hexbus bağlantısı çalışıyor, UART göndermiyor.
+- **`ips/axiluart_phy/examples/selftest/uart_selftest.s`:** cmd_seq için PC'siz, otonom loopback
+  self-test'i (511 / 512 komut). Tek UART (TX→RX kablo, ya da 2 telli RS-485'te echo ile kablosuz)
+  ya da iki UART. Her baud hızında 40 formatın hepsi, dolu FIFO burst, TX_EN tutma, TX reset, break,
+  RX taşması, RX_EN, polarite, half duplex / echo, DRIVING ve DE durum bitleri; iki UART'ta parity
+  ve frame hatası enjeksiyonu; bir kez register testleri. Sonuç D-mem'de (geçti / kaldı, sayaçlar,
+  ilk hata, test başına hata); register'lar sonda geri yüklenir; soak modu.
+- `sim/run_selftest.py`: program gerçek RTL'de (cmd_seq + iki axiluart_phy) dört bağlantıyla çalışır:
+  tek ve iki UART geçer, kopuk ve ters hat hatayla yakalanır.
+
 ## early-alpha 0.1.82 — Kırmızı-yeşil LED şovu (cmd_seq + axilgpio)
 - `examples/cmd_seq_led_fade/led_show_rg.s`: 3 kırmızı + 3 yeşil LED (`o_gpio[0..5]`) için PCS
   programı. Her LED'de 16 kademe yazılım PWM'i; efektler: kuyruklu yıldız, düello (kırmızı ↔ yeşil
