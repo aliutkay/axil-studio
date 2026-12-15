@@ -1,320 +1,487 @@
-# AMBA AXI Arayüzleri İçin Endüstri Standardı Doğrulama Rehberi
-
-> **Kapsam:** AMBA **AXI4 (Full)**, **AXI4-Lite** ve **AXI4-Stream** arayüzlerine sahip tüm FPGA ve ASIC tasarımları (**Manager/Master**, **Subordinate/Slave**, **Interconnect/Crossbar** ve **Köprüler**).  
-> **Hedef Kitle:** RTL tasarım mühendisleri, doğrulama (DV) mühendisleri ve otomatik doğrulama altyapısı kuran ekipler / yapay zeka ajanları.  
-> **Proje Bağımsızlık:** Bu belge tek bir depoya bağlı olmayan genel amaçlı bir mühendislik standardı olarak hazırlanmıştır; Verilog, SystemVerilog ve VHDL tabanlı her akışta doğrudan uygulanabilir.
-
----
-
-## 1. Standartlar ve Güncel Terminoloji
-
-AXI ailesi doğrulamasında referans alınan birincil uluslararası spesifikasyonlar şunlardır:
-
-| Standart / Doküman | Kapsam | Kritik Not |
-| :--- | :--- | :--- |
-| **ARM IHI 0022** (*AMBA AXI and ACE Protocol Specification*) | AXI3, AXI4, AXI4-Lite, AXI5 | *Issue H* ve sonrası `Master → Manager`, `Slave → Subordinate` terminolojisini benimser. *Issue L* itibarıyla eski AXI3/AXI4/AXI4-Lite bölümleri ayrıştırıldığından AXI4/AXI4-Lite doğrulamasında **IHI 0022E / H** (veya ilgili AXI4 bölümü) esas alınmalıdır. |
-| **ARM IHI 0051** (*AMBA 4 AXI4-Stream Protocol Specification*) | AXI4-Stream (`TVALID`/`TREADY`) | Paketli/akış veri yolları, `TKEEP`/`TSTRB` bayt niteleyicileri, `TLAST`, `TID`, `TDEST`. |
-| **ARM DUI 0534** (*AMBA 4 AXI4, AXI4-Lite, and AXI4-Stream Protocol Assertions User Guide*) | Resmi SVA protokol kontrolleri | Tüm endüstriyel Protocol Checker'ların (`ERRM_*`, `ERRS_*`, `RECM_*`, `RECS_*`, `AUX_*`) temelini oluşturur. |
-| **IEEE 1800.2-2020** (*Universal Verification Methodology — UVM*) | SystemVerilog tabanlı simülasyon doğrulaması | Active/Passive Agent, Sequencer, Driver, Monitor, Scoreboard ve Coverage-Driven Verification (CDV). |
-| **IEEE 1076 / OSVVM & UVVM** | VHDL tabanlı doğrulama standartları | Özellikle FPGA, savunma ve uzay (ESA / DO-254) projelerinde saf VHDL VIP, Scoreboard ve Coverage. |
-
----
-
-## 2. Sektör Standardı 4 Katmanlı Doğrulama Mimarisi
-
-Tek başına elle yazılmış yönlendirilmiş (directed) testbench'ler AXI arayüzlerindeki en tehlikeli hataları (deadlock, `AW`/`W` faz kayması, geri basınç altında veri kaybı, kombinasyonel döngü, nadir arbitraj çakışmaları) yakalayamaz. Endüstride kabul gören doğrulama piramidi **4 tamamlayıcı katmandan** oluşur:
-
-```
-                      ┌───────────────────────────────────────┐
-                      │  Katman 4: Donanım / HIL Doğrulaması  │  On-chip Protocol Checker, ILA /
-                      │  (On-Chip Monitor + Fault Injection)  │  SignalTap / SmartDebug, Mutasyon
-                      ├───────────────────────────────────────┤
-                      │  Katman 3: Statik & Yapısal Analiz    │  Lint, Combinational Loop, CDC/RDC,
-                      │  (Lint, CDC, X-Prop, Reset Analizi)   │  4-State X/U Sızıntı Kontrolü
-                      ├───────────────────────────────────────┤
-                      │  Katman 2: Kısıtlı Rastgele (CDV)     │  Constrained-Random + Pasif Protocol
-                      │  Simülasyon + Scoreboard + Coverage   │  Checker + Altın Referans Modeli
-                      ├───────────────────────────────────────┤
-                      │  Katman 1: Biçimsel Doğrulama         │  BMC + k-Induction/PDR + Cover
-                      │  (Formal Verification — Protokol &    │  (Tüm durum uzayında matematiksel
-                      │   Deadlock / Outstanding İspatı)      │   protokol ve kilitlenmeme ispatı)
-                      └───────────────────────────────────────┘
-```
-
-### Katmanların Rol Dağılımı
-1. **Formal Verification (Katman 1):** Durum uzayı küçük/orta olan **kontrol yolları, handshake FSM'leri, skid buffer'lar, arbitraj ve protokol uyumluluğu** için benzersizdir. Simülasyonun milyarlarca cycle'da bile ulaşamayabileceği köşe durumlarını saniyeler içinde matematiksel olarak bulur veya yokluğunu ispatlar.
-2. **Constrained-Random Simülasyon + Scoreboard (Katman 2):** Geniş `N×M` interconnect matrisleri, derin FIFO/RAM veri yolları, uzun burst trafiği ve **uçtan uca veri bütünlüğü (end-to-end data integrity)** için zorunludur (formal bu ölçekte durum patlamasına uğrar).
-3. **Statik Analiz (Katman 3):** `VALID`/`READY` yollarındaki kombinasyonel döngüleri, clock/reset domain geçiş hatalarını (CDC/RDC) ve sentez/simülasyon uyumsuzluklarını (2-state vs 4-state `X` maskeleme) erken safhada yakalar.
-4. **Donanım & Mutasyon Doğrulaması (Katman 4):** Sentezlenebilir AXI Protocol Checker ile gerçek kart üzerinde canlı izleme sağlar; **mutasyon testi (kasıtlı hata enjeksiyonu)** ile testbench'in gerçekten hata yakalayabildiğini kanıtlar.
-
----
-
-## 3. AMBA Protokol Kuralları ve Zorunlu Assertion Matrisi
-
-Aşağıdaki kurallar **ARM IHI 0022**, **ARM IHI 0051**, **ARM DUI 0534** ve bunların sentezlenebilir uygulaması olan **AMD PG101 / PG267** protokol kontrol setinden derlenmiştir.
-
-> **Assertion İsimlendirme Kuralı (ARM DUI 0534 / PG101 / PG267):**
-> * `ERRM_*`: **Manager (Master)** tarafının ihlal ettiği zorunlu kural (Hata).
-> * `ERRS_*`: **Subordinate (Slave)** tarafının ihlal ettiği zorunlu kural (Hata).
-> * `RECM_*` / `RECS_*`: Tavsiye edilen sınır (ör. `MAXWAITS` zaman aşımı — liveness/deadlock uyarısı).
-> * `AUX_*`: Doğrulama monitörünün iç takip (CAM/FIFO derinliği, genişlik) kontrolleri.
-
-### 3.1. Evrensel Handshake ve Reset Kuralları (AXI4, AXI4-Lite ve AXI4-Stream)
-
-| Kural Sınıfı | Resmi Kontrol Adı (Örnek) | Normatif Kural |
-| :--- | :--- | :--- |
-| **Transfer Koşulu** | Tüm kanallar (`AW`,`W`,`B`,`AR`,`R`,`T`) | Transfer yalnızca saat yükselen kenarında **`VALID == 1 && READY == 1`** olduğunda gerçekleşir. |
-| **Deadlock Yasağı (Asimetri)** | ARM IHI 0022 §A3.3.1 / IHI 0051 | Kaynak **`VALID` sinyalini asla alıcının `READY` sinyaline bağlayamaz.** Alıcı `READY`'yi `VALID`'e bağlayabilir; tersi yasaktır. |
-| **VALID Kararlılığı** | `AXI_ERRM_AWVALID_STABLE`, `AXI_ERRS_BVALID_STABLE` vb. | Bir kez yükseltilen `VALID`, karşı taraf `READY == 1` verip handshake tamamlanana kadar **düşürülemez**. |
-| **Payload Kararlılığı** | `AXI_ERRM_AWADDR_STABLE`, `AXI_ERRM_WDATA_STABLE`, `AXI_ERRS_RDATA_STABLE` vb. | `VALID == 1 && READY == 0` olduğu tüm cycle'larda kanalın tüm bilgi sinyalleri (`ADDR`, `PROT`, `DATA`, `STRB`, `RESP`, `ID`, `LEN`, `SIZE`, `BURST`, `LAST`, `KEEP`, `USER`) **değişmeden sabit** tutulmalıdır. |
-| **Reset Sözleşmesi** | `AXI_ERRM_*VALID_RESET`, `AXI_ERRS_*VALID_RESET` | `ARESETn` düşükken ve `ARESETn` yükseldikten sonraki ilk saat kenarında tüm `*VALID` çıkışları **`0`** olmalıdır. *(Not: AMBA `ARESETn`'in asenkron assert, senkron deassert edilmesine izin verir; `*READY` sinyalleri reset sırasında herhangi bir değerde olabilir.)* |
-| **Bekleme Sınırı (Liveness)** | `AXI_RECS_AWREADY_MAX_WAIT`, `AXI_RECM_BREADY_MAX_WAIT` vb. | `VALID == 1` olduktan sonra makul bir `MAXWAITS` üst sınırı içinde `READY == 1` gelmelidir (kilitlenme tespiti). |
-
-### 3.2. Kanallar Arası Bağımlılık Kuralları (ARM IHI 0022 §A3.3.1)
-
-* **Yazma Kanalları (`AW`, `W`, `B`):**
-  * Manager `AWVALID`'i `WVALID`'den önce, sonra veya aynı cycle'da yükseltebilir — Subordinate **her üç sırayı da** kabul etmek zorundadır.
-  * Subordinate `BVALID`'i **hem `AW` handshake'i hem de son `W` (`WLAST`, AXI4-Lite'ta tek `W`) handshake'i tamamlanmadan** yükseltemez (`AXI_ERRS_BRESP_AW`, `AXI_ERRS_BRESP_WLAST`).
-  * Subordinate `AWREADY`'yi `WVALID`'e veya `WREADY`'yi `AWVALID`'e bağlayabilir; ancak Manager `AWVALID`'i `WREADY`'ye, `WVALID`'i `AWREADY`'ye **bağlayamaz** (çapraz deadlock riski).
-* **Okuma Kanalları (`AR`, `R`):**
-  * Subordinate `RVALID`'i ilgili **`AR` handshake'i tamamlanmadan** yükseltemez (`AXI_ERRS_RID`).
-  * Okuma (`AR`/`R`) ve yazma (`AW`/`W`/`B`) kanalları tamamen bağımsızdır; bus düzeyinde okuma-yazma arasında otomatik sıralama garantisi yoktur.
-
-### 3.3. Protokol Varyantına Özel Kritik Kontroller
-
-#### A. AXI4-Lite Özel Kuralları
-| Kontrol | Açıklama |
-| :--- | :--- |
-| `AXI4LITE_AUXM_DATA_WIDTH` | Veri yolu genişliği standart gereği yalnızca **32 veya 64 bit** olabilir. |
-| `AXI4LITE_ERRS_BRESP_EXOKAY` / `RRESP_EXOKAY` | AXI4-Lite exclusive erişim desteklemez; `BRESP` ve `RRESP` **asla `EXOKAY` (`2'b01`)** dönemez. |
-| `AXI_ERRM_WSTRB` | Her yazmada 1 beat (burst yok); `WSTRB = 0` (hiçbir bayta yazmayan geçerli işlem) dahil tüm maskeler desteklenmeli ve kilitlenmemelidir. |
-| Sıralama (Ordering) | AXI4-Lite'ta ID sinyali yoktur; bu nedenle bir manager'ın tüm outstanding yazmaları kendi içinde **in-order**, tüm okumaları kendi içinde **in-order** tamamlanmalıdır. |
-
-#### B. AXI4 (Full) Özel Kuralları
-| Kontrol | Açıklama |
-| :--- | :--- |
-| **4 KB Sınırı** (`AXI_ERRM_*ADDR_BOUNDARY`) | Hiçbir burst transferi **4 KB (0x1000) adres sınırını** aşamaz. |
-| **Burst Tipleri & Uzunluk** (`*BURST`, `*LEN_FIXED`, `*LEN_WRAP`, `*ADDR_WRAP_ALIGN`) | `AxBURST = 2'b11` yasaktır. `FIXED` ≤ 16 beat; `WRAP` yalnızca **2, 4, 8, 16 beat** ve transfer boyutuna hizalı adres; `INCR` ≤ 256 beat (`AxLEN = 0..255`). |
-| **Transfer Boyutu & Narrow/Unaligned** (`*SIZE`, `WSTRB`) | $2^{\text{AxSIZE}} \le \text{DATA\_WIDTH}/8$. Hizasız başlangıç adresi ve dar (narrow) transferlerde `WSTRB` yalnızca geçerli bayt şeritlerinde `1` olabilir. |
-| **Beat Sayımı & `LAST`** (`WDATA_NUM`, `RDATA_NUM`) | `W` beat sayısı `AWLEN + 1` ile, `R` beat sayısı `ARLEN + 1` ile birebir eşleşmeli; `WLAST`/`RLAST` tam son beat'te `1` olmalıdır. |
-| **ID & Sıralama (ARM IHI 0022 §A5)** | Aynı `AxID`'li işlemler **in-order**, farklı `AxID`'li işlemler **out-of-order** dönebilir. AXI4'te write data interleaving kaldırılmıştır (`W` verisi `AW` sırasını takip eder; `WID` yoktur). |
-| **Exclusive Erişim** (`EXCL_ALIGN`, `EXCL_LEN`, `EXCL_MAX`) | Toplam bayt sayısı 2'nin kuvveti (1..128 bayt), adres toplam boyuta hizalı, uzunluk ≤ 16 beat; `EXOKAY` yalnızca exclusive işleme dönülebilir. |
-
-#### C. AXI4-Stream (ARM IHI 0051) Özel Kuralları
-| Kontrol | Açıklama |
-| :--- | :--- |
-| **`TKEEP` / `TSTRB` Kuralı** | **`TKEEP[i] == 0` iken `TSTRB[i] == 1` KESİNLİKLE YASAKTIR.** `(TKEEP, TSTRB)` = `(1,1)` veri baytı, `(1,0)` pozisyon baytı, `(0,0)` null bayttır. |
-| **Paket Bütünlüğü (`TLAST`)** | `TLAST` paket sonunu işaretler; `TVALID && !TREADY` iken `TLAST`, `TDATA`, `TKEEP`, `TSTRB`, `TID`, `TDEST`, `TUSER` sabit kalmalıdır. |
-| **Akış İzolasyonu (`TID`/`TDEST`)** | Genişlik dönüştürücü (width converter) veya switch blokları **farklı `TID` veya `TDEST`** taşıyan beat'leri aynı çıkış kelimesinde birleştiremez. |
-| **Sıfır-Veri / Kısa Paketler** | Tek beat'lik paket (`TLAST=1` ilk beat'te), tüm `TKEEP=0` (null beat) ve arka arkaya boşluksuz paketler doğru işlenmelidir. |
-
----
-
-## 4. Bileşen Tipine Göre Doğrulama Planı ve Köşe Durumu Kontrol Listesi
-
-### 4.1. Manager (Master) Doğrulaması
-* Subordinate **`READY=0` tutarken** (özellikle reset sonrası ilk işlemde) Manager'ın `VALID` yükseltebildiği doğrulanır (`AFTER_VALID` testi).
-* Tüm 5 kanalda uzun `READY=0` kesintilerinde payload kararlılığı kontrol edilir.
-* `SLVERR` ve `DECERR` yanıtları enjekte edilerek Manager'ın hata kurtarma / kesme / durum bayrağı mekanizması test edilir.
-* Maksimum outstanding işlem sayısında kuyruk taşması veya ID çakışması olmadığı doğrulanır.
-
-### 4.2. Subordinate (Slave) Doğrulaması
-* `AW` erken (`W` 1..10 cycle sonra), `W` erken (`AW` 1..10 cycle sonra) ve `AW`+`W` aynı cycle senaryolarının tamamı koşulur.
-* `BREADY=0` ve `RREADY=0` ile çok-cycle geri basınç altında yeni gelen isteklerin veriyi ezmediği doğrulanır.
-* `WSTRB`'nin tüm desenleri (`0000`, tek bayt, yarım kelime, tüm baytlar) ve okuma/yazma çakışması (aynı adrese aynı cycle'da read+write) test edilir.
-* Hizasız / tanımsız register ofsetlerine erişimde beklenen `OKAY`/`SLVERR` davranışı ve yan etki olmaması kontrol edilir.
-
-### 4.3. Interconnect / Crossbar Doğrulaması (12 Kritik Senaryo)
-Interconnect, AXI doğrulamasının en hata-eğilimli bileşenidir. Aşağıdaki 12 senaryo **eksiksiz** kapatılmalıdır:
-
-1. **Çoklu Manager Çakışması (Contention):** Tüm manager'lar aynı anda aynı subordinate'e yazma ve okuma yaparken veri karışmaması.
-2. **Arbitraj Adaleti (No Starvation):** Yüksek öncelikli veya sürekli trafik basan bir manager varken diğer manager'ların sonsuza kadar beklemediğinin (bounded wait) doğrulanması.
-3. **Adres Dekod Hatası (`DECERR = 2'b11`):** Haritada eşleşmeyen adrese erişildiğinde crossbar'ın kilitlenmeden doğru manager'a `DECERR` dönmesi ve sonraki geçerli işlemleri bozmaması.
-4. **Sınır Adresleri (Boundary Decoding):** Her subordinate penceresinin `base`, `base + size - 4` ve `base + size` (ilk dış adres) sınırlarının testi.
-5. **`SLVERR` Propagasyonu:** Subordinate'in döndüğü `SLVERR` (`2'b10`) yanıtının bozulmadan doğru manager'a iletilmesi.
-6. **Head-of-Line Blocking / Geri Basınç İzolasyonu:** `Manager-0` `BREADY=0`/`RREADY=0` tutarken `Manager-1 → Subordinate-1` trafiğinin akmaya devam etmesi.
-7. **Çoklu *Outstanding* ve Sıralama:** Aynı manager'dan ardışık çoklu isteklerin (farklı slave'lere gitseler bile) AXI4-Lite'ta veya aynı AXI4 `ID`'sinde **in-order** dönmesi (interconnect'in farklı hızlardaki iki slave'den dönen yanıtları sırasını bozmaması!).
-8. **ID Genişletme / Remapping (AXI4 Full):** Crossbar'ın subordinate tarafında manager numarasını `ID` üst bitlerine ekleyip dönüşte doğru manager'a yönlendirmesi.
-9. **`AW` / `W` Faz Kayması Altında Arbitraj:** `Manager-0` önce `AW` verip `W`'yi bekletirken `Manager-1`'in `W`'yi erken vermesi durumunda write-data kanalının yanlış adrese gitmemesi!
-10. **Eşzamanlı Tam Çift Yön (Full-Duplex):** Tüm manager'larda aynı anda okuma + yazma trafiği.
-11. **Çalışma Ortası Reset (Mid-Flight Reset):** Aktif outstanding işlemler, yarıda kalmış burst'ler veya `DECERR` beklenirken `ARESETn=0` uygulanması; reset kalktıktan sonra sistemin temiz başlaması.
-12. **Kombinasyonel Döngü Yasağı:** `S_AXI_*READY` ↔ `M_AXI_*READY` ve `S_AXI_*VALID` ↔ `M_AXI_*VALID` yollarında skid buffer / register slice davranışı ve 0 kombinasyonel döngü.
-
-### 4.4. Köprüler (CDC, Width Converter, Protocol Bridge)
-* **Clock Domain Crossing (CDC):** 1:1 (faz kaymalı), hızlı→yavaş (10:1), yavaş→hızlı (1:10) ve irrasyonel oranlarda (ör. 100 MHz ↔ 133.33 MHz) gray-code FIFO / pointer bütünlüğü ve asenkron reset senkronizasyonu.
-* **Data Width Converter:** Daraltma (downsizing — 1 AXI4 beat'inin birden fazla beat'e veya 4 KB sınır kontrolüne bölünmesi), genişletme (upsizing — `WSTRB`/`TKEEP` paketleme), unaligned başlangıçlar.
-* **AXI4 ↔ AXI4-Lite Bridge:** Çok beat'li burst'lerin tekil AXI4-Lite işlemlerine bölünmesi, hata yanıtlarının birleştirilmesi (`OKAY` + `SLVERR` → `SLVERR`), `EXOKAY` dönüşünün engellenmesi.
-
-### 4.5. Register-Map (CSR) Tabanlı AXI4-Lite Subordinate Doğrulaması
-
-FPGA ve SoC tasarımlarının büyük çoğunluğunda AXI4-Lite slave blokları, bir register haritasından (SystemRDL, IP-XACT, JSON/YAML veya şablon üreticiler — ör. ZipCPU `easyaxil` tabanlı register file yapıları) otomatik üretilen **Kontrol ve Durum Register'ları (CSR — Control & Status Registers)** olarak kullanılır. Bu blokların doğrulaması **iki ayrı eksende** yapılmalıdır: **(1) AXI4-Lite protokol uyumu** ve **(2) Register/Alan semantiği**. Yalnızca `faxil_slave` veya protokol checker çalıştırmak bus handshake'ini ispatlar, ancak yanlış bit dilimi, hatalı `WSTRB` maskelemesi veya bozuk `W1C` önceliği gibi register mantığı hatalarını **yakalamaz**.
-
-#### A. Alan Tipine Göre Zorunlu Doğrulama Kuralları (Accellera SystemRDL 2.0 / CSR Semantiği)
-
-| Alan Tipi | Doğrulanması Gereken Normatif Davranış | Kritik Köşe Durumları |
-| :--- | :--- | :--- |
-| **`RW` (Read/Write)** | Reset sonrası tanımlı reset değerini alır; yazılan bitler ilgili `WSTRB` bayt maskesine göre güncellenir ve hem IP çıkışında hem geri okumada birebir görünür. | Kısmi bayt yazma (`WSTRB = 4'b0001`, `4'b1010`, `4'b0000`); rezerve/komşu bitlere taşma (crosstalk) olmaması; aynı cycle'da okuma+yazma çakışması. |
-| **`RO` (Read-Only)** | IP girişindeki canlı değeri bus'a okutur; bus'tan yapılan yazmalar bu alanı **değiştiremez** ve yan etki oluşturmaz. | `WSTRB = 4'hF` ile yazma girişimi sonrası değerin/komşu alanların etkilenmemesi; 2-FF senkronizörlü (`sync`) girişlerde 2-clock gecikme ve reset davranışı. |
-| **`CONST` / Reserved** | Sabit kimlik/sürüm değerini (veya rezerve bitlerde `0`) döner; yazmalara tamamen bağışıktır. | Kullanılmayan ofsetlere okuma/yazma yapıldığında spesifikasyona göre `0` okunması (veya `SLVERR`) ve sistemin kilitlenmemesi. |
-| **`PULSE` / `WO` (Tek-Clock Darbe)** | Bus'tan `1` yazıldığında ilgili IP çıkışında **tam 1 saat periyodu** `1` üretir, sonraki cycle otomatik `0` olur; okumalarda daima `0` döner. | `WSTRB` ilgili baytı maskeliyorsa (`0`) darbe **üretilmemeli**; geri basınç (`BREADY=0`) altında aynı yazmanın iki kez darbe üretmemesi (double-fire yasağı). |
-| **`W1C` / `W1S` (Sticky Flag & IRQ)** | Donanım (IP) olayı bayrağı set eder; yazılım `1` yazarak temizler (`W1C`) veya set eder (`W1S`), `0` yazmak bayrağı değiştirmez. | **Eşzamanlı Set/Clear Yarışı (Race Condition):** IP set darbesi ile bus write-1-clear **aynı saat kenarında** gelirse spesifikasyonun öncelik kuralı (*genellikle hardware set wins — olay kaybı olmamalı*) ispatlanmalıdır. Maskelenmiş/etkinleştirilmiş IRQ bayraklarının `o_irq` çıkışına doğru OR'landığı doğrulanır. |
-| **Erişim Strobe'ları (`wr_strobe`, `rd_strobe`)** | Yalnızca hedef register'a geçerli yazma/okuma handshake'i gerçekleştiğinde tam **1 saat periyodu** tetiklenir (FIFO push/pop vb.). | `RREADY=0` veya `BREADY=0` ile uzayan transferlerde strobe'un birden fazla kez tetiklenmemesi; `AW` ve `W` farklı cycle'larda geldiğinde strobe'un yalnızca her ikisi tamamlandığında 1 kez ateşlenmesi. |
-
-#### B. Parametrik Mimari Matrisi Doğrulaması
-`easyaxil` benzeri şablonlardan üretilen CSR blokları farklı sentez seçenekleriyle (ör. `OPT_SKIDBUFFER = 0/1`, `OPT_LOWPOWER = 0/1`, farklı `C_AXI_ADDR_WIDTH`) derlenebildiğinden doğrulama **yalnızca varsayılan parametrelerle bırakılmamalıdır**:
-* **`OPT_SKIDBUFFER = 0` vs `1`:** Skid buffer kapalıyken `AWREADY`/`WREADY` genellikle birlikte kalkar; skid buffer açıkken `AW` ve `W` kanalları bağımsız olarak kabul edilir (`AW` önce / `W` önce) ve 1-cycle geri basınçsız tam bant genişliği (back-to-back) sağlar. Her iki mod da hem formal hem simülasyonda ayrı ayrı kapatılmalıdır.
-* **`OPT_LOWPOWER = 1`:** `S_AXI_RVALID == 0` iken `S_AXI_RDATA == 0` (ve iç skid buffer boşken veri çıkışlarının `0`) olduğu doğrulanır.
-* **Adres Dekod / Aliasing:** Word adresi yalnızca `REG_AW` bit üzerinden çözülüyorsa üst adres bitlerinin davranışı (maskeleme/tekrarlama veya `SLVERR` kontrolü) belgelenip test edilmelidir.
-
-#### C. CSR Doğrulaması İçin Sektör Standardı Yöntemler
-1. **Biçimsel Doğrulama (Formal — Protokol + Register İspatı):**
-   * **Açık Kaynak (ZipCPU / SymbiYosys):** `faxil_slave.v` (bus protokolü + outstanding sayaçları) ile birlikte her register için **`faxil_register.v`** (veya üretici tarafından otomatik oluşturulan alan-bazlı formal assertion'lar: `RW` yaz-oku tutarlılığı, `W1C` set-wins, `PULSE` tek-cycle, strobe tek-tetikleme) koşturulur. Bu yaklaşım, bir register haritasından üretilen RTL'de **tüm `WSTRB`, `AW`/`W` fazı ve geri basınç kombinasyonlarında** matematiksel ispat sağlar.
-   * **Ticari Formal CSR Uygulamaları:** Cadence **JasperGold CSR App**, Synopsys **VC Formal (FSV-CSR)** ve Siemens **Questa Register Check** doğrudan **IP-XACT / SystemRDL / CSV** register haritasını okuyarak tüm reset değerlerini, erişim politikalarını (`RW`/`RO`/`W1C`/`WO`/`RC`/`RS`), aliasing'i ve yazılım-donanım çakışmalarını otomatik formal olarak ispatlar.
-2. **Simülasyon (Otomatik Register Test Paketleri):**
-   * **IEEE 1800.2 UVM Register Layer (RAL):** Standart yerleşik sekanslar (`uvm_reg_hw_reset_seq`, `uvm_reg_bit_bash_seq`, `uvm_reg_access_seq`, `uvm_reg_shared_access_seq`) tüm register ve alanlarda reset, yürüyen `1`/`0`, frontdoor/backdoor tutarlılığı ve erişim kurallarını otomatik test eder.
-   * **VHDL & Hafif Akışlar (OSVVM / UVVM / `cocotb` / Otomatik TB):** Otomatik üretilen self-checking testbench'ler yalnızca ideal (`AW`+`W` eşzamanlı, `BREADY=RREADY=1`) transferlerle sınırlı kalmamalı; `AW`-erken / `W`-erken faz kayması, `BREADY=0`/`RREADY=0` geri basıncı, eşzamanlı okuma+yazma, çalışma ortası reset ve tüm `WSTRB` desenlerini kapsamalıdır.
-
----
-
-## 5. Biçimsel Doğrulama (Formal Verification) Uygulama Rehberi
-
-### 5.1. Üç Temel Formal Modu
-1. **BMC (Bounded Model Checking):** `t = 0..N` adımları arasında kural ihlali arar. Hızlı hata yakalama (bug hunting) için idealdir; ancak `N` adımın ötesini ispatlamaz.
-2. **Prove (`k-induction` veya `PDR/IC3`):** Kuralın **tüm zamanlar için ($t \to \infty$)** geçerli olduğunu matematiksel olarak ispatlar. `k-induction`'da çözücünün erişilemez bir ara durumdan başlamasını engellemek için iç durum invariant'ları (ör. *design FIFO doluluğu == formal outstanding sayacı*) yazılır.
-3. **Cover (Vacuity / Erişilebilirlik Kontrolü):** Hatalı bir `assume` nedeniyle tasarımın kilitlenip "boşuna (vacuous)" geçmesini önlemek için her temel senaryo (yazma, okuma, geri basınç, `DECERR`, eşzamanlı arbitraj) `cover(...)` ile mutlaka ulaşılabilir kılınır.
-
-### 5.2. Asenkron Resetli Tasarımlarda Formal Doğrulama (SymbiYosys & Ticari Araçlar)
-
-Modern FPGA/ASIC tasarımlarında yaygın olan **Asenkron Assertion, Senkron Deassertion (`active-low ARESETn`)** mimarisi formal araçlarda şu kurallarla doğrulanır:
-
-1. **Formal Property Setinde Asenkron Reset Modunu Açın:**
-   * Açık kaynak **ZipCPU `wb2axip`** (`faxil_slave.v`, `faxil_master.v`, `faxi_slave.v`, `faxi_master.v`) kullanıyorsanız **`.F_OPT_ASYNC_RESET(1'b1)`** parametresi etkinleştirilir; böylece `*VALID == 0` kontrolü `ARESETn == 0` olduğu **anda** yapılır.
-   * Ticari ABVIP / QVIP / VC Formal kullanıyorsanız VIP yapılandırmasında asenkron reset seçeneği (`ASYNC_RESET = 1`) aktif edilir.
-2. **İki Katmanlı Formal Modelleme (SymbiYosys):**
-   * **Reset Bridge (`reset_bridge`) modülü:** Tek başına **`multiclock on`** ile doğrulanır (resetin clock kenarları arasında rastgele düşüşü ve senkron bırakılışı ispatlanır).
-   * **AXI IP ve Interconnect blokları:** Girişine gelen `ARESETn` zaten senkron deassert edildiği için `.sby` script'inde **`async2sync`** kullanılır; böylece `$adff` hücreleri tek-clock'lu modele indirgenir ve `k-induction` ispatı yüksek hızda tamamlanır.
-3. **`initial` Olmadan Formal Çalıştırma (Flash FPGA / ASIC Gerçekliği):**
-   * Sentezlenebilir RTL'de `initial` bloğu olmaması formal doğrulamada büyük avantajdır: `t = 0` anında `assume(!ARESETn)` verildiğinde asenkron resetli tüm FF'ler anında deterministik değere çekilir; **reseti unutulmuş herhangi bir kontrol FF'i** çözücü tarafından serbest (`0/1`) başlatılarak anında yakalanır.
-   * Yalnızca `` `ifdef FORMAL `` içindeki doğrulama yardımcı register'larında (`f_past_valid`, `cvr_*`) `initial` korunur.
-
-#### Örnek SymbiYosys (`.sby`) Yapılandırma Şablonu (Asenkron Resetli AXI4-Lite Interconnect)
-```ini
-[tasks]
-bmc
-prove
-cover
-
-[options]
-bmc:   mode bmc
-bmc:   depth 30
-prove: mode prove
-prove: depth 12
-cover: mode cover
-cover: depth 40
-
-[engines]
-smtbmc bitwuzla   # veya yices / z3
-
-[script]
-read -formal my_axil_xbar.v skidbuffer.v addrdecode.v faxil_slave.v faxil_master.v
-prep -top my_axil_xbar
-async2sync
-
-[files]
-rtl/my_axil_xbar.v
-rtl/skidbuffer.v
-rtl/addrdecode.v
-formal/faxil_slave.v
-formal/faxil_master.v
-```
-
-### 5.3. Açık Kaynak vs. Ticari SVA Desteği Notu
-* Açık kaynak **Yosys / SymbiYosys** (Verific olmadan) yalnızca **immediate assertions** (`assert`, `assume`, `cover`, `$past`, yardımcı sayaçlar) destekler; concurrent SVA operatörlerini (`|->`, `|=>`, `##[1:N]`) doğrudan derlemez. ZipCPU `wb2axip` property seti bu yüzden tamamen immediate assertion stiliyle yazılmıştır ve ücretsiz OSS CAD Suite'te doğrudan çalışır.
-* ARM'ın resmi concurrent SVA kütüphanesini (**DUI 0534**) doğrudan formal çalıştırmak için **YosysHQ Tabby CAD Suite (Verific)**, **Cadence JasperGold**, **Synopsys VC Formal** veya **Siemens Questa Formal** gerekir (kısmi açık kaynak alternatif olarak **EBMC** kısıtlı SVA alt kümesini destekler).
-
----
-
-## 6. Sektör Araç Ekosistemi (Ücretsiz / Açık Kaynak vs. Ücretli / Ticari)
-
-### 6.1. Ücretsiz ve Açık Kaynak Araçlar
-
-| Araç / Kütüphane | Kategori | Lisans | Dil (DUT / TB) | AXI Kapsamı | Güçlü Yönleri |
-| :--- | :--- | :--- | :--- | :--- | :--- |
-| **SymbiYosys (`OSS CAD Suite`) + ZipCPU `wb2axip`** | Formal | ISC / Apache-2.0 | Verilog / SV *(VHDL: GHDL-Yosys)* | AXI4, AXI4-Lite, AXI4-Stream | Sıfır maliyetle eksiksiz protokol, deadlock ve outstanding ispatı; `.vcd` karşı-örnek üretimi. |
-| **AMD/Xilinx `AXI Protocol Checker` (PG101)** | Protokol Checker (Sim + HW) | Vivado ile ücretsiz | Verilog / VHDL | AXI3, AXI4, AXI4-Lite | **ARM DUI 0534'ün sentezlenebilir hâli.** Hem simülasyonda hem FPGA üzerinde ILA ile canlı çalışır. |
-| **AMD/Xilinx `AXI VIP` (PG267) & `AXI4-Stream VIP` (PG277)** | Simülasyon VIP + Checker | Vivado ile ücretsiz | DUT: V/VHDL, TB: SV | AXI3, AXI4, AXI4-Lite, Stream | Master, Slave, **Pass-Through** modları; yerleşik protokol checker ve zengin `READY` gecikme profilleri. |
-| **cocotb + `cocotbext-axi`** | Co-Sim BFM + Scoreboard | BSD / MIT | DUT: V/SV/VHDL, TB: Python | AXI4, AXI4-Lite, AXI4-Stream, APB | Verilator, Icarus, GHDL ve ticari simülatörlerle çalışır; `pytest` CI entegrasyonu ve esnek rastgele stres testi. |
-| **OSVVM (`OSVVM/AXI4`)** | VHDL Doğrulama Framework'ü | Apache-2.0 *(IEEE Open Source)* | Saf VHDL | AXI4, AXI4-Lite, AXI4-Stream | Intelligent Coverage Randomization, Functional Coverage, Scoreboard, Memory/Manager/Subordinate VC'ler. |
-| **UVVM (`Bitvis VIP`)** | VHDL VIP / VVC Framework'ü | MIT *(ESA destekli)* | Saf VHDL | AXI4, AXI4-Lite, AXI4-Stream | VVC mimarisiyle çoklu arayüz eşzamanlı kontrolü, Scoreboard, Requirement/Spec Coverage; uzay/havacılıkta yaygın. |
-| **Intel/Altera `AXI BFM`** | Simülasyon BFM | Quartus ile ücretsiz | Verilog / VHDL | AXI3, AXI4, AXI4-Lite | Quartus Platform Designer içi temel manager/subordinate sürüş modelleri. |
-| **PULP Platform `axi`** | SV Test Altyapısı | Solderpad (Apache-2.0) | SystemVerilog | AXI4, AXI4-Lite | Rastgele trafik üreteçleri (`axi_rand_master`/`slave`) ve referans interconnect/checker örnekleri. |
-| **Verilator / GHDL / Icarus Verilog** | Açık Kaynak Simülatörler | LGPL / GPL | V / SV / VHDL | — | Verilator çok hızlı (2-state); 4-state `X`/`U` yakalamak için Icarus veya GHDL ile tamamlanmalıdır. |
-
-### 6.2. Ücretli / Ticari Endüstri Standardı Araçlar
-
-| Araç Paketi | Üretici | Kategori | Öne Çıkan Özellikler |
-| :--- | :--- | :--- | :--- |
-| **JasperGold + AMBA AXI ABVIP** | Cadence | Formal Signoff + Formal VIP | Hazır ARM AXI Assertion-Based VIP, Deadlock/Livelock uygulaması, UNR (Unreachability) ile simülasyon kapsam kapatma, CSR uygulaması. |
-| **Xcelium + Cadence VIP (AMBA AXI)** | Cadence | Simülasyon + UVM VIP | Tam IEEE 1800.2 UVM aktif/pasif agent, hata enjeksiyonu, yerleşik coverage ve scoreboard. |
-| **VC Formal + VC VIP (AMBA AXI) + VCS + Verdi** | Synopsys | Formal + UVM Signoff | ASIC/SoC endüstrisinde en yaygın signoff ekosistemi; protokol-farkında Verdi debug, XML doğrulama planı ve otomatik coverage. |
-| **Questa Formal (PropCheck + Formal VIP AMBA) + QuestaSim + QVIP** | Siemens EDA | Formal + UVM VIP | Güçlü mixed-language (VHDL+SV) ve Intel/Microchip FPGA ekosistemi uyumu; hazır AMBA formal SVA paketleri ve UVM QVIP. |
-| **Tabby CAD Suite** | YosysHQ | Ticari Formal (Verific) | SymbiYosys'in tam **SVA + VHDL + SystemVerilog** destekli sürümü; ARM DUI 0534 SVA'larını formal koşturur, büyük EDA'lara göre daha erişilebilir maliyetlidir. |
-| **Riviera-PRO** | Aldec | Mixed Simülasyon + Coverage | VHDL + SystemVerilog + SVA + OSVVM/UVVM + DO-254 akışlarında yaygın; code/functional coverage ve assertion debug. |
-| **Avery AMBA AXI VIP** | Avery Design Systems | Bağımsız Ticari VIP | Tüm büyük simülatörlerde çalışan bağımsız AXI3/4/5/Lite/Stream UVM VIP ve kapsamlı uyumluluk (compliance) test paketi. |
-
-### 6.3. Proje Profiline Göre Önerilen Kombinasyonlar
-
-| Proje Profili | Katman 1 (Formal) | Katman 2 (Simülasyon & Scoreboard) | Katman 3/4 (Bağımsız Protokol Denetimi) |
-| :--- | :--- | :--- | :--- |
-| **Açık Kaynak / 0 Bütçe (Verilog / SV)** | SymbiYosys (`OSS CAD Suite`) + ZipCPU `wb2axip` | `cocotb` + `cocotbext-axi` (Verilator + Icarus) | Vivado (ücretsiz) `AXI Protocol Checker` (PG101) ile çapraz kontrol |
-| **FPGA / Savunma / Uzay (Saf VHDL — Microchip / Intel)** | SymbiYosys + GHDL-Yosys *(veya Tabby CAD / Questa Formal)* | **OSVVM** veya **UVVM** (GHDL / Questa / Riviera-PRO) | ARM DUI 0534 SVA veya PG101 ile bağımsız simülasyon + On-chip debug |
-| **Kurumsal SoC / ASIC / DO-254 Signoff** | JasperGold + ABVIP / VC Formal / Questa Formal | IEEE 1800.2 UVM + VC VIP / QVIP / Cadence VIP | Code + Functional + Formal Coverage Closure + Mutasyon Testi |
-
----
-
-## 7. Doğrulama Kapanış Kriterleri (Verification Sign-Off)
-
-Bir AXI arayüzünün veya interconnect'inin "doğrulandı (signed-off)" sayılabilmesi için yalnızca testlerin yeşil çıkması yetmez; aşağıdaki ölçütler raporlanmalıdır:
-
-### 7.1. Zorunlu `READY` Gecikme Profilleri (AMD PG267 Metodolojisi)
-Her test koşusu yalnızca ideal (`READY` hep `1`) ortamda değil, en az şu 4 geri basınç profilinde çalıştırılmalıdır:
-1. **`NO_BACKPRESSURE`:** `READY` sürekli `1` (maksimum throughput / back-to-back pipeline testi).
-2. **`AFTER_VALID`:** `READY` yalnızca `VALID == 1` görüldükten `0..N` cycle sonra yükselir (`VALID`'in `READY`'ye bağımlılığını — deadlock'u — kesin olarak yakalar!).
-3. **`OSC / RAND_OSC`:** `READY` belirli veya rastgele sürelerle `0` ve `1` arasında salınır (stabilite ve skid buffer dolum/boşalım testi).
-4. **`EXTREME_STALL`:** Uzun (ör. 20–50 cycle) kesintilerle kuyruk dolması, arbitraj adaleti ve timeout sınırları testi.
-
-### 7.2. Kapsam (Coverage) Hedefleri
-* **Fonksiyonel Kapsam (Functional Coverage — %100 hedef):**
-  * Kanal faz kombinasyonları: `AW önce`, `W önce`, `AW+W aynı cycle`.
-  * Transfer türleri: `WSTRB` desenleri (tümü 0, tek bayt, kısmi, tümü 1); AXI4 Full'da `INCR`/`WRAP`/`FIXED`, `LEN=0/1/mid/max`, `SIZE`, aligned/unaligned, 4 KB sınırına tam dayanan burst'ler.
-  * Yanıtlar: `OKAY`, `SLVERR`, `DECERR` (ve AXI4 Full'da exclusive `EXOKAY`).
-  * Çakışma çaprazı (*Cross-Coverage*): `(Manager × Subordinate × Operation[R/W] × Backpressure_Profile × Concurrent_Contention)`.
-  * CSR / Register-Map kapsamı: her register ofsetinde okuma+yazma, tüm `WSTRB` bayt kombinasyonları, `W1C` eşzamanlı set/clear yarışı, `PULSE`/strobe tek-darbe kontrolü ve `OPT_SKIDBUFFER`/`OPT_LOWPOWER` parametre matrisi.
-  * Mid-flight reset sırasında aktif her kanal kombinasyonu.
-* **Kod Kapsamı (Code Coverage):** Statement, Branch, Condition, Expression, Toggle ve FSM State/Transition kapsamı (hedef %100; erişilemeyen kod için formal UNR kanıtı veya gerekçeli waiver).
-* **Formal Kapsam:** 0 assertion ihlali + tüm protokol `cover` noktalarının erişilebilir (`PASS`) olması + `prove` (sınırsız ispat) veya belgelenmiş BMC derinliği.
-
-### 7.3. Mutasyon Testi (Negative / Fault Injection Verification)
-Doğrulama ortamının kendisini test etmek için DUT'a geçici olarak **en az 4 yapay hata** enjekte edilip checker/scoreboard'un bunları **mutlaka yakaladığı** kanıtlanmalıdır:
-1. `VALID` sinyalini `READY == 0` iken 1 cycle erken düşür → *Stability assertion yakalamalı.*
-2. `BVALID`'i `W` handshake'inden önce yükselt → *Channel dependency assertion yakalamalı.*
-3. `WSTRB`'nin 1 bitini maskeleme hatasıyla boz → *Scoreboard veri uyumsuzluğu yakalamalı.*
-4. Reset sırasında bir `*VALID` çıkışını `1` bırak → *Reset assertion yakalamalı.*
-
----
-
-## 8. Resmi Standartlar ve Referanslar
-
-1. **Arm Limited:** *AMBA AXI and ACE Protocol Specification* (**ARM IHI 0022E / H / K / L**), Arm Developer Documentation.
-2. **Arm Limited:** *AMBA 4 AXI4-Stream Protocol Specification* (**ARM IHI 0051A/B**), Arm Developer Documentation.
-3. **Arm Limited:** *AMBA 4 AXI4, AXI4-Lite, and AXI4-Stream Protocol Assertions User Guide* (**ARM DUI 0534A/B**).
-4. **IEEE Standards Association:** *IEEE Std 1800.2-2020 — Standard for Universal Verification Methodology (UVM) Language Reference Manual* (Register Layer / RAL yerleşik sekansları dahil) & *IEEE Std 1800-2023 (SystemVerilog)*.
-5. **Accellera Systems Initiative:** *SystemRDL 2.0 Register Description Language Specification* (CSR alan erişim politikaları ve donanım/yazılım semantiği).
-6. **AMD / Xilinx:** *AXI Protocol Checker LogiCORE IP Product Guide* (**PG101**), *AXI Verification IP LogiCORE IP Product Guide* (**PG267**, v1.1), *AXI4-Stream Verification IP Product Guide* (**PG277**), *Vivado Design Suite: AXI Reference Guide* (**UG1037**).
-7. **Intel / Altera:** *Altera AXI3 and AXI4 Bus Functional Model User Guides* & *Open FPGA Stack (OFS) UVM Simulation User Guide*.
-8. **YosysHQ:** *SymbiYosys (sby) Documentation* & *OSS CAD Suite* — `bmc`, `prove`, `cover`, `async2sync`, `multiclock`.
-9. **Gisselquist Technology (ZipCPU):** *wb2axip* Formal Property Suite (`faxil_slave.v`, `faxil_master.v`, `faxil_register.v`, `easyaxil.v`, `faxi_slave.v`, `faxi_master.v`) & *Formally Verifying an Asynchronous Reset / AXI-Lite Interfaces*.
-10. **OSVVM (IEEE Open Source):** *Open Source VHDL Verification Methodology — AXI4 / AXI4-Lite / AXI4-Stream Verification Component Library* (`github.com/osvvm/AXI4`).
-11. **UVVM (EmLogic / ESA-Supported):** *Universal VHDL Verification Methodology — Bitvis VIP AXI4 / AXI4-Lite / AXI4-Stream Documentation* (`uvvm.github.io`).
-12. **cocotb & `cocotbext-axi`:** *Coroutine-based Co-simulation Testbench & AXI Interface Verification Modules* (`github.com/alexforencich/cocotbext-axi`).
-13. **Ticari Formal, CSR & VIP Referansları:** Cadence *JasperGold (AMBA ABVIP & CSR App)*, Synopsys *VC Formal (FSV-CSR) & VC VIP for AMBA AXI*, Siemens EDA *Questa Formal (VIP AMBA & Register Check) & QVIP*, Aldec *Riviera-PRO*.
+# AMBA AXI Doğrulama Standardı
+
+| | |
+|---|---|
+| Kapsam | AXI4, AXI4-Lite ve AXI4-Stream arayüzü olan sentezlenebilir RTL: manager, subordinate, interconnect / crossbar, köprü (CDC, genişlik, protokol) ve register (CSR) blokları. Projeden bağımsızdır. |
+| Birincil hedef | Altera (Intel) ve Microchip FPGA akışları; Verilog, SystemVerilog ve VHDL. Araç önerileri bu iki üreticinin akışına göre seçilmiştir (Bölüm 5). |
+| İkincil hedef | AMD / Xilinx akışları ve ASIC. |
+| Okuyucu | Öncelikle AXI RTL'si yazan, değiştiren ya da doğrulayan yapay zeka ajanları; ayrıca tasarım ve doğrulama mühendisleri. |
+| Dil | Kurallarda **ZORUNLU**, **YASAK**, **ÖNERİLİR** anlamlarıyla kullanılır. |
+| İlgili belge | `RESET_STANDARD.md` (reset yapısı; bu belgedeki reset kuralları onunla uyumludur). |
+
+## Amaç ve temel kararlar
+
+**Neden bu belge var.** AXI hatalarının çoğu yalnızca belirli bir sıra ya da geri basınç altında
+ortaya çıkar: `AW` ile `W`'nin farklı clock'larda gelmesi, `READY` uzun süre düşükken payload'un
+değişmesi, `VALID`'in `READY`'yi beklemesi (kilitlenme), aynı yazmanın iki kez etki etmesi.
+Her şeyin aynı clock'ta geldiği ideal bir testbench bunları göstermez. Bu belge, bir AXI bloğunun
+"doğrulandı" sayılması için gereken asgari işi tanımlar.
+
+**Temel kararlar:**
+
+1. **Protokolün tek kaynağı Arm spesifikasyonudur.** Kurallar Arm'ın AXI ve AXI4-Stream
+   spesifikasyonlarından ve Arm'ın resmi protokol assertion kütüphanesinden alınır [ARM1][ARM2][ARM3].
+   Araçlar (AMD, Altera, açık kaynak) bu kuralların uygulamasıdır, kaynağı değildir.
+2. **Spesifikasyon sürümü sabittir.** AXI4 / AXI4-Lite kuralları IHI 0022 **Issue H.c**'den alınır.
+   Arm, Issue J'de (2023) AXI3, AXI4 ve AXI4-Lite içeriğini spesifikasyondan çıkarıp yalnızca AXI5'i
+   bırakmıştır; bu yüzden AXI4 doğrulamasında Issue J ve sonrası (K, L) kaynak olarak kullanılmaz
+   [ARM1][ARM4].
+3. **İki yöntem birlikte kullanılır: formal ve simülasyon.** Kontrol yolu (handshake, sayaç, FSM,
+   skid buffer) için formal ispat, veri yolu ve uçtan uca veri bütünlüğü için skorbordlu rastgele
+   simülasyon. Biri diğerinin yerini tutmaz (Bölüm 4).
+4. **Açık kaynak araçlarla tamamlanabilir.** Birincil hedef FPGA akışları olduğu için her zorunlu
+   adımın ücretsiz bir aracı vardır (Bölüm 5). Ticari araçlar aynı adımları hızlandırır, zorunlu
+   değildir.
+5. **Testbench'in kendisi de sınanır.** Bilinen hatalar tasarıma kasıtlı olarak eklenir ve
+   doğrulamanın bunları yakaladığı gösterilir (AXV-26). Hiç hata bulmayan bir doğrulama ortamı, hata
+   bulamayan bir ortam olabilir.
+6. **Kaynaksız kural yok.** Protokol kuralları spesifikasyona, araç bilgileri üretici dokümanlarına
+   dayanır. Spesifikasyonun açık bırakıp bu standardın seçtiği davranışlar "standart seçimi" diye
+   işaretlenir.
+
+## 0. Ajanlar için uygulama
+
+1. Bir AXI arayüzü yazarken ya da değiştirirken Bölüm 2'deki protokol kurallarını uygula; arayüzün
+   türüne (AXI4, AXI4-Lite, AXI4-Stream) ve bileşen rolüne (manager, subordinate, interconnect,
+   köprü, CSR) göre Bölüm 3'teki doğrulama gereklerini çıkar.
+2. Kural kimliğini (`AXV-xx`) değişiklik açıklamasında, assertion adında ya da test adında an.
+3. Doğrulama araçlarını hedef üreticiye göre Bölüm 5'ten seç. Araç kurulu değilse bunu kullanıcıya
+   bildir; aracı varmış gibi sonuç yazma.
+4. Bir doğrulamayı "geçti" diye bildirmeden önce Bölüm 6'daki kapanış ölçütlerini kontrol et.
+   Yalnızca ideal trafikle (`READY` hep 1, `AW` ile `W` aynı clock'ta) geçen bir test, geçti
+   sayılmaz.
+5. Formal ispat sınırlı derinlikteyse (BMC) bunu "ispat" diye değil, "N adıma kadar hata yok" diye
+   bildir. Ne kadar parametre setinin denendiğini yaz.
+6. Bir kurala uyulamıyorsa Bölüm 7'ye göre istisna yaz ve kullanıcıya bildir.
+
+## 1. Terimler
+
+- **Manager / Subordinate:** isteği başlatan / yanıtlayan taraf. Arm, IHI 0022 Issue H.b'de (Ocak
+  2021) master / slave yerine bu adları kullanmaya başlamıştır [ARM1][ARM5]. AXI4-Stream'de karşılığı
+  Transmitter / Receiver'dır [ARM5]. Kod ve sinyal adlarında eski adlar (`S_AXI_*`, `M_AXI_*`)
+  kalabilir.
+- **Transfer (handshake):** bir kanalda `VALID` ve `READY`'nin aynı yükselen clock kenarında 1
+  görülmesi.
+- **Payload:** kanalın `VALID` / `READY` dışındaki bütün sinyalleri (adres, veri, strobe, yanıt, ID,
+  burst bilgisi, `LAST`, `USER`, stream niteleyicileri).
+- **Outstanding:** isteği kabul edilmiş, yanıtı henüz verilmemiş işlem.
+- **Geri basınç (backpressure):** alıcının `READY`'yi düşük tutması.
+- **BMC / prove / cover:** formal doğrulamanın üç modu (Bölüm 4.1).
+
+## 2. Protokol kuralları
+
+Bu bölümdeki kurallar protokolün kendisidir; her biri bir assertion ya da checker ile denetlenir.
+Arm'ın assertion adları (`AXI_ERRM_*`: manager hatası, `AXI_ERRS_*`: subordinate hatası,
+`AXI_REC*`: öneri, `AXI_AUX*`: yardımcı) Arm DUI 0534'tedir [ARM3]; AMD'nin protokol checker'ı
+aynı assertion'ların sentezlenebilir halidir [AMD1].
+
+### 2.1 Bütün kanallar (AXI4, AXI4-Lite, AXI4-Stream)
+
+**AXV-01 — Transfer yalnızca `VALID && READY` iken olur. ZORUNLU.**
+Transfer, `VALID` ve `READY`'nin birlikte 1 olduğu yükselen clock kenarında gerçekleşir [ARM1][ARM2].
+
+**AXV-02 — `VALID`, `READY`'ye bağlı olamaz. ZORUNLU.**
+Kaynak, `VALID`'i yükseltmek için `READY`'yi bekleyemez; `VALID`'den `READY`'ye kombinasyonel ya da
+sıralı bağımlılık olamaz. Alıcı ise `READY`'yi yükseltmek için `VALID`'i bekleyebilir [ARM1][ARM2].
+*Gerekçe:* iki taraf birbirini beklerse kilitlenme olur.
+
+**AXV-03 — `VALID` handshake'e kadar düşmez. ZORUNLU.**
+Bir kez yükselen `VALID`, transfer olana kadar 1 kalır [ARM1][ARM2].
+
+**AXV-04 — Payload handshake'e kadar sabittir. ZORUNLU.**
+`VALID == 1 && READY == 0` olan her clock'ta kanalın bütün payload sinyalleri değişmez
+[ARM1][ARM3].
+
+**AXV-05 — Reset sırasında `VALID`'ler düşüktür. ZORUNLU.**
+`ARESETn` düşükken manager `ARVALID`, `AWVALID`, `WVALID`'i; subordinate `RVALID`, `BVALID`'i
+düşük sürer (AXI4-Stream'de `TVALID`). `VALID` en erken, `ARESETn`'in 1 görüldüğü yükselen kenardan
+sonra 1 olabilir. `ARESETn` asenkron assert edilebilir, kalkışı `ACLK`'ye senkron olmalıdır [ARM1].
+Reset sırasında `READY`'nin değeri tanımlı değildir. Bu kural `RESET_STANDARD.md` RST-21 ile aynıdır.
+
+**AXV-06 — Bekleme süresi sınırlıdır. ÖNERİLİR.**
+`VALID` yükseldikten sonra `READY` belirli bir üst sınır içinde gelir. Sınır tasarımın belgesinde
+yazılır ve assertion'da kullanılır. Arm bunu öneri kuralı olarak verir (`AXI_RECS_*` /
+`AXI_RECM_*`) [ARM3]. Formal araçlarda bu sınır, kilitlenmenin ispatlanabilmesi için gereklidir.
+
+### 2.2 Kanallar arası bağımlılık (AXI4, AXI4-Lite)
+
+**AXV-07 — Yazma kanallarının sırası serbesttir. ZORUNLU.**
+Manager `AWVALID`'i `WVALID`'den önce, sonra ya da aynı clock'ta yükseltebilir; subordinate üç sırayı
+da kabul eder. Subordinate `AWREADY`'yi ya da `WREADY`'yi yükseltmek için `AWVALID`'i, `WVALID`'i ya
+da ikisini birden bekleyebilir. Manager ise `AWVALID` ya da `WVALID` için `AWREADY` ya da `WREADY`'yi
+bekleyemez [ARM1].
+
+**AXV-08 — Yazma yanıtı iki handshake'ten sonra gelir. ZORUNLU.**
+Subordinate `BVALID`'i, hem `AW` handshake'i hem de son `W` handshake'i (AXI4'te `WLAST`'lı beat)
+tamamlandıktan sonra yükseltir [ARM1].
+
+**AXV-09 — Okuma yanıtı adres handshake'inden sonra gelir. ZORUNLU.**
+Subordinate `RVALID`'i `AR` handshake'i tamamlandıktan sonra yükseltir [ARM1].
+
+**AXV-10 — Okuma ve yazma birbirinden bağımsızdır. ZORUNLU.**
+Okuma ve yazma kanalları arasında protokolün tanımladığı bir sıra yoktur. Bir okuma ile bir yazma
+arasında sıra gerekiyorsa bunu manager sağlar (önceki işlemin yanıtını bekleyerek) [ARM1].
+
+### 2.3 AXI4-Lite
+
+**AXV-11 — AXI4-Lite kısıtları. ZORUNLU.**
+- Veri yolu 32 ya da 64 bittir; her işlem tek beat'tir [ARM1].
+- ID yoktur; bu yüzden bir arayüzdeki yazmalar kendi aralarında, okumalar kendi aralarında sırayla
+  tamamlanır [ARM1].
+- Exclusive erişim yoktur: `BRESP` / `RRESP` hiçbir zaman `EXOKAY` (`2'b01`) olmaz [ARM1].
+
+**AXV-12 — Write strobe her bayt için uygulanır. ZORUNLU (standart seçimi).**
+Subordinate `WSTRB`'nin her bitini ilgili bayta uygular. `WSTRB == 0` olan bir yazma normal
+tamamlanır (`BVALID` gelir), hiçbir baytı değiştirmez ve yan etki üretmez. Spesifikasyon strobe'ları
+yok sayan subordinate'e izin verir; bu standart en uyumlu davranış olarak strobe'un uygulanmasını
+seçer, çünkü AXI4'ten AXI4-Lite'a dönüştüren köprüler kısmi ve sıfır strobe'lu yazma üretebilir
+[ARM1].
+
+### 2.4 AXI4 (full)
+
+**AXV-13 — Burst kuralları. ZORUNLU.**
+- Bir burst 4 KB adres sınırını geçemez.
+- `AxBURST = 2'b11` ayrılmıştır, kullanılmaz.
+- `INCR` en fazla 256 beat (`AxLEN` 0..255); `FIXED` en fazla 16 beat; `WRAP` yalnızca 2, 4, 8 ya
+  da 16 beat ve başlangıç adresi transfer boyutuna hizalı.
+- `2^AxSIZE`, veri yolu bayt genişliğinden büyük olamaz; dar ve hizasız transferlerde `WSTRB`
+  yalnızca geçerli bayt şeritlerinde 1 olabilir.
+- `W` beat sayısı `AWLEN + 1`, `R` beat sayısı `ARLEN + 1`'dir; `WLAST` / `RLAST` tam son beat'te 1
+  olur [ARM1].
+
+**AXV-14 — ID ve sıra. ZORUNLU.**
+Aynı ID'li işlemlerin yanıtları istek sırasıyla döner; farklı ID'li işlemler sırasız dönebilir.
+AXI4'te yazma verisi araya karıştırılamaz (`WID` yoktur; `W` verisi `AW` sırasını izler) [ARM1].
+
+**AXV-15 — Exclusive erişim. ZORUNLU (exclusive destekleyen tasarımlarda).**
+Toplam bayt sayısı 2'nin kuvvetidir ve en fazla 128 bayttır; adres toplam boyuta hizalıdır; burst
+uzunluğu en fazla 16 beat'tir. `EXOKAY` yalnızca exclusive bir işleme dönülür [ARM1].
+
+### 2.5 AXI4-Stream
+
+**AXV-16 — Stream kuralları. ZORUNLU.**
+- `TVALID && !TREADY` iken `TDATA`, `TSTRB`, `TKEEP`, `TLAST`, `TID`, `TDEST`, `TUSER` sabittir
+  [ARM2][ARM3].
+- `(TKEEP, TSTRB)` çiftleri: `(1,1)` veri baytı, `(1,0)` pozisyon baytı, `(0,0)` boş (null) bayt.
+  `(0,1)` ayrılmış kombinasyondur, üretilmez [ARM2][INT3].
+- Genişlik dönüştürücü ve anahtar (switch) blokları farklı `TID` ya da `TDEST` taşıyan transferleri
+  aynı çıkış transferinde birleştirmez [ARM2].
+- Tek beat'lik paket (ilk beat'te `TLAST`), bütün baytları boş transfer ve aralıksız arka arkaya
+  paketler doğru işlenir (standart seçimi: doğrulamada bu durumlar ayrıca denenir).
+
+## 3. Doğrulama gerekleri
+
+### 3.1 Bütün bileşenler
+
+**AXV-17 — Protokol checker her testte açıktır. ZORUNLU.**
+Bölüm 2'nin kuralları her simülasyonda bağımsız bir protokol checker ya da assertion seti ile, formal
+doğrulamada property seti ile denetlenir. Checker tasarımı yazanın elinden çıkmamış olmalıdır
+(Bölüm 5'teki kütüphanelerden biri).
+
+**AXV-18 — Her test dört geri basınç profiliyle koşar. ZORUNLU (standart seçimi).**
+Alıcı tarafın her kanalında (`AWREADY`, `WREADY`, `BREADY`, `ARREADY`, `RREADY`, `TREADY`):
+1. **P0 — geri basınç yok:** `READY` sürekli 1 (arka arkaya transfer, tam bant genişliği).
+2. **P1 — `VALID`'den sonra:** `READY` ancak `VALID` görüldükten 0..N clock sonra yükselir. AXV-02
+   ihlalini (kaynağın `READY`'yi beklemesini) bu profil yakalar.
+3. **P2 — salınım / rastgele:** `READY` belirli ya da rastgele sürelerle 0 ve 1 arasında gidip gelir.
+4. **P3 — uzun duraklama:** `READY` onlarca clock düşük kalır (kuyruk dolması, zaman aşımı, adalet).
+Kaynak tarafında da `VALID` boşlukları (arka arkaya, rastgele aralıklı) aynı şekilde çeşitlendirilir.
+*Gerekçe:* AMD AXI VIP'in `READY` üretim politikaları (`GEN_OSC` / `RAND_OSC`, `GEN_EVENTS` /
+`RAND_EVENTS`, `GEN_AFTER_VALID_*`) aynı amaca hizmet eder [AMD2]; bu standart araçtan bağımsız dört
+profil tanımlar.
+
+**AXV-19 — Çalışma ortası reset denenir. ZORUNLU.**
+Outstanding işlemler, yarım kalmış burst'ler ve geri basınç varken `ARESETn` uygulanır; reset
+kalktıktan sonra blok temiz başlar ve ilk işlemler doğru tamamlanır. Reset yapısının kendisi
+`RESET_STANDARD.md`'ye göre denetlenir.
+
+### 3.2 Subordinate
+
+**AXV-20 — Subordinate senaryoları. ZORUNLU.**
+- `AW` önce (`W` 1..N clock sonra), `W` önce (`AW` 1..N clock sonra), ikisi aynı clock'ta.
+- `BREADY = 0` ve `RREADY = 0` uzun süre tutulurken yeni isteklerin bekleyen yanıtı bozmaması.
+- `WSTRB` desenleri: hepsi 0, tek bayt, kısmi, hepsi 1 (AXV-12).
+- Aynı clock'ta aynı adrese okuma ve yazma.
+- Tanımsız ya da hizasız ofsetlere erişim: belgelenmiş yanıt (`OKAY` ya da `SLVERR`), yan etki yok,
+  kilitlenme yok.
+
+### 3.3 Manager
+
+**AXV-21 — Manager senaryoları. ZORUNLU.**
+- Subordinate `READY = 0` tutarken manager'ın `VALID`'i yükseltmesi (özellikle resetten sonraki ilk
+  işlem; P1 profili).
+- Bütün kanallarda uzun `READY = 0` sürelerinde payload'un sabit kalması.
+- `SLVERR` ve `DECERR` enjekte edilerek manager'ın hata yolunun (durum biti, kesme, yeniden deneme)
+  çalışması.
+- Azami outstanding sayısında kuyruk taşması ya da ID çakışması olmaması.
+
+### 3.4 Interconnect / crossbar
+
+**AXV-22 — Interconnect senaryoları. ZORUNLU.**
+1. Bütün manager'lar aynı anda aynı subordinate'e okur ve yazar; veriler karışmaz.
+2. Adalet: sürekli trafik üreten bir manager varken diğerleri sınırlı süre içinde hizmet alır.
+3. Eşleşmeyen adres: doğru manager'a `DECERR` (`2'b11`) döner, sonraki işlemler bozulmaz.
+4. Sınır adresleri: her pencerenin `base`, son geçerli adresi ve ilk dış adresi.
+5. Subordinate'in `SLVERR` (`2'b10`) yanıtı bozulmadan doğru manager'a gider.
+6. Geri basınç yalıtımı: manager 0 `BREADY` / `RREADY`'yi düşük tutarken manager 1 → subordinate 1
+   trafiği akar.
+7. Sıra: aynı manager'dan farklı hızdaki iki subordinate'e giden ardışık istekler AXI4-Lite'ta ya da
+   aynı AXI4 ID'sinde istek sırasıyla döner.
+8. AXI4'te ID genişletme: manager numarası ID'ye eklenir, yanıt doğru manager'a döner.
+9. `AW` / `W` kayması altında hakemlik: manager 0 `AW`'yi verip `W`'yi geciktirirken manager 1'in
+   erken `W`'si yanlış hedefe gitmez.
+10. Bütün manager'larda eş zamanlı okuma ve yazma.
+11. Çalışma ortası reset (AXV-19).
+12. `VALID` / `READY` yollarında kombinasyonel döngü yoktur (statik analizle ve skid buffer / register
+    slice yapısıyla gösterilir).
+
+### 3.5 Köprüler
+
+**AXV-23 — Köprü senaryoları. ZORUNLU (ilgili köprü türünde).**
+- **Clock domain köprüsü:** eşit (faz kaymalı), hızlıdan yavaşa, yavaştan hızlıya ve tam sayı olmayan
+  oranlarda (ör. 100 MHz ↔ 133,33 MHz) veri kaybı ya da tekrar yok; iki taraftaki reset
+  `RESET_STANDARD.md`'ye göre ayrı senkronlanır.
+- **Genişlik dönüştürücü:** daraltma (bir beat'in birden çok beat'e bölünmesi), genişletme (strobe ve
+  `TKEEP` paketleme), hizasız başlangıç, 4 KB sınırı.
+- **AXI4 → AXI4-Lite:** burst'ün tek beat'lik işlemlere bölünmesi, hata yanıtlarının birleştirilmesi
+  (herhangi bir parça `SLVERR` ise sonuç `SLVERR`; standart seçimi), `EXOKAY` dönülmemesi.
+
+### 3.6 Register (CSR) blokları
+
+Register haritasından üretilen AXI4-Lite subordinate'ler iki eksende doğrulanır: protokol (AXV-17) ve
+register anlamı. Protokol checker register mantığı hatalarını (yanlış bit dilimi, strobe maskesi,
+`W1C` önceliği) yakalamaz.
+
+**AXV-24 — Alan türüne göre davranış doğrulanır. ZORUNLU.**
+
+| Alan türü | Doğrulanacak davranış | Köşe durumları |
+|---|---|---|
+| `RW` | Reset değeri; yazılan bitler strobe'a göre güncellenir; çıkışta ve geri okumada görünür. | Kısmi strobe, sıfır strobe; komşu ve ayrılmış bitlere taşma yok; aynı clock'ta okuma + yazma. |
+| `RO` | Donanım değerini okutur; yazmalar değiştirmez, yan etki üretmez. | Tam strobe ile yazma denemesi; senkronlayıcılı girişlerde gecikme. |
+| Sabit / ayrılmış | Sabit değer (ayrılmış bitlerde 0) döner; yazmalardan etkilenmez. | Kullanılmayan ofsetlerde belgelenmiş davranış. |
+| Darbe (`WO` / pulse) | 1 yazılınca çıkışta tam bir clock 1; okumada 0. | İlgili bayt strobe ile maskeliyse darbe yok; geri basınç altında aynı yazma iki darbe üretmez. |
+| `W1C` / `W1S` | Donanım olayı bayrağı kurar; yazılım 1 yazarak temizler (`W1C`) ya da kurar (`W1S`); 0 yazmak etkisizdir. | Donanım olayı ile yazılım temizliği aynı clock'ta: belgelenmiş öncelik (genellikle donanım kazanır, olay kaybolmaz) ispatlanır; kesme çıkışının maskeyle doğru birleşmesi. |
+| Erişim strobe'ları (yazma / okuma darbesi) | Yalnızca hedef register'a geçerli handshake olduğunda tam bir clock. | Geri basınçla uzayan işlemde tek darbe; `AW` ve `W` farklı clock'ta gelince ikisi tamamlanınca tek darbe. |
+
+Alan türü adları Accellera SystemRDL 2.0'ın erişim özelliklerine karşılık gelir [ACC1].
+
+**AXV-25 — Parametre matrisi doğrulanır. ZORUNLU.**
+Blok parametreleriyle davranışı değişiyorsa (skid buffer açık / kapalı, düşük güç modu, adres
+genişliği, isteğe bağlı kanallar) doğrulama yalnızca varsayılan parametrelerle yapılmaz: her mod
+formalde ve simülasyonda ayrı kapatılır. Adres çözümü yalnızca alt bitlere bakıyorsa üst bitlerin
+davranışı (yansıma ya da `SLVERR`) belgelenir ve test edilir.
+
+### 3.7 Testbench'in sınanması
+
+**AXV-26 — Mutasyon testi. ZORUNLU.**
+Tasarıma geçici olarak en az şu hatalar tek tek eklenir ve doğrulamanın her birini yakaladığı
+gösterilir:
+1. `READY == 0` iken `VALID`'i bir clock erken düşürmek → AXV-03 assertion'ı yakalar.
+2. `BVALID`'i son `W` handshake'inden önce yükseltmek → AXV-08 assertion'ı yakalar.
+3. `WSTRB`'nin bir bitinin uygulanmasını bozmak → skorbord yakalar.
+4. Reset sırasında bir `VALID`'i 1 bırakmak → AXV-05 assertion'ı yakalar.
+Yakalanmayan bir mutasyon, doğrulama ortamında eksik olduğunu gösterir; kapatılmadan iş bitmiş sayılmaz.
+
+## 4. Yöntemler
+
+### 4.1 Katmanlar
+
+| Katman | Ne için | Neyi yakalar |
+|---|---|---|
+| Formal (BMC, prove, cover) | Kontrol yolu: handshake, sayaç, FSM, skid buffer, hakem, CSR mantığı | Simülasyonun denk gelmediği sıra ve köşe durumları; kilitlenme; outstanding sayacı taşması |
+| Skorbordlu rastgele simülasyon | Veri yolu, derin FIFO / RAM, uzun burst, büyük interconnect, uçtan uca veri bütünlüğü | Veri kaybı, yanlış hedef, yanlış veri; formalin ölçeklenmediği yapılar |
+| Statik analiz | Lint, kombinasyonel döngü, CDC / RDC, reset yapısı, X yayılımı | `VALID` / `READY` döngüleri, senkronsuz geçişler, sentez / simülasyon farkı |
+| Kart üzerinde izleme | Gerçek trafik | Ortam farkı (clock, reset, gerçek gecikmeler); sentezlenebilir checker ile canlı ihlal tespiti |
+
+### 4.2 Formal doğrulama
+
+**Modlar.** BMC, `0..N` adımda ihlal arar; `N`'nin ötesini ispatlamaz. Prove (k-indüksiyon ya da
+PDR) bütün zamanlar için ispatlar; k-indüksiyon için tasarımın iç durumunu property sayaçlarına
+bağlayan invariant'lar gerekir (ör. FIFO doluluğu = outstanding sayısı). Cover, her temel senaryonun
+(yazma, okuma, geri basınç, `DECERR`, eş zamanlı hakemlik) erişilebilir olduğunu gösterir; hatalı bir
+`assume` tasarımı kilitleyip ispatı boşuna geçirmesin diye her zaman çalıştırılır.
+
+**Asenkron resetli tasarımlar.** `RESET_STANDARD.md`'ye uyan tasarımlarda (asenkron assert, senkron
+deassert, RTL'de ilk değer yok):
+- Property setinin asenkron reset modu açılır. ZipCPU `wb2axip` property'lerinde bu
+  `F_OPT_ASYNC_RESET` parametresidir: reset assertion'ları aynı clock'ta da uygulanır, kararlılık
+  property'leri reset sırasında askıya alınır [ZIP1][ZIP2].
+- RTL'de ilk değer olmadığı için property setinin ilk değere dayanan varsayımları kapatılır
+  (`wb2axip`'te `F_OPT_INITIAL = 0`) ve başlangıçta reset varsayılır. Böylece reseti unutulmuş bir
+  kontrol register'ı çözücü tarafından serbest değerle başlatılır ve property'yi bozuyorsa yakalanır
+  [ZIP1].
+- Reset köprüsü ayrı doğrulanır (çok clock'lu modelde, resetin clock kenarları arasında düşmesi ve
+  senkron kalkması). AXI blokları ise reseti zaten senkron kalkan bir giriş olarak alır; bu bloklarda
+  asenkron flip-flop'ları senkron modele indirmek (SymbiYosys `async2sync`) ispatı hızlandırır [YOS1].
+- Yalnızca doğrulama yardımcı register'larında (ör. `f_past_valid`) ilk değer bulunabilir; bunlar
+  `FORMAL` koruması altındadır.
+
+**VHDL tasarımlar.** Açık kaynak akışta VHDL tasarım GHDL'nin Yosys eklentisiyle okunur; Verilog
+property modülleri tasarımı saran bir Verilog modülünde bağlanır [YOS1][GHDL1].
+
+**SVA desteği.** Açık kaynak Yosys / SymbiYosys immediate assertion'ları (`assert`, `assume`,
+`cover`, `$past`) destekler; dizi ve zamansal operatörlü concurrent SVA için Verific ön ucu (YosysHQ
+Tabby CAD Suite) gerekir [YOS1][YOS2]. `wb2axip` property'leri immediate assertion stilindedir ve açık
+kaynak akışta çalışır. Arm'ın concurrent SVA kütüphanesini [ARM3] formal çalıştırmak için ticari bir
+formal araç gerekir.
+
+### 4.3 Simülasyon
+
+- Skorbord, her işlemin beklenen sonucunu bağımsız bir referans modelden alır; tasarımın kendi
+  çıktısından türetmez.
+- Rastgele trafik AXV-18'deki profilleri, AXV-20..25'teki senaryoları ve parametre matrisini kapsar.
+- 4-state simülatör (`X` / `U` gösteren) en az bir koşuda kullanılır: 2-state simülatörler eksik
+  reseti gizler.
+- UVM akışında register katmanının yerleşik dizileri (reset değeri, bit bash, erişim) AXV-24'ün bir
+  kısmını otomatikleştirir; `W1C` yarışı, darbe ve strobe tek-darbe kuralları ayrıca test edilir
+  [IEEE1].
+
+## 5. Araçlar
+
+### 5.1 Altera (Intel) akışı
+
+| Araç | Ne sağlar | Not | Kaynak |
+|---|---|---|---|
+| Altera AXI4 Bus Functional Model'leri | AXI4 memory-mapped manager / subordinate ve AXI4-Stream BFM'leri; protokol denetimi için assertion'lar. IP Catalog ya da Platform Designer'dan üretilir. | Quartus Prime Pro dokümanında desteklenen simülatörler listelenir. | [INT1][INT3] |
+| Siemens EDA Verification IP (Intel FPGA Edition) | AXI3 / AXI4 BFM'leri | Lisans dosyası gerekir; yeni sürümlerde AXI3 BFM desteği kaldırılmıştır. | [INT2] |
+| Questa (Intel FPGA Edition) | Simülatör | Quartus ile dağıtılır. | — |
+| Signal Tap | Kart üzerinde sinyal izleme | Sentezlenebilir bir protokol checker ile birlikte kullanılabilir. | — |
+
+### 5.2 Microchip akışı
+
+| Araç | Ne sağlar | Not | Kaynak |
+|---|---|---|---|
+| Libero BFM'leri | Bazı sert bloklar (ör. FIC, PCIe) için Libero'nun ürettiği BFM komut dosyaları | Genel amaçlı bir AXI protokol checker'ı değildir. | [MCH1][MCH2] |
+| CoreAXI4Interconnect | AXI4 interconnect IP'si; Libero lisansıyla ücretsiz | Bu IP'yi kullanan sistemlerde AXV-22 senaryoları yine koşulur. | [MCH3] |
+| SmartDebug / Identify | Kart üzerinde izleme | — | — |
+
+Microchip'in genel amaçlı bir AXI protokol checker'ı ya da VIP'i bu belgenin taramasında
+bulunamamıştır. Microchip akışında protokol denetimi Bölüm 5.3'teki bağımsız araçlarla yapılır.
+
+### 5.3 Üreticiden bağımsız araçlar (iki akışta da kullanılır)
+
+| Araç | Tür | Lisans | Tasarım dili | AXI kapsamı | Kaynak |
+|---|---|---|---|---|---|
+| SymbiYosys + ZipCPU `wb2axip` property'leri (`faxil_slave`, `faxil_master`, `faxil_register`, `faxi_slave`, `faxi_master`) | Formal | SymbiYosys ISC; `wb2axip` Apache-2.0 | Verilog; VHDL GHDL-Yosys ile | AXI4, AXI4-Lite, AXI4-Stream | [YOS1][ZIP1][ZIP2] |
+| cocotb + `cocotbext-axi` | Python ile simülasyon, BFM, skorbord | cocotb BSD; `cocotbext-axi` MIT | Verilog, SystemVerilog, VHDL (simülatöre göre) | AXI4, AXI4-Lite, AXI4-Stream | [OSS1][OSS2] |
+| OSVVM | VHDL doğrulama kütüphanesi ve AXI bileşenleri | Apache-2.0 | VHDL | AXI4, AXI4-Lite, AXI4-Stream | [OSS3] |
+| UVVM (Bitvis VIP) | VHDL doğrulama çerçevesi ve AXI VIP | Apache-2.0 | VHDL | AXI4, AXI4-Lite, AXI4-Stream | [OSS4] |
+| GHDL, Icarus Verilog, Verilator | Simülatör | GPL / LGPL | VHDL; Verilog; Verilog / SystemVerilog | — | — |
+
+Verilator 2-state'tir; eksik reseti görmek için 4-state bir simülatörle (GHDL, Icarus, Questa)
+tamamlanır (Bölüm 4.3).
+
+### 5.4 İkincil hedef ve ticari araçlar
+
+- **AMD / Xilinx:** AXI Protocol Checker (PG101), Arm assertion'larının sentezlenebilir halidir;
+  simülasyonda ve kartta çalışır [AMD1]. AXI VIP (PG267) ve AXI4-Stream VIP (PG277) SystemVerilog
+  VIP'leridir; `READY` üretim politikaları içerir [AMD2][AMD3]. AMD IP'leri Vivado ile gelir;
+  AMD cihazı olmayan hedeflerde kullanım koşulları lisanstan kontrol edilir.
+- **Ticari formal ve VIP:** Cadence Jasper (AMBA ABVIP), Synopsys VC Formal ve VC VIP, Siemens Questa
+  Formal ve QVIP, YosysHQ Tabby CAD Suite (Verific ile SVA ve VHDL), Aldec Riviera-PRO. Bu araçlar
+  Arm'ın concurrent SVA kütüphanesini doğrudan kullanabilir; Bölüm 3'ün gereklerini değiştirmezler.
+
+### 5.5 Proje profiline göre seçim
+
+| Profil | Formal | Simülasyon ve skorbord | Bağımsız protokol denetimi |
+|---|---|---|---|
+| Altera, açık kaynak ağırlıklı | SymbiYosys + `wb2axip` | cocotb + `cocotbext-axi` ya da Altera AXI4 BFM | Altera BFM assertion'ları ya da `wb2axip` |
+| Microchip, VHDL | SymbiYosys + GHDL-Yosys + `wb2axip` | OSVVM ya da UVVM (GHDL / Questa) | OSVVM / UVVM checker'ları |
+| Ticari imza (signoff) | Jasper / VC Formal / Questa Formal + AMBA formal VIP | UVM + ticari VIP | kod + fonksiyonel + formal kapsam, mutasyon |
+
+## 6. Kapanış ölçütleri
+
+Bir AXI bloğu ancak şunların hepsi raporlandığında "doğrulandı" sayılır:
+
+- [ ] Protokol checker her testte açık, sıfır ihlal (AXV-17).
+- [ ] Her test P0..P3 geri basınç profilleriyle koştu (AXV-18).
+- [ ] Bileşen rolünün senaryoları (AXV-20..23), CSR alan türleri (AXV-24) ve parametre matrisi
+      (AXV-25) kapsandı.
+- [ ] Çalışma ortası reset denendi (AXV-19).
+- [ ] Mutasyonların hepsi yakalandı (AXV-26).
+- [ ] Formal: sıfır ihlal; bütün cover noktalarına ulaşıldı; prove ile ispat ya da BMC derinliği
+      açıkça yazıldı.
+- [ ] Fonksiyonel kapsam: kanal sırası (`AW` önce, `W` önce, aynı clock), strobe desenleri, yanıt
+      türleri (`OKAY`, `SLVERR`, `DECERR`; AXI4'te `EXOKAY`), AXI4'te burst türleri, uzunluklar,
+      boyutlar, hizalı / hizasız ve 4 KB sınırına dayanan burst'ler; interconnect'te
+      manager × subordinate × okuma / yazma × geri basınç profili çaprazı.
+- [ ] Kod kapsamı (satır, dal, koşul, FSM) raporlandı; erişilemeyen kod için formal kanıt ya da
+      gerekçe yazıldı.
+- [ ] Hangi parametre setlerinin doğrulandığı ve hangi araç sürümlerinin kullanıldığı yazıldı.
+
+## 7. İstisnalar
+
+Bir kurala uyulamıyorsa istisna doğrulama raporunda ve değişiklik açıklamasında yazılır: kural
+kimliği, neden (araç eksikliği, durum uzayı büyüklüğü, üçüncü parti IP), kapsam, riskin nasıl
+kapatıldığı. Tipik istisnalar: formalde ölçeklenmeyen büyük interconnect'ler (simülasyonla kapatılır,
+kontrol yolu alt blokları formalde kalır); kaynak kodu olmayan üçüncü parti IP (yalnızca arayüzde
+checker ile kara kutu doğrulama).
+
+## 8. Kaynaklar
+
+Bağlantılar üreticinin çevrimiçi dokümantasyonuna gider; sürüm numaraları değişebilir, aynı başlık
+güncel sürümde aranmalıdır.
+
+**Arm**
+- [ARM1] AMBA AXI and ACE Protocol Specification, ARM IHI 0022, Issue H.c (AXI3, AXI4, AXI4-Lite).
+  https://developer.arm.com/documentation/ihi0022/hc
+  (PDF, Issue H: https://developer.arm.com/-/media/Arm%20Developer%20Community/PDF/IHI0022H_amba_axi_protocol_spec.pdf)
+- [ARM2] AMBA 4 AXI4-Stream Protocol Specification, ARM IHI 0051.
+  https://developer.arm.com/documentation/ihi0051/latest
+- [ARM3] AMBA 4 AXI4, AXI4-Lite, and AXI4-Stream Protocol Assertions User Guide, ARM DUI 0534B.
+  https://developer.arm.com/documentation/dui0534/latest
+- [ARM4] Arm — *Updates to AMBA AXI and CHI specifications* (Issue J'de AXI3 / AXI4 / AXI4-Lite
+  içeriğinin çıkarılması).
+  https://developer.arm.com/community/arm-community-blogs/b/architectures-and-processors-blog/posts/updates-to-amba-axi-and-chi-specifications
+- [ARM5] Arm — *AMBA Inclusive Terminology* (protokole göre yeni adlar).
+  https://documentation-service.arm.com/static/6593f499b52744113be625aa
+
+**Altera (Intel)**
+- [INT1] Altera AXI4 Bus Functional Model User Guides (Quartus Prime Pro).
+  https://www.intel.com/content/www/us/en/docs/programmable/838773/25-1/axi4-memory-mapped-bfm-overview.html
+  https://www.intel.com/content/www/us/en/docs/programmable/838773/25-1/protocol-checking-assertions.html
+- [INT2] Mentor VIP Intel FPGA Edition: AMBA AXI3 and AXI4 User Guide; AXI Verification IP Suite lisansı.
+  https://www.intel.com/content/www/us/en/content-details/820953/mentor-vip-intel-fpga-edition-amba-axi3-and-axi4-user-guide.html
+  https://intel.com/content/www/us/en/docs/programmable/683472/24-2/axi-verification-ip-suite-license-intel.html
+- [INT3] Altera AXI4 BFM — AXI4-Stream bayt türleri (`TKEEP` / `TSTRB` kodlaması).
+  https://www.intel.com/content/www/us/en/docs/programmable/838773/25-1/data-members-in-axi4streambytesdataerror.html
+
+**Microchip**
+- [MCH1] SmartFusion2 / IGLOO2 — *FIC Interface* (Libero'nun ürettiği BFM dosyaları).
+  https://onlinedocs.microchip.com/oxy/GUID-AFCB5DCC-964F-4BE7-AA46-C756FA87ED7B-en-US-21/GUID-ED03BEDA-8293-49B8-8436-8C836C5AD7DD.html
+- [MCH2] Microchip — *Bus Functional Model*.
+  https://onlinedocs.microchip.com/oxy/GUID-E54C85EF-C33B-4E1E-A006-276B04B0FF9B-en-US-12/GUID-7F41677A-DD44-46BB-85D8-5993C399A22F.html
+- [MCH3] CoreAXI4Interconnect.
+  https://microchip.com/en-us/products/fpgas-and-plds/ip-core-tools/coreaxi4interconnect
+
+**AMD / Xilinx**
+- [AMD1] AXI Protocol Checker LogiCORE IP Product Guide (PG101).
+  https://docs.amd.com/r/en-US/pg101-axi-protocol-checker/Product-Specification
+- [AMD2] AXI Verification IP Product Guide (PG267) — *READY Generation*.
+  https://docs.amd.com/r/en-US/pg267-axi-vip/READY-Generation
+- [AMD3] AXI4-Stream Verification IP Product Guide (PG277).
+  https://docs.amd.com/r/en-US/pg277-axi4stream-vip
+
+**Açık kaynak**
+- [YOS1] YosysHQ SymbiYosys dokümantasyonu — *Formal extensions to Verilog*.
+  https://yosyshq.readthedocs.io/projects/sby/en/latest/verilog.html
+- [YOS2] YosysHQ SymbiYosys — *SystemVerilog, VHDL, SVA* (Verific ön ucu).
+  https://yosyshq.readthedocs.io/projects/sby/en/latest/verific.html
+- [GHDL1] GHDL Yosys eklentisi. https://github.com/ghdl/ghdl-yosys-plugin
+- [ZIP1] ZipCPU `wb2axip` — formal property'ler (`bench/formal/faxil_slave.v` ve diğerleri).
+  https://github.com/ZipCPU/wb2axip
+- [ZIP2] ZipCPU — *Formally verifying an AXI-lite interconnect* (`F_OPT_ASYNC_RESET` kullanımı) ve
+  *Building a custom yet functional AXI-lite slave*.
+  https://zipcpu.com/formal/2020/10/17/friday.html
+  https://zipcpu.com/blog/2019/01/12/demoaxilite.html
+- [OSS1] cocotb. https://www.cocotb.org
+- [OSS2] `cocotbext-axi`. https://github.com/alexforencich/cocotbext-axi
+- [OSS3] OSVVM AXI4 doğrulama bileşenleri. https://github.com/OSVVM/AXI4
+- [OSS4] UVVM. https://github.com/UVVM/UVVM
+
+**Diğer**
+- [ACC1] Accellera — SystemRDL 2.0 Register Description Language.
+  https://www.accellera.org/downloads/standards/systemrdl
+- [IEEE1] IEEE Std 1800.2-2020 — Universal Verification Methodology (UVM) Language Reference Manual
+  (register katmanı ve yerleşik register test dizileri).
+  https://standards.ieee.org/standard/1800_2-2020.html

@@ -11,6 +11,20 @@ Geliştirme aşamaları: **early-alpha → alpha → beta → release**. AXIL St
 - Her sürüm için bu dosyaya bir bölüm eklenir ve `early-alpha-<hub sürümü>` etiketi atılır.
 - early-alpha boyunca eski dosya biçimleriyle geriye dönük uyumluluk yoktur; alpha'dan itibaren sağlanır.
 
+## early-alpha 0.1.94 — AXI doğrulama standardı gözden geçirildi
+
+- `docs/AXI_VERIFICATION_STANDARD.md` reset standardıyla aynı biçime getirildi: amaç ve temel
+  kararlar, ajan prosedürü, kural kimlikleri (AXV-01..AXV-26), kapanış ölçütleri, istisnalar,
+  bağlantılı kaynaklar; kod örnekleri çıkarıldı.
+- Düzeltilen hatalar: AXI4 / AXI4-Lite içeriği Issue L'de değil Issue J'de spesifikasyondan
+  çıkarıldı (kaynak sürüm Issue H.c); Manager / Subordinate adı Issue H.b ile geldi; "EXTREME_STALL"
+  bir AMD VIP profili değil (profiller araçtan bağımsız P0..P3 olarak tanımlandı); UVVM lisansı
+  Apache-2.0; örnek `.sby` dosyasındaki satır içi yorum SymbiYosys'te hata verirdi.
+- Eklenenler: Altera ve Microchip araç akışları (Altera AXI4 BFM'leri, Siemens VIP Intel FPGA
+  Edition, Libero BFM'leri, CoreAXI4Interconnect); ilk değersiz RTL için formal ayarı
+  (`F_OPT_INITIAL = 0`); VHDL tasarımların GHDL-Yosys ile formal doğrulanması; reset standardına
+  bağlantı.
+
 ## early-alpha 0.1.93 — Reset standardına gerekçe bölümü
 
 - `docs/RESET_STANDARD.md` başına "Amaç ve temel kararlar" bölümü eklendi: belgenin neden var
