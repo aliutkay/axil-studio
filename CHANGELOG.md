@@ -11,6 +11,12 @@ Geliştirme aşamaları: **early-alpha → alpha → beta → release**. AXIL St
 - Her sürüm için bu dosyaya bir bölüm eklenir ve `early-alpha-<hub sürümü>` etiketi atılır.
 - early-alpha boyunca eski dosya biçimleriyle geriye dönük uyumluluk yoktur; alpha'dan itibaren sağlanır.
 
+## early-alpha 0.1.87 — uart IP yol haritası
+- `ips/uart/docs/PLAN.md`: kararlaştırılan iki iş. Önce bütün UART Verilog'unun okunabilir
+  VHDL-93'e çevrilmesi (çalışma farkı yok, kaynak tüketimi aynı, Yosys + GHDL ile formal
+  eşdeğerlik ispatı); sonra bloklu UART (tek AXI arayüzüne parametrik sayıda kanal ve port,
+  üretilen register haritası, doğrulama planı).
+
 ## early-alpha 0.1.86 — Eski IP adı dönüşümü kaldırıldı
 - early-alpha boyunca geriye dönük uyumluluk yok: 0.1.85'te eklenen `axiluart_phy` → `uart`
   dönüşümü (`model.RENAMED_IPS`) ve testi kaldırıldı. Eski adla kaydedilmiş projeler yeniden
