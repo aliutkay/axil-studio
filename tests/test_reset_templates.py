@@ -1,0 +1,97 @@
+"""Reset template proofs (docs/reset_templates).
+
+- reset_bridge.v (DEPTH = 3) is equivalent to Intel's original reset synchronizer (vendor/intel),
+  with the active-low ports this standard uses.
+- reset_bridge.vhd is equivalent to reset_bridge.v for every DEPTH tested.
+- The VHDL analyses under strict VHDL-93.
+
+Equivalence: both designs start from an arbitrary state, reset is asserted on the first step,
+and SAT induction proves the outputs equal on every later step.
+"""
+
+import os
+import shutil
+import subprocess
+
+import pytest
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+TPL = os.path.join(ROOT, "docs", "reset_templates")
+INTEL = os.path.join(TPL, "vendor", "intel")
+
+GOLD_WRAP = """
+module gold(input clk, input arst_n, output rst_n);
+  wire s;
+  eth_f_reset_synchronizer u (.aclr(~arst_n), .clk(clk), .aclr_sync(s));
+  assign rst_n = ~s;
+endmodule
+"""
+
+
+def _have_ghdl_plugin():
+    if not shutil.which("yosys"):
+        return False
+    r = subprocess.run(["yosys", "-m", "ghdl", "-p", "help ghdl"], capture_output=True)
+    return r.returncode == 0
+
+
+needs_plugin = pytest.mark.skipif(not _have_ghdl_plugin(),
+                                  reason="Yosys with the GHDL plugin (yosys -m ghdl) not installed")
+
+
+def _prove(tmp_path, gold_cmds, gate_cmds):
+    script = f"""
+{gold_cmds}
+prep -flatten; async2sync; opt_clean; rename -top gold_m; design -stash g
+{gate_cmds}
+prep -flatten; async2sync; opt_clean; rename -top gate_m; design -stash t
+design -copy-from g -as gold gold_m
+design -copy-from t -as gate gate_m
+miter -equiv -flatten -make_assert gold gate miter
+hierarchy -top miter
+sat -verify -tempinduct -prove-asserts -set-init-undef -set-at 1 in_arst_n 0 -seq 1 miter
+"""
+    ys = tmp_path / "proof.ys"
+    ys.write_text(script)
+    r = subprocess.run(["yosys", "-m", "ghdl", "-s", str(ys)], capture_output=True, text=True,
+                       cwd=tmp_path)
+    return r.returncode == 0 and "Induction step proven: SUCCESS!" in r.stdout, r.stdout[-3000:]
+
+
+def _verilog_gate(depth):
+    return (f"read_verilog {os.path.join(TPL, 'reset_bridge.v')}\n"
+            f"chparam -set DEPTH {depth} reset_bridge\nhierarchy -top reset_bridge")
+
+
+@needs_plugin
+def test_verilog_template_matches_intel(tmp_path):
+    (tmp_path / "gold_wrap.v").write_text(GOLD_WRAP)
+    gold = (f"read_verilog gold_wrap.v {os.path.join(INTEL, 'eth_f_reset_synchronizer.v')} "
+            f"{os.path.join(INTEL, 'eth_f_altera_std_synchronizer_nocut.v')}\nhierarchy -top gold")
+    ok, log = _prove(tmp_path, gold, _verilog_gate(3))
+    assert ok, log
+
+
+@needs_plugin
+def test_proof_rejects_wrong_depth(tmp_path):
+    (tmp_path / "gold_wrap.v").write_text(GOLD_WRAP)
+    gold = (f"read_verilog gold_wrap.v {os.path.join(INTEL, 'eth_f_reset_synchronizer.v')} "
+            f"{os.path.join(INTEL, 'eth_f_altera_std_synchronizer_nocut.v')}\nhierarchy -top gold")
+    ok, _ = _prove(tmp_path, gold, _verilog_gate(4))
+    assert not ok
+
+
+@needs_plugin
+@pytest.mark.parametrize("depth", [2, 3, 4, 6])
+def test_vhdl_template_matches_verilog(tmp_path, depth):
+    gate = (f"ghdl --std=93c -gDEPTH={depth} {os.path.join(TPL, 'reset_bridge.vhd')} -e reset_bridge\n"
+            f"hierarchy -top reset_bridge")
+    ok, log = _prove(tmp_path, _verilog_gate(depth), gate)
+    assert ok, log
+
+
+@pytest.mark.skipif(not shutil.which("ghdl"), reason="ghdl not installed")
+def test_vhdl_template_is_strict_vhdl93(tmp_path):
+    r = subprocess.run(["ghdl", "-a", "--std=93", "-Wall", f"--workdir={tmp_path}",
+                        os.path.join(TPL, "reset_bridge.vhd")], capture_output=True, text=True)
+    assert r.returncode == 0 and not r.stderr.strip(), r.stderr

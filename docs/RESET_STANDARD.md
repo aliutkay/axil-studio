@@ -7,6 +7,7 @@
 | İkincil hedef | AMD / Xilinx, Lattice. Farklar Bölüm 5.3'te. |
 | Okuyucu | Öncelikle RTL yazan / değiştiren / denetleyen yapay zeka ajanları; ayrıca tasarımcılar. |
 | Dil | Kurallarda **ZORUNLU**, **YASAK**, **ÖNERİLİR** anlamlarıyla kullanılır. |
+| Kod şablonları | [`RESET_TEMPLATES.md`](RESET_TEMPLATES.md) ve `reset_templates/`: üretici kodu ve ondan türetilip eşdeğerliği ispatlanmış köprü. Bu doküman kod içermez. |
 
 ## Amaç ve temel kararlar
 
@@ -256,8 +257,9 @@ standart polaritedir; iç bloklarda da aynı polarite kullanılır (`*_n` adı).
   (Quartus `syn_preserve`'ü de tanır), Synplify Pro'da (Libero) `syn_preserve`, AMD'de `ASYNC_REG`
   [I34][M15][A1].
 - Quartus'ta zincir zamanlama analizine senkronlayıcı olarak tanıtılır: `SYNCHRONIZER_IDENTIFICATION`
-  ataması zincirin flip-flop'larına `FORCED IF ASYNCHRONOUS` değeriyle verilir; bütün tasarıma
-  `FORCED` verilmez [I33].
+  ataması zincirin flip-flop'larına `FORCED IF ASYNCHRONOUS` değeriyle ya da yalnızca zincirin ilk
+  flip-flop'una `FORCED` değeriyle verilir (Intel'in yayımladığı reset senkronlayıcısı ikincisini
+  kullanır, bkz. `RESET_TEMPLATES.md` T1); bütün tasarıma `FORCED` verilmez [I33].
 - Koruma özniteliği yalnızca köprüye ve gerçek senkronlayıcılara verilir; tasarımın geneline
   verilmesi bellek ve DSP çıkarımını bozar. Synplify Pro clock domain geçişlerine kendiliğinden
   koruma ekleyebilir; bu davranış `syn_safe_cdc` ile kapatılabilir [M15].

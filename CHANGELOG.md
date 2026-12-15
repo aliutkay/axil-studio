@@ -11,6 +11,25 @@ Geliştirme aşamaları: **early-alpha → alpha → beta → release**. AXIL St
 - Her sürüm için bu dosyaya bir bölüm eklenir ve `early-alpha-<hub sürümü>` etiketi atılır.
 - early-alpha boyunca eski dosya biçimleriyle geriye dönük uyumluluk yoktur; alpha'dan itibaren sağlanır.
 
+## early-alpha 0.1.97 — Reset şablonları (üretici kodundan)
+
+- `docs/RESET_TEMPLATES.md` eklendi (İngilizce, doğrudan İngilizce yazıldı): T1 köprü (Verilog), T2 köprü (VHDL-93), T3 Quartus SDC false path,
+  T4 SDM ailelerinde Reset Release IP, T5 PolarFire `CORERESET_PF`, T6 koruma / senkronlayıcı öznitelikleri.
+  Her şablon uyguladığı RST kurallarını verir; üretici kodu ile bu dokümanın yazdığı satırlar ayrı işaretlidir.
+- Kod kaynakları: Altera OFS `ofs-fim-common` (MIT) içindeki Intel reset senkronlayıcısı ve Reset Release
+  örneği; Microchip PolarFire SoC Icicle Kit referans tasarımındaki `CORERESET_PF` Tcl'i (MIT); Quartus
+  yardımındaki `preserve`, `altera_attribute`, `set_false_path` örnekleri; Microchip `syn_safe_cdc` örneği.
+  Özgün dosyalar lisanslarıyla `docs/reset_templates/vendor/` altında değiştirilmeden duruyor.
+- `docs/reset_templates/reset_bridge.v` / `.vhd`: Intel kodunun sentezlenen kısmı, active-low giriş / çıkış.
+  `tests/test_reset_templates.py` Verilog şablonun Intel modülüyle (DEPTH 3) ve VHDL şablonun Verilog'la
+  (DEPTH 2, 3, 4, 6) eşdeğerliğini SAT tümevarımıyla ispatlar; yanlış derinlikte ispatın başarısız olduğunu
+  ve VHDL'in katı VHDL-93'te uyarısız derlendiğini de denetler.
+- `RESET_STANDARD.md`: başlık tablosuna şablon dokümanının bağlantısı eklendi. RST-24: `SYNCHRONIZER_IDENTIFICATION`
+  için `FORCED` değerinin yalnızca zincirin ilk flip-flop'una verilmesi de geçerli seçenek olarak yazıldı
+  (Intel'in kendi kodu böyle).
+- intel.com otomatik indirmeyi engellediği için Intel tasarım önerisi sayfalarındaki kod (senkronlanmış asenkron
+  reset sayfası, AN 917, soft reset örnekleri) alınamadı; dokümanda nedeniyle listelendi.
+
 ## early-alpha 0.1.96 — Reset standardı: dış gözden geçirme düzeltmeleri
 
 - Microchip SLE: `ALn` etkinken çıkış `ADn`'nin tersine gider (`Q = !ADn`); önceki metin polariteyi
