@@ -8,6 +8,47 @@
 | Okuyucu | Öncelikle RTL yazan / değiştiren / denetleyen yapay zeka ajanları; ayrıca tasarımcılar. |
 | Dil | Kurallarda **ZORUNLU**, **YASAK**, **ÖNERİLİR** anlamlarıyla kullanılır. |
 
+## Amaç ve temel kararlar
+
+**Neden bu belge var.** Reset hataları (recovery / removal ihlali, kısmi reset, açılışta belirsiz
+durum, reset ağında glitch) simülasyonda çoğunlukla görünmez; kartta seyrek ve tekrarlanamayan
+hatalar olarak çıkar [C1][N1]. RTL yazan bir yapay zeka ajanı reset yapısını gördüğü örneğe göre
+kurar; örnekler birbirini tutmadığında aynı projede farklı reset stilleri oluşur. Bu belge tek,
+kaynaklı ve denetlenebilir bir kural seti verir.
+
+**Hedef.** Aynı RTL, Altera ve Microchip'in bütün ailelerinde en az değişiklikle ve en az kaynak
+bedeliyle doğru çalışmalı. Bu hedef aşağıdaki kararları belirler:
+
+1. **Tek yapı: asenkron assert, senkron deassert (RST-01).** İki birincil üreticinin yayımladığı yapı
+   budur [I1][M1][M2]. Seçenekler şöyle elendi:
+   - *Yalnızca senkron reset:* clock yokken (PLL kilitlenmeden önce) hiçbir flip-flop'u
+     resetleyemez [M2]; Microchip flash ailelerinde flip-flop'lar belirsiz açıldığı için [M1][M5]
+     pinler bu süre boyunca tanımsız kalır.
+   - *Senkronsuz asenkron reset:* reset kalkışı clock'a göre rastgele olur; recovery / removal ihlali,
+     yani metastabilite ve flip-flop'ların farklı clock'larda resetten çıkması [I7][A1].
+   - *İlk değere güvenmek:* Microchip flash ailelerinde açılış değeri belirsizdir [M1][M5][M9];
+     Intel de ilk değere güvenilmemesini önerir [I3]. Taşınabilir değildir.
+   Intel'de asenkron clear en yüksek öncelikli donanım girişidir ve ek mantık istemez [I2];
+   Microchip'te `ALn` aynı konumdadır [M5]. Bu yüzden seçilen yapının iki üreticide de bedeli yoktur.
+2. **Aile farkı RTL'ye değil, kenarlara itilir.** Aileler arasında değişen kısım köprünün girişidir
+   (üreticinin reset IP'si: Reset Release IP, `CORERESET_PF`, `CoreResetP`; RST-04, RST-06). Modül
+   RTL'si aynı kalır. RTL'yi değiştiren aile kuralları iki dar grupla sınırlıdır: Hyperflex'te yüksek
+   hızlı bloklar (RST-22) ve ürün terimli CPLD / SPLD'ler (RST-23).
+3. **Az reset (RST-10, RST-11, RST-12).** Kaynak bedeli reset ağının büyüklüğüyle artar. Yalnızca
+   kontrol yolu resetlenir; veri yolu ve bellek resetsiz kalır. Bu, bellek bloğu çıkarımını korur
+   [I4][I5], Hyperflex'te retiming'i açık bırakır [I13] ve AMD'de RAM / DSP register çıkarımını
+   bozmaz [A1][A2]; ikincil hedeflere taşımayı da ucuzlatır.
+4. **Active-low polarite (RST-21).** AMBA AXI reseti `ARESETn` active-low'dur [R1]; Microchip
+   flip-flop reset girişleri (`ALn`, `SLn`) ve `CORERESET_PF` çıkışı (`FABRIC_RESET_N`) da
+   active-low'dur [M2][M5]. Tek polarite, bloklar arasında evirici ve adlandırma hatasını önler.
+5. **AMD'nin senkron reset tercihi neden temel alınmadı.** AMD konfigürasyon sonunda bütün
+   register'ları bilinen değere getirir ve senkron reseti önerir [A1][A4]. Bu varsayım Microchip
+   flash ailelerinde geçerli değildir (belirsiz açılış). Birincil hedefler Altera ve Microchip olduğu
+   için onların yapısı temel alındı; AMD'ye taşınabilirlik karar 3 ile korunur.
+6. **Kaynaksız kural yok.** Her kural ya bir üretici dokümanına ya da yaygın kabul görmüş bağımsız bir
+   kaynağa dayanır (Bölüm 8). Doğrulanamayan aile ayrıntıları Bölüm 5'te açıkça "doğrulanmadı" diye
+   işaretlenir; ajan bunları tahminle doldurmaz.
+
 ## 0. Ajanlar için uygulama
 
 1. Bir RTL dosyası yazarken ya da değiştirirken Bölüm 2'deki her kuralı uygula. Kural kimliğini

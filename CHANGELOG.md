@@ -11,6 +11,13 @@ Geliştirme aşamaları: **early-alpha → alpha → beta → release**. AXIL St
 - Her sürüm için bu dosyaya bir bölüm eklenir ve `early-alpha-<hub sürümü>` etiketi atılır.
 - early-alpha boyunca eski dosya biçimleriyle geriye dönük uyumluluk yoktur; alpha'dan itibaren sağlanır.
 
+## early-alpha 0.1.93 — Reset standardına gerekçe bölümü
+
+- `docs/RESET_STANDARD.md` başına "Amaç ve temel kararlar" bölümü eklendi: belgenin neden var
+  olduğu, hedef (bütün Altera / Microchip ailelerinde en az değişiklik ve bedel) ve bu hedeften
+  çıkan kararlar (tek reset yapısı ve elenen seçenekler, aile farkının kenarlara itilmesi, az reset,
+  active-low polarite, AMD yaklaşımının neden temel alınmadığı), her biri kaynaklı.
+
 ## early-alpha 0.1.92 — UART doğrulaması çalışan sıralayıcıyı sorar
 
 - **UART arayüzü → Validation:** UART bir komut sıralayıcının altındaysa ve sıralayıcı program
