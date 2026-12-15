@@ -23,6 +23,7 @@ Paths are relative to the package folder. The RTL is Verilog-2005, without `loca
 | `hdl/axiluart_v2.v` | Module `axiluart_v2`: ZipCPU axiluart with `hdl/patches/axiluart_v2.patch` applied |
 | `hdl/txuart_v2.v` | Module `txuart_v2`: ZipCPU txuart with corrected parity polarity (`hdl/patches/txuart_v2.patch`) |
 | `hdl/axiluart_phy_pk.v` | HDL Designer wrapper with packed `SLAVE_AXI_REQ/RSP` ports |
+| `vhdl/*.vhd` | The same RTL in VHDL-93 (see *VHDL-93*), `vhdl/equiv.py` its equivalence proof |
 | `tests/tb/tb_axiluart_phy.v` | Self-checking testbench (Icarus Verilog) |
 | `tests/tb/tb_formats_loopback.v` | Gapless 100-byte TX→RX bursts in 5E1, 6O2, 7N1, 8N2, 8E1, 7O1 |
 | `tests/tb/tb_tx_parity.v` | Decodes the TX waveform and checks the parity bit against the standard |
@@ -84,6 +85,27 @@ only with HALF. The value read after reset can therefore always be written back 
 iverilog -g2012 -o sim tests/tb/tb_axiluart_phy.v hdl/{axiluart_phy,axiluart_v2,txuart_v2,uart_phy_adapter}.v \
     $V/wbuart32/{rxuart,ufifo}.v $V/common/skidbuffer.v
 vvp sim
+```
+
+## VHDL-93
+`vhdl/` holds the same hardware in VHDL-93, translated by hand from the Verilog above (same entity,
+generic and signal names; comments and license headers kept): `skidbuffer.vhd`, `ufifo.vhd`,
+`rxuart.vhd`, `txuart_v2.vhd`, `axiluart_v2.vhd`, `uart_phy_adapter.vhd`, `axiluart_phy.vhd`
+(compile in this order). Boolean generics stand for the Verilog `[0:0]` flags, `std_logic_vector`
+generics for the vector parameters. Not translated: the ZipCPU `FORMAL` sections and the
+`USE_LITE_UART` variant. The `_pk` wrapper is still written in Verilog by AXIL Studio.
+
+How the translation is checked (`tests/test_uart_vhdl.py`; needs Yosys with the GHDL plugin):
+- `vhdl/equiv.py` proves every module equal to its Verilog original, cycle by cycle, with several
+  parameter sets (Yosys `equiv_make` / `equiv_simple` / `equiv_induct`, initial values included)
+  and prints the `synth_xilinx` resources of both side by side. FF, CARRY4 and LUTRAM counts are
+  equal; LUT counts differ by a few percent either way, since the LUT mapper does not get the same
+  netlist shape.
+- GHDL analyses the files with `--std=93 -Wall`.
+- The netlist GHDL makes from the VHDL passes the Verilog testbenches of `tests/tb`.
+```
+python3 vhdl/equiv.py                 # all modules
+python3 vhdl/equiv.py axiluart_phy    # one module
 ```
 
 ## Hardware validation

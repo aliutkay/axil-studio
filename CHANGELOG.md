@@ -11,6 +11,20 @@ Geliştirme aşamaları: **early-alpha → alpha → beta → release**. AXIL St
 - Her sürüm için bu dosyaya bir bölüm eklenir ve `early-alpha-<hub sürümü>` etiketi atılır.
 - early-alpha boyunca eski dosya biçimleriyle geriye dönük uyumluluk yoktur; alpha'dan itibaren sağlanır.
 
+## early-alpha 0.1.88 — uart IP'si VHDL-93'te
+- `ips/uart/vhdl/`: UART'ın bütün Verilog'u elle VHDL-93'e çevrildi. Dosyalar:
+  `skidbuffer`, `ufifo`, `rxuart`, `txuart_v2`, `axiluart_v2`, `uart_phy_adapter`, `axiluart_phy`.
+  Entity, generic ve sinyal adları Verilog'dakiyle aynı; yorumlar ve lisans başlıkları korundu.
+  ZipCPU'nun `FORMAL` bölümleri ve `USE_LITE_UART` seçeneği çevrilmedi.
+- Kanıt `ips/uart/vhdl/equiv.py` ve `tests/test_uart_vhdl.py` ile:
+  - Her modül, 3–8 parametre setinde, Verilog aslıyla çevrim çevrim eşdeğer. İspat Yosys + GHDL
+    `equiv_induct` ile yapıldı; flip-flop ilk değerleri de karşılaştırıldı.
+  - `synth_xilinx` sonucunda FF, CARRY4 ve LUTRAM sayıları aynı. LUT sayısı eşleyiciye göre birkaç
+    yüzde aşağı ya da yukarı oynuyor; varsayılan `axiluart_phy`: Verilog 625, VHDL 617.
+  - Dosyalar `ghdl --std=93 -Wall` ile uyarısız derleniyor.
+  - VHDL'den çıkan netlist IP'nin Verilog testbench'lerini geçiyor: 40 formatlı loopback, parity, PHY.
+- `_pk` sarmalayıcı ve IP kütüphanesi şimdilik Verilog; VHDL'e geçiş `PLAN.md`'de sırada.
+
 ## early-alpha 0.1.87 — uart IP yol haritası
 - `ips/uart/docs/PLAN.md`: kararlaştırılan iki iş. Önce bütün UART Verilog'unun okunabilir
   VHDL-93'e çevrilmesi (çalışma farkı yok, kaynak tüketimi aynı, Yosys + GHDL ile formal
