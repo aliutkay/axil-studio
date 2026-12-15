@@ -245,28 +245,11 @@ class IPBlock:
 
     @staticmethod
     def from_dict(d):
-        return IPBlock(renamed_ip(d["name"]), parse_int(d.get("base", 0)), d.get("desc", ""),
+        return IPBlock(d["name"], parse_int(d.get("base", 0)), d.get("desc", ""),
                        [Register.from_dict(r) for r in d.get("registers", [])], d.get("source", ""),
                        str(d.get("version", "")), d.get("regspec"),
-                       panel=renamed_ip(d.get("panel") or (d.get("regspec") or {}).get("panel", "")),
-                       hdl_gen=renamed_ip(d.get("hdl_gen") or ""),
-                       sources=[renamed_source(str(x)) for x in d.get("sources") or []])
-
-
-# IPs renamed in AXIL Studio: old name -> new name. Projects and libraries saved with the old name
-# (IP definition, address-map entries, interface, generator, @studio source paths) open with the new one.
-RENAMED_IPS = {"axiluart_phy": "uart"}
-
-
-def renamed_ip(name):
-    return RENAMED_IPS.get(name, name)
-
-
-def renamed_source(path):
-    for old, new in RENAMED_IPS.items():
-        path = path.replace(f"ips/{old}/{old}.axlib.json", f"ips/{new}/{new}.axlib.json")
-        path = path.replace(f"ips/{old}/", f"ips/{new}/")
-    return path
+                       panel=d.get("panel") or (d.get("regspec") or {}).get("panel", ""),
+                       hdl_gen=d.get("hdl_gen") or "", sources=[str(x) for x in d.get("sources") or []])
 
 
 @dataclass
@@ -335,7 +318,7 @@ class IPInstance:
     @staticmethod
     def from_dict(d):
         bridge = d.get("kind") == "bridge"
-        return IPInstance(d["name"], "" if bridge else renamed_ip(d.get("ip", "")), parse_int(d.get("base", 0)),
+        return IPInstance(d["name"], "" if bridge else d.get("ip", ""), parse_int(d.get("base", 0)),
                           parse_int(d.get("window", 0)), bool(d.get("fixed", False)), parse_int(d.get("span", 0)),
                           bridge, parse_int(d.get("self_window", 0)),
                           [IPInstance.from_dict(c) for c in d.get("children", [])] if bridge else [],
@@ -481,10 +464,6 @@ class Project:
     @staticmethod
     def _from_data(data, path=None):
         data = json.loads(json.dumps(data))           # the project never shares objects with `data`
-        data["libraries"] = [renamed_source(str(x)) for x in data.get("libraries", [])]
-        for e in ((data.get("hdl_gen") or {}).get("blocks") or {}).values():
-            if isinstance(e, dict) and e.get("generator"):
-                e["generator"] = renamed_ip(e["generator"])
         proj = Project(data.get("name", "Untitled"),
                        [IPBlock.from_dict(i) for i in data.get("ips", [])], path,
                        interconnect=data.get("interconnect"), debug=data.get("debug"),

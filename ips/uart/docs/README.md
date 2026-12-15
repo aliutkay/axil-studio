@@ -1,7 +1,7 @@
 # uart (axiluart_phy) — AXI4-Lite UART with a configurable line interface
 
 In AXIL Studio the IP is called `uart` (package `ips/uart`); its Verilog top module stays
-`axiluart_phy`. Projects saved with the old IP name `axiluart_phy` open with the new one.
+`axiluart_phy`.
 
 ZipCPU `axiluart` (patched as `axiluart_v2`) behind a line interface adapter: DE / /RE sequencing
 for RS-422 / RS-485 transceivers, half duplex, echo, polarity and TX / RX enable.

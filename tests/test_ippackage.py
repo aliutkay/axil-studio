@@ -89,23 +89,3 @@ def test_ip_library_opens_a_package(qapp, no_dialogs, monkeypatch):
     assert not page.docs_btn.isHidden()
     page.deleteLater()
 
-
-def test_project_saved_with_the_old_uart_name_opens_as_uart():
-    """The UART IP was called axiluart_phy: an old project's definition, address map, interface,
-    generator blocks, @studio sources and library path open with the new name `uart`."""
-    from axil_studio.core.model import Project
-    data = {"format": "axil-project", "name": "old",
-            "ips": [{"name": "axiluart_phy", "panel": "axiluart_phy", "hdl_gen": "axiluart_phy",
-                     "sources": ["@studio/ips/axiluart_phy/hdl/axiluart_phy.v"], "registers": []}],
-            "instances": [{"name": "UART1", "ip": "axiluart_phy", "base": "0x50000", "window": 4096}],
-            "libraries": ["../../ips/axiluart_phy/axiluart_phy.axlib.json"],
-            "hdl_gen": {"blocks": {"UART1": {"generator": "axiluart_phy", "settings": {}}}}}
-    from axil_studio.core import model
-    data["format"] = model.PROJECT_FORMAT
-    p = Project.from_data(data)
-    ip = p.ips[0]
-    assert (ip.name, ip.panel, ip.hdl_gen) == ("uart", "uart", "uart")
-    assert ip.sources == ["@studio/ips/uart/hdl/axiluart_phy.v"]     # the Verilog module keeps its name
-    assert p.instances[0].ip == "uart" and p.definition_of(p.instances[0]) is ip
-    assert p.libraries == ["../../ips/uart/uart.axlib.json"]
-    assert p.hdl_gen["blocks"]["UART1"]["generator"] == "uart"
