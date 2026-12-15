@@ -11,6 +11,17 @@ Geliştirme aşamaları: **early-alpha → alpha → beta → release**. AXIL St
 - Her sürüm için bu dosyaya bir bölüm eklenir ve `early-alpha-<hub sürümü>` etiketi atılır.
 - early-alpha boyunca eski dosya biçimleriyle geriye dönük uyumluluk yoktur; alpha'dan itibaren sağlanır.
 
+## early-alpha 0.1.91 — Reset standardı: Altera ve Microchip aile kapsamı
+
+- `docs/RESET_STANDARD.md` artık Altera (Intel) ve Microchip (Microsemi, Actel, Atmel) markalarının
+  bütün FPGA, CPLD ve SPLD ailelerini kapsıyor: güncel, olgun ve durdurulmuş aileler Bölüm 5'te
+  tablo halinde, her ailenin reset donanımı, ek kuralları ve kaynağıyla.
+- Yeni kurallar: RST-22 (Hyperflex ailelerinde yüksek hızlı bloklar senkron reset; Stratix 10,
+  Agilex 3 / 5 / 7 / 9) ve RST-23 (ürün terimli CPLD / SPLD'de reset kaynağı seçimi).
+- Reset Release IP bütün SDM ailelerinde (Agilex 3 / 5 dahil) zorunlu olarak yazıldı.
+- Kaynaklara 22 yeni üretici dokümanı eklendi (LAB kontrol sinyalleri, Agilex 3 / 5, PolarFire Core,
+  AC380, RTAX, ATF15xx, ATF22V10).
+
 ## early-alpha 0.1.90 — Reset standardı yeniden yazıldı
 - `docs/RESET_STANDARD.md` (main'den alındı) proje bağımsız, yapay zeka ajanlarının uygulayacağı
   bir standart olarak yeniden yazıldı:

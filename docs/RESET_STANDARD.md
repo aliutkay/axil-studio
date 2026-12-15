@@ -3,8 +3,8 @@
 | | |
 |---|---|
 | Kapsam | Sentezlenebilir RTL (Verilog, SystemVerilog, VHDL) ve RTL üreten araçlar. Projeden bağımsızdır. |
-| Birincil hedef | Intel / Altera (Cyclone, Arria, MAX 10, MAX II / V) ve Microchip (PolarFire, PolarFire SoC, SmartFusion2, IGLOO2, RTG4). Kurallar bu iki üreticinin yayımladığı önerileri izler. |
-| İkincil hedef | AMD / Xilinx, Intel Hyperflex (Stratix 10, Agilex), Lattice, ürün terimli CPLD'ler. Farklar Bölüm 5'te. |
+| Birincil hedef | Altera (Intel) ve Microchip (Microsemi, Actel ve Atmel'den gelen ürünler dahil) markalarının **bütün** FPGA, CPLD ve SPLD aileleri: güncel, olgun ve üretimi durmuş. Aile listesi ve aileye özgü kurallar Bölüm 5'te. Kurallar bu iki üreticinin yayımladığı önerileri izler. |
+| İkincil hedef | AMD / Xilinx, Lattice. Farklar Bölüm 5.3'te. |
 | Okuyucu | Öncelikle RTL yazan / değiştiren / denetleyen yapay zeka ajanları; ayrıca tasarımcılar. |
 | Dil | Kurallarda **ZORUNLU**, **YASAK**, **ÖNERİLİR** anlamlarıyla kullanılır. |
 
@@ -12,8 +12,11 @@
 
 1. Bir RTL dosyası yazarken ya da değiştirirken Bölüm 2'deki her kuralı uygula. Kural kimliğini
    (`RST-xx`) değişiklik açıklamasında ve gerekiyorsa kod yorumunda an.
-2. Hedef cihaz ailesi biliniyorsa Bölüm 5'teki notları da uygula. Aile bilinmiyorsa birincil hedef
-   kurallarıyla yaz; bunlar diğer ailelerde de doğru çalışır.
+2. Hedef cihaz ailesini Bölüm 5'teki tablolarda bul ve satırındaki ek kuralları da uygula. Aile
+   bilinmiyorsa Bölüm 2'nin genel kurallarıyla yaz; bunlar bütün FPGA ailelerinde doğru çalışır.
+   Hyperflex ailelerinde (RST-22) ve ürün terimli CPLD / SPLD'lerde (RST-23) ek kurallar vardır:
+   aile bu gruplardaysa onları atlama. Aile hiçbir tabloda yoksa genel kuralları uygula ve
+   kullanıcıya ailenin tabloda olmadığını bildir.
 3. Bir kurala uyulamıyorsa (üçüncü parti kod, aile kısıtı, zamanlama) kuralı sessizce çiğneme:
    istisnayı Bölüm 6'ya göre yaz ve kullanıcıya bildir.
 4. Mevcut bir tasarımı bu standarda geçirmek davranışı değiştirir (reset artık clock beklemez).
@@ -81,8 +84,10 @@ Butondan ya da uzun kablodan gelen reset cihaza girmeden debounce / filtre edili
   sinyallerini birleştirip `FABRIC_RESET_N` üretir [M1][M2]. Aynı domain için ayrıca köprü gerekmez.
 - SmartFusion2 / IGLOO2: Microchip kullanıcı tasarımının başlatılması için `CoreResetP` önerir
   [M3]. `DEVRST_N` pini kullanıcı mantığının reseti için kullanılmaz [M4].
-- Stratix 10 / Agilex: kullanıcı mantığı Reset Release IP'nin `nINIT_DONE` çıkışı yüksek olduğu
-  sürece resette tutulur [I11].
+- SDM'li Intel aileleri (Stratix 10, Agilex 3 / 5 / 7 / 9): kullanıcı mantığı Reset Release IP'nin
+  `nINIT_DONE` çıkışı yüksek olduğu sürece resette tutulur; `nINIT_DONE` köprünün asenkron girişine
+  RST-04'teki gibi bağlanır. Bu ailelerde ZORUNLUDUR: konfigürasyon bitmeden fabric'in bir kısmı
+  çalışmaya başlayabilir [I11][I21].
 - Platform Designer (Intel) sistemlerinde reset senkronlaması Platform Designer'a bırakılabilir;
   IP'lerde reset assert asenkron olabilir, kalkış senkron olmalıdır [I12].
 
@@ -187,12 +192,48 @@ AMBA AXI / AXI4-Lite arayüzlerinde reset `ARESETn` adıyla active-low'dur; rese
 `*VALID`, slave `BVALID` / `RVALID` sinyallerini düşük sürer [R1]. Active-low polarite bu yüzden
 standart polaritedir; iç bloklarda da aynı polarite kullanılır (`*_n` adı).
 
+### Aile gruplarına özgü kurallar
+
+**RST-22 — Hyperflex ailelerinde yüksek hızlı bloklar senkron resetlenir. ÖNERİLİR (yalnızca
+Stratix 10, Agilex 3 / 5 / 7 / 9).**
+Bu ailelerde reset yine RST-01 ile üretilir (Reset Release IP + köprü). Köprü çıkışı:
+- yavaş ve zamanlaması rahat bloklarda flip-flop'ların asenkron reset pinini sürer (RST-01 aynen);
+- yüksek fmax hedefli bloklarda clock'lu dalda **senkron** reset koşulu olarak kullanılır;
+  gerekiyorsa köprü çıkışından sonra resetsiz bir pipeline (reset ağaçlaması) eklenir, böylece
+  reset ağı da retiming'e girer.
+Asenkron reset dalı yine yalnızca bu köprü çıkışını sınar (RST-13); senkron kullanım RST-14'teki
+soft reset ile aynı dala yazılabilir. RST-11 bu ailelerde ZORUNLU sayılır (veri yolu resetsiz).
+Pin süren register'lar RST-19 gereği asenkron kalır.
+*Gerekçe:* Hyper-Register'ların asenkron reseti yoktur; asenkron resetli register retiming'e
+giremez. Intel Hyperflex ailelerinde resetleri en aza indirmeyi, yüksek hızlı clock'larda senkron
+reseti ve reset pipeline'ını önerir; yavaş bloklarda asenkron reset kalabilir [I13][I20]. Bu aileler
+ve bu bölüm için RST-01'den sapma istisna sayılmaz, Bölüm 6'ya göre yazılması gerekmez.
+
+**RST-23 — Ürün terimli CPLD ve SPLD'lerde reset kaynağı açıkça seçilir. ZORUNLU (yalnızca MAX 7000 /
+MAX 3000A / MAX 9000 sınıfı, Microchip ATF15xx, ATF16V8 / ATF22V10 / ATF750 sınıfı).**
+- Bu cihazlarda register reseti üç yoldan gelir: ayrılmış global clear pini (active-low), macrocell'in
+  ürün terimi (active-high, bir ürün terimi harcar) ya da (ATF15xx'te) ikisinin OR'u [X1][M12].
+  Seçilen yol tasarım açıklamasına yazılır.
+- Senkron kalkış gereken her yerde (RST-01) köprü çıkışı ürün terimi clear'ını sürer. Global clear
+  pini köprü çıkışıyla sürülemez (dış pindir); onu yalnızca dış reset kullanabilir.
+- Dış reseti doğrudan global clear pinine bağlamak (senkronsuz kalkış) yalnızca reset kalkarken
+  clock'un durduğu ya da kalkış anının işlevi etkilemediği gösterilebilen tasarımlarda yapılır ve
+  Bölüm 6'ya göre istisna olarak yazılır.
+- Bu cihazlarda register'lar açılışta donanımca temizlenir (MAX 7000 / MAX 3000A, ATF22V10) [X2][M13];
+  yine de RST-07 geçerlidir: açılış temizliği kontrol yolu resetinin yerini tutmaz, çünkü kart
+  seviyesindeki reset darbesini ve brown-out'u karşılamaz.
+- Reset köprüsünün iki macrocell'i ve ürün terimi bedeli kaynak hesabına katılır; küçük cihazlarda
+  birden çok clock domain'i varsa köprü sayısı (RST-02) cihaz seçimini etkiler.
+*Gerekçe:* MAX 7000 `GCLRn` ve ürün terimi clear / preset [X1]; ATF15xx macrocell asenkron reset
+seçimi (`GCLEAR`, ürün terimi, ikisinin OR'u) ve VCC açılış reseti seçeneği [M12]; ATF22V10 ortak
+asenkron reset ürün terimi, senkron preset ve açılışta bütün register'ların düşük olması [M13].
+
 ## 3. Neden asenkron reset: birincil hedeflerin ortak noktası
 
 | | Intel / Altera | Microchip |
 |---|---|---|
 | Üreticinin önerdiği yapı | senkronlanmış asenkron reset [I1] | `CORERESET_PF` / `CoreResetP`: asenkron assert, senkron kalkış [M1][M2][M3] |
-| Açılış durumu | konfigürasyonla kurulur, ama Intel ilk değere güvenilmemesini önerir [I3] | belirsiz; reset darbesi şart [M1] |
+| Açılış durumu | çekirdek register'ları 0 açılır (Agilex Hyper-Register'ları 1) [I3][I23]; Intel yine de ilk değere güvenilmemesini önerir [I3] | flash ailelerinde belirsiz; reset darbesi şart [M1][M5][M9] |
 | Flip-flop reset girişleri | `clrn` (asenkron), `sclr` (senkron) [I2] | `ALn` (asenkron), `SLn` (senkron), ikisi de active-low [M5] |
 | Asenkron reset önceliği | en yüksek (`clrn` > `ena` > `sclr`) [I2] | en yüksek (`ALn`) [M5] |
 
@@ -215,19 +256,44 @@ yapı aynıdır: asenkron assert, senkron deassert.
   RAM kontrol sinyallerini süren asenkron clear'lı register'ları (`RES-50005`) işaretler
   [I9][I8][I16][I14][I19].
 
-## 5. Aileye özgü notlar
+## 5. Aile kapsamı
 
-**Intel Hyperflex (Stratix 10, Agilex).** Hyper-Register'ların asenkron reseti yoktur; asenkron
-resetli register retiming'e giremez. Intel bu ailelerde resetleri en aza indirmeyi, gerekiyorsa
-senkron reseti önerir [I13]. AN 917 yüksek hızlı clock'larda asenkron reseti senkrona çevirmeyi,
-yavaş ve zamanlaması rahat bloklarda asenkron resetin kalabileceğini söyler [I20]. RAM kontrol
-sinyallerini süren register'larda asenkron clear RAM bozulmasına yol açabilir (`RES-50005`) [I19].
-Reset kaynağı Reset Release IP'dir [I11]. Bu ailelerde yüksek hızlı bloklar için RST-01'e Bölüm 6'ya
-göre istisna yazılabilir.
+Her satırda: aile, mimari sınıfı, reset açısından donanım bilgisi ve Bölüm 2'ye ek olarak uygulanan
+kurallar. "Genel kurallar" yazan satırlarda Bölüm 2 aynen uygulanır. Kaynakta doğrulanamayan bir
+donanım ayrıntısı tabloya yazılmamıştır; o ailelerde ayrıntı gerekiyorsa ailenin veri sayfasına
+bakılır (Bölüm 0, madde 6). Sınıf sütunundaki durum (güncel / olgun / durdurulmuş) üreticinin ürün sayfalarındaki
+sınıflandırmadır; yazılmayan yerde durum doğrulanmamıştır [I31][M14]; Altera, Agilex, MAX 10 ve Cyclone V desteğini 2045'e
+uzatmıştır [I32].
 
-**Microchip RTG4.** Fabric'ten bellek elemanının reset pinine doğrudan yol yoktur; register reset
-pinlerine özel reset kaynakları (`RGRESET`) üzerinden asenkron olarak ulaşılır [M6]. Libero reset
-ağını bu kaynaklara yerleştirir.
+### 5.1 Altera (Intel)
+
+| Aile | Sınıf | Reset açısından donanım | Ek kurallar | Kaynak |
+|---|---|---|---|---|
+| Agilex 9, Agilex 7 (F / I / M serisi), Agilex 5 (D / E serisi), Agilex 3 | FPGA, Hyperflex, SDM; güncel | Hyper-Register'ların asenkron reseti yok; Hyper-Register'lar konfigürasyonda 1 açılır. Agilex 5'te LAB başına iki asenkron clear, bir senkron clear; clock enable senkron clear'dan önce gelir. RAM kontrolünü süren asenkron clear'lı register RAM'i bozabilir (`RES-50005`). | RST-06 (Reset Release IP ZORUNLU), RST-22, RST-11 ZORUNLU | [I11][I13][I19][I20][I21][I22][I23] |
+| Stratix 10 (GX / SX / MX / TX / DX / AX) | FPGA, Hyperflex, SDM; güncel | Agilex ile aynı Hyperflex ve SDM kuralları. | RST-06 (Reset Release IP ZORUNLU), RST-22, RST-11 ZORUNLU | [I11][I13][I19][I20] |
+| Arria 10 (GX / GT / SX), Cyclone 10 GX | FPGA, ALM; güncel | LAB kontrol sinyallerinde asenkron clear ve senkron clear vardır; Cyclone 10 GX çekirdek register'ları 0 açılır. | genel kurallar | [I24][I30] |
+| Stratix V, Arria V (GX / GT / GZ / SX / ST), Cyclone V (E / GX / GT / SE / SX / ST) | FPGA, ALM; Stratix V olgun, Arria V / Cyclone V güncel | Stratix V'te LAB başına en fazla iki clear ve cihaz geneli reset pini; Arria V / Cyclone V LAB kontrol sinyallerinde clear girişleri. Cihaz geneli reset pini senkron kalkış yapmaz: kullanılsa da RST-01 köprüsü gerekir. | genel kurallar | [I25][I26][I27] |
+| Cyclone 10 LP, MAX 10, Cyclone IV (E / GX) | FPGA, LE; güncel | Cyclone 10 LP ve MAX 10'da LAB başına iki asenkron clear, bir senkron clear. MAX 10 iç flash'tan anında açılır; açılış hızı reset ihtiyacını kaldırmaz (RST-07). | genel kurallar | [I28][I29] |
+| Stratix IV, Stratix III, Arria II (GX / GZ), Cyclone III / III LS | FPGA; olgun | Ayrıntı bu belgede doğrulanmadı; çekirdek register'ları 0 açılır kuralı bütün Intel FPGA'ları için yayımlanmıştır. | genel kurallar | [I3] |
+| Stratix II / II GX, Stratix / Stratix GX, Arria GX, Cyclone II, Cyclone, HardCopy, APEX, FLEX, ACEX, Mercury, Excalibur | FPGA / yapılandırılmış ASIC; durdurulmuş | Ayrıntı doğrulanmadı. Eski Quartus sürümlerinde Design Assistant `RES-*` / `RDC-*` kurallarının hepsi yoktur; Bölüm 7'nin statik denetimleri elle yapılır. | genel kurallar | — |
+| MAX V, MAX II / MAX IIZ | LUT tabanlı CPLD, iç flash; güncel / olgun | MAX II register'ları varsayılan olarak 0 açılır. LAB yapısı FPGA gibidir; ürün terimli değildir, RST-23 uygulanmaz. | genel kurallar | [X2] |
+| MAX 7000 (S / AE / B), MAX 3000A, MAX 9000 | ürün terimli CPLD; durdurulmuş | Active-low global clear pini `GCLRn`; ürün terimi clear / preset active-high; register'lar açılışta temizlenir. | RST-23 | [X1][X2] |
+
+### 5.2 Microchip (Microsemi, Actel, Atmel)
+
+| Aile | Sınıf | Reset açısından donanım | Ek kurallar | Kaynak |
+|---|---|---|---|---|
+| PolarFire, PolarFire SoC, PolarFire Core, RT PolarFire, RT PolarFire SoC | FPGA, SONOS flash; güncel | Fabric flip-flop'ları belirsiz açılır, reset darbesi şart. `CORERESET_PF` GPIO reseti, PLL kilidi ve `PF_INIT_MONITOR` sinyallerinden `FABRIC_RESET_N` üretir. SLE: `ALn` asenkron (değer `ADn`, statik), `SLn` senkron, `EN`. PolarFire Core, PolarFire'ın transceiver'sız ve maliyet odaklı sürümüdür; aynı fabric kuralları uygulanır. | RST-06 (`CORERESET_PF` ZORUNLU) | [M1][M2][M5][M7] |
+| SmartFusion2, IGLOO2 | FPGA / SoC FPGA, flash; güncel | Flip-flop'lar bilinen durumda açılmaz (0, 1 ya da metastabil olabilir); reset ile kurulması önerilir. `CoreResetP` önerilir; `SYSRESET` makrosunun `POWER_ON_RESET_N` çıkışı fabric reseti olarak kullanılabilir; `DEVRST_N` kullanıcı reseti değildir. | RST-06 (`CoreResetP` ZORUNLU) | [M3][M4][M5][M8] |
+| RTG4 | radyasyona dayanıklı FPGA, flash; güncel | Register reset pinlerine yalnızca özel reset kaynakları (`RGRESET`) üzerinden asenkron ulaşılır; fabric'ten doğrudan yol yoktur. | RST-18 ZORUNLU (reset ağı `RGRESET` kaynağında) | [M6] |
+| ProASIC3 (ProASIC3, ProASIC3 nano, ProASIC3L, ProASIC3E, RT ProASIC3), IGLOO (IGLOO, IGLOO nano, IGLOO PLUS, IGLOOe), Fusion, SmartFusion | FPGA / mixed-signal, flash, VersaTile | Flip-flop'lar belirli bir durumda açılacak şekilde tasarlanmamıştır; reset mekanizması önerilir. VersaTile flip-flop'unda asenkron clear / preset vardır; enable'lı flip-flop'ta SET / CLR yalnızca global VersaNet ağından gelebilir. | RST-18 ZORUNLU (reset ağı global ağda) | [M9][M10] |
+| ProASIC PLUS (APA), ProASIC (A500K) | FPGA, flash; eski nesil | Ayrıntı doğrulanmadı. | genel kurallar | — |
+| Axcelerator, RTAX-S / SL / DSP, RTSX-SU, SX-A, eX, MX (40MX / 42MX), ACT 1 / 2 / 3 | antifuse FPGA (RTAX / RTSX-SU uzay sınıfı) | Register (R-cell) clear / preset asenkron, active-low. RTAX'ta `GCLR` / `GPSET` açılışta R-cell'leri temizler / kurar; açılış davranışı besleme rampasına ve iç şarj pompasına bağlıdır, bu yüzden kesin açılış değeri varsayılmaz. | RST-07 aynen (açılış değerine güvenilmez) | [M11] |
+| ATF1502 / ATF1504 / ATF1508 (AS / ASL / ASV / ASVL / BE sürümleri) | ürün terimli CPLD (Atmel); güncel | Macrocell asenkron reseti: `GCLEAR`, ürün terimi ya da ikisinin OR'u; `GCLR` pini active-low global reset; "VCC power-up reset" seçeneği. | RST-23 | [M12] |
+| ATF16V8, ATF22V10 / ATF22LV10, ATF750 | SPLD (Atmel); güncel | ATF22V10: bütün register'lar için ortak asenkron reset ürün terimi ve senkron preset; açılışta bütün register'lar düşük. ATF16V8 / ATF750 ayrıntısı doğrulanmadı. | RST-23 | [M13] |
+| AT40K, AT6000, FPSLIC (AT94K) | SRAM FPGA (Atmel); durdurulmuş | Ayrıntı doğrulanmadı. | genel kurallar | — |
+
+### 5.3 Diğer üreticiler (ikincil hedef)
 
 **AMD / Xilinx.** AMD senkron reseti tercih eder; DSP ve blok RAM register'larının yalnızca senkron
 reseti vardır, asenkron reset bunların çıkarımını engeller [A1][A2]. Konfigürasyon sonunda her
@@ -238,11 +304,6 @@ reset kullanılmasıdır.
 **Lattice ECP5 / MachXO2.** Slice'taki set / reset mantığı senkron ya da asenkron olarak
 programlanır [L1][L2]; bu standart ek bedel olmadan uygulanır.
 
-**Ürün terimli CPLD (MAX 7000 sınıfı).** Her register'ın clear'ı active-low ayrılmış global clear
-pininden (`GCLRn`) sürülebilir; ürün teriminden gelen clear / preset ise active-high'dır ve
-macrocell'in ürün terimini harcar [X1]. Bu cihazlarda dış reset global clear pinine bağlanır; içeride
-üretilen köprü çıkışı yalnızca senkron kalkışın şart olduğu küçük bloklarda kullanılır.
-
 ## 6. İstisnalar
 
 Bir kurala uyulamıyorsa istisna kodda ve değişiklik açıklamasında yazılır:
@@ -252,8 +313,9 @@ Bir kurala uyulamıyorsa istisna kodda ve değişiklik açıklamasında yazılı
 - kapsam (hangi modül / register'lar),
 - riskin nasıl kapatıldığı.
 
-Tipik istisnalar: Hyperflex yüksek hız blokları (Bölüm 5); değiştirilmeden kullanılan üçüncü parti
-IP; senkron reset zorunlu olan primitifler (DSP, RAM çıkış register'ı).
+Tipik istisnalar: değiştirilmeden kullanılan üçüncü parti IP; senkron reset zorunlu olan
+primitifler (DSP, RAM çıkış register'ı); ürün terimli CPLD'de global clear pinine doğrudan bağlanan
+dış reset (RST-23). Hyperflex ailelerinde RST-22'ye göre senkron resetlenen bloklar istisna değildir.
 
 ## 7. Denetim listesi
 
@@ -272,6 +334,9 @@ Araç:
 
 - [ ] Quartus Design Assistant: `RES-50001`, `RES-30007`, `RES-30010`, `RES-50101`, `RDC-50001`
       temiz ya da gerekçeli istisna (Hyperflex'te ayrıca `RES-50005`).
+- [ ] Hedef aile Bölüm 5'te bulundu; satırdaki ek kurallar uygulandı (SDM ailelerinde Reset Release
+      IP, Microchip flash ailelerinde `CORERESET_PF` / `CoreResetP`, RTG4 / ProASIC3 ailelerinde
+      global reset ağı, CPLD / SPLD'de RST-23 seçimi yazılı).
 - [ ] Libero / Synplify: ilk değer ve reset uyarıları temiz.
 - [ ] Zamanlama: false path yalnızca dış reset girişinde; recovery / removal raporu temiz (RST-17).
 
@@ -335,7 +400,31 @@ güncel sürümde aranmalıdır. Bölüm numaraları bu yüzden verilmemiştir.
 - [I19] Design Assistant — *RES-50005: RAM Control Signals Driven by Flip-Flops with Asynchronous Clears*.
   https://www.intel.com/content/www/us/en/programmable/quartushelp/current/da_rules/res_50005.htm
 - [I20] AN 917: Reset Design Techniques for Intel Hyperflex Architecture FPGAs.
-  https://intel.com/content/www/us/en/docs/programmable/683539/20-4/converting-to-synchronous-resets.html
+  https://www.intel.com/content/www/us/en/docs/programmable/683539/25-1-1.html
+- [I21] Agilex 3 Configuration User Guide — *Understanding the Reset Release IP*.
+  https://www.intel.com/content/www/us/en/docs/programmable/847422/25-1/understanding-the-reset-release-ip-.html
+- [I22] Agilex 5 Logic Array Blocks and Adaptive Logic Modules User Guide — *Clear Logic Control*.
+  https://www.intel.com/content/www/us/en/docs/programmable/813159/current/clear-logic-control.html
+- [I23] Hyperflex Architecture High-Performance Design Handbook — *Initial Conditions and Hyper-Registers*.
+  https://www.intel.com/content/www/us/en/docs/programmable/683353/21-3/initial-conditions-and-hyper-registers.html
+- [I24] Arria 10 Core Fabric and General Purpose I/Os Handbook — *LAB Control Signals*.
+  https://www.intel.com/content/www/us/en/docs/programmable/683461/current/lab-control-signals.html
+- [I25] Stratix V Device Handbook — *LAB Control Signals*.
+  https://www.intel.com/content/www/us/en/docs/programmable/683665/current/lab-control-signals.html
+- [I26] Arria V Device Handbook — *LAB Control Signals*.
+  https://intel.com/content/www/us/en/docs/programmable/683213/current/lab-control-signals.html
+- [I27] Cyclone V Device Handbook — *LAB Control Signals*.
+  https://intel.com/content/www/us/en/docs/programmable/683375/current/lab-control-signals.html
+- [I28] Cyclone 10 LP Core Fabric and General Purpose I/Os Handbook — *LAB Control Signals*.
+  https://www.intel.com/content/www/us/en/docs/programmable/683777/current/lab-control-signals.html
+- [I29] MAX 10 FPGA Device Architecture — *LAB Control Signals*.
+  https://intel.com/content/www/us/en/docs/programmable/683105/current/lab-control-signals.html
+- [I30] Cyclone 10 GX Device Design Guidelines — *Register Power-Up Levels and Control Signals*.
+  https://www.intel.com/content/www/us/en/docs/programmable/683703/17-1/register-power-up-levels-and-control-signals.html
+- [I31] Altera — *Device Documentation and Resources* (güncel / olgun / durdurulmuş aile listesi).
+  https://www.altera.com/design/devices/resources
+- [I32] Altera — *Altera Extends FPGA Product Lifecycle Support to 2045*.
+  https://www.altera.com/newsroom/news/press-release/altera-extends-fpga-product-lifecycle-support-2045
 
 **Microchip**
 - [M1] PolarFire Family Power-Up and Resets User Guide — *User Reset Generation Scheme*.
@@ -348,11 +437,29 @@ güncel sürümde aranmalıdır. Bölüm numaraları bu yüzden verilmemiştir.
   https://onlinedocs.microchip.com/oxy/GUID-199548F4-607C-436B-80C7-E4F280C1CAD2-en-US-1/GUID-0EEAE046-F236-4D79-A6B0-FF2DEBCD798F.html
 - [M4] SmartFusion2 / IGLOO2 — *Reset Circuit* (`DEVRST_N`).
   https://onlinedocs.microchip.com/oxy/GUID-2952C8AA-A592-489E-8058-3FD06065EDDB-en-US-7/GUID-267DA90D-4B0C-4029-91C8-990267D84EDC.html
-- [M5] PolarFire Macro Library User Guide — *Sequential Logic* (SLE: `ALn`, `ADn`, `SLn`, `SD`, `EN`); PolarFire Fabric User Guide — *Logic Element*.
+- [M5] Libero Macro Library User Guide — *Sequential Logic* bölümleri (SLE: `ALn`, `ADn`, `SLn`, `SD`, `EN`; SmartFusion2 / IGLOO2 flip-flop'larının bilinen durumda açılmadığı notu); PolarFire Fabric User Guide — *Logic Element*.
   https://onlinedocs.microchip.com/oxy/GUID-AFCB5DCC-964F-4BE7-AA46-C756FA87ED7B-en-US-21/GUID-385D2758-AD2F-4D6B-AA94-F811A52ADE0D.html
+  https://onlinedocs.microchip.com/oxy/GUID-AFCB5DCC-964F-4BE7-AA46-C756FA87ED7B-en-US-21/GUID-385D2758-AD2F-4D6B-AA94-F811A52ADE0D_2.html
   https://onlinedocs.microchip.com/oxy/GUID-A24E5843-5F7D-4E27-982B-8490F03A92EB-en-US-8/GUID-5C066C4C-7B48-468A-A652-BA1BFB619243.html
 - [M6] Microchip blog — *Make the Most of Rad-Hard RTG4 FPGAs with the Right Approach to Timing and Resets*.
   https://www.microchip.com/en-us/about/media-center/blog/2022/rad-hard-rtg4-fpgas
+- [M7] Microchip — *Cost-Optimized PolarFire Core FPGAs and SoCs*.
+  https://www.microchip.com/en-us/about/news-releases/products/cost-optimized-polarfire-core-fpgas-and-socs-from-microchip
+- [M8] SmartFusion2 / IGLOO2 — *Power-Up to Functional Time Sequence* (`POWER_ON_RESET_N`).
+  https://onlinedocs.microchip.com/oxy/GUID-199548F4-607C-436B-80C7-E4F280C1CAD2-en-US-1/GUID-42278260-586C-4758-AFC8-526F8D11A76F.html
+- [M9] Microchip AC380 uygulama notu (ProASIC3 / IGLOO flip-flop açılış durumu).
+  https://www.microchip.com/content/dam/mchp/documents/FPGA/ApplicationNotes/ApplicationNotes/lpf_ac380_an.pdf
+- [M10] ProASIC3 / IGLOO Fabric — *VersaTile* (asenkron clear / preset, VersaNet).
+  https://onlinedocs.microchip.com/oxy/GUID-D4B0B980-06B2-4775-9723-AB191BC4A430-en-US-1/GUID-0FBCD891-5925-4E55-AC49-7D16BB28D6EC.html
+- [M11] RTAX-S / SL / DSP — *Power-On Reset and Brown-Out FAQs*.
+  https://www.microchip.com/content/dam/mchp/documents/FPGA/ProductDocuments/SupportingCollateral/rtax_power_on_reset_brown_out_faqs_v2.pdf
+- [M12] ATF15xx CPLD — *Macrocell* (asenkron reset seçimi, `GCLR`, VCC açılış reseti).
+  https://onlinedocs.microchip.com/oxy/GUID-F1454631-FFF9-4807-A296-41526776DBA8-en-US-1/GUID-D393E747-3A6A-425F-94F1-952EA7BEEF92.html
+- [M13] ATF22V10C / ATF22V10C(Q)Z Data Sheets (asenkron reset ürün terimi, senkron preset, açılış reseti).
+  https://www.microchip.com/content/dam/mchp/documents/OTH/ProductDocuments/DataSheets/doc0735.pdf
+  https://www.microchip.com/content/dam/mchp/documents/OTH/ProductDocuments/DataSheets/doc0778.pdf
+- [M14] Microchip — *FPGA and PLD Product Overview*.
+  https://onlinedocs.microchip.com/oxy/GUID-A4E7650B-AAE4-440A-A626-D12A92072872-en-US-2/GUID-63B3B976-E4DF-4457-975E-4662AB6CD7B2.html
 
 **AMD / Xilinx**
 - [A1] UltraFast Design Methodology Guide (UG949) — *Synchronous Reset vs. Asynchronous Reset*.
@@ -371,6 +478,8 @@ güncel sürümde aranmalıdır. Bölüm numaraları bu yüzden verilmemiştir.
 **Diğer**
 - [X1] Altera MAX 7000 Programmable Logic Device Family Data Sheet (`GCLRn`, ürün terimi clear / preset).
   https://www.digikey.co.uk/en/datasheets/intel-fpgasaltera/intel-fpgasaltera-m7000
+- [X2] Intel destek makalesi — MAX II / MAX 7000 register açılış durumu.
+  https://intel.com/content/www/us/en/support/programmable/articles/000077577.html
 - [R1] Arm — AMBA AXI Protocol Specification (IHI 0022), *Reset* (`ARESETn`).
   https://developer.arm.com/documentation/ihi0022/latest
 - [C1] C. E. Cummings, D. Mills, S. Golson — *Asynchronous & Synchronous Reset Design Techniques — Part Deux*, SNUG Boston 2003.
