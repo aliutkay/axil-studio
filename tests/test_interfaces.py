@@ -641,6 +641,32 @@ def test_tx_stall_is_not_a_hexbus_error_and_slverr_hint():
     assert fail["test"] == "Hexbus communication" and "sequencer" in fail["detail"]
 
 
+def test_running_sequencers_above_the_uart():
+    """The UART window finds the command sequencers above the UART that run a program, top first."""
+    import types
+    import uart_ui
+
+    class Client:
+        def __init__(self, busy):
+            self.busy = busy
+
+        def address_map(self):
+            return [{"name": "SEQ_MAIN", "kind": "cmd_seq", "base": 0x0, "parent": ""},
+                    {"name": "SEQ_UART", "kind": "cmd_seq", "base": 0x40000, "parent": "SEQ_MAIN"},
+                    {"name": "UART1", "kind": "ip", "base": 0x50000, "parent": "SEQ_UART"},
+                    {"name": "GPIO", "kind": "ip", "base": 0x30000, "parent": ""}]
+
+        def read(self, addr, quiet=True):
+            return 1 if addr - 0x0C in self.busy else 0
+    s = V.Settings(base=0x50000, line_type="rs232")
+    for busy, want in (({0x0, 0x40000}, [("SEQ_MAIN", 0x0), ("SEQ_UART", 0x40000)]),
+                       ({0x40000}, [("SEQ_UART", 0x40000)]), (set(), [])):
+        w = types.SimpleNamespace(client=Client(busy), ip_name="UART1", SEQ_STATUS=0x0C, SEQ_BUSY=1)
+        assert uart_ui.UartWindow.running_sequencers(w, s) == want
+    w = types.SimpleNamespace(client=Client({0x0}), ip_name="GPIO", SEQ_STATUS=0x0C, SEQ_BUSY=1)
+    assert uart_ui.UartWindow.running_sequencers(w, s) == []
+
+
 def test_uart_selftest_program_fits_and_runs_on_the_rtl():
     """examples/selftest/uart_selftest.s: fits the sequencer's 512-word I-mem; on the RTL it passes with two
     UARTs and with two 2-wire transceivers on one bus in both directions, and reports a broken line

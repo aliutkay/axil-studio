@@ -11,6 +11,14 @@ Geliştirme aşamaları: **early-alpha → alpha → beta → release**. AXIL St
 - Her sürüm için bu dosyaya bir bölüm eklenir ve `early-alpha-<hub sürümü>` etiketi atılır.
 - early-alpha boyunca eski dosya biçimleriyle geriye dönük uyumluluk yoktur; alpha'dan itibaren sağlanır.
 
+## early-alpha 0.1.92 — UART doğrulaması çalışan sıralayıcıyı sorar
+
+- **UART arayüzü → Validation:** UART bir komut sıralayıcının altındaysa ve sıralayıcı program
+  çalıştırıyorsa doğrulama başlamadan uyarır. Program çalışırken sıralayıcı PC'nin yazmalarını
+  reddettiği için doğrulama "hexbus hatası" ile düşüyordu. Seçenekler: *Durdur ve doğrula*
+  (en üstteki sıralayıcıdan başlayarak durdurur, rapora yazar), *Yine de doğrula*, *İptal*.
+- 0.1.91 günlüğündeki kaynak sayısı düzeltildi (21).
+
 ## early-alpha 0.1.91 — Reset standardı: Altera ve Microchip aile kapsamı
 
 - `docs/RESET_STANDARD.md` artık Altera (Intel) ve Microchip (Microsemi, Actel, Atmel) markalarının
@@ -19,7 +27,7 @@ Geliştirme aşamaları: **early-alpha → alpha → beta → release**. AXIL St
 - Yeni kurallar: RST-22 (Hyperflex ailelerinde yüksek hızlı bloklar senkron reset; Stratix 10,
   Agilex 3 / 5 / 7 / 9) ve RST-23 (ürün terimli CPLD / SPLD'de reset kaynağı seçimi).
 - Reset Release IP bütün SDM ailelerinde (Agilex 3 / 5 dahil) zorunlu olarak yazıldı.
-- Kaynaklara 22 yeni üretici dokümanı eklendi (LAB kontrol sinyalleri, Agilex 3 / 5, PolarFire Core,
+- Kaynaklara 21 yeni üretici dokümanı eklendi (LAB kontrol sinyalleri, Agilex 3 / 5, PolarFire Core,
   AC380, RTAX, ATF15xx, ATF22V10).
 
 ## early-alpha 0.1.90 — Reset standardı yeniden yazıldı

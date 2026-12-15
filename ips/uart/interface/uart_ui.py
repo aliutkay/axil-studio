@@ -1699,6 +1699,9 @@ class UartWindow(QWidget):
             return QMessageBox.critical(self, tr("Validation"), "pyserial is not installed (pip install pyserial)")
         if self.client.port and self.client.port in used:
             return QMessageBox.warning(self, tr("Validation"), tr("The line adapter cannot be the Debug Bridge's own port."))
+        stopped = self._check_sequencers(s)
+        if stopped is None:
+            return
         self._save_settings(clk_mhz=self.clk.value(), validation=s.to_dict())
         self.stop_rx()
         self.results.setRowCount(0)
@@ -1706,6 +1709,9 @@ class UartWindow(QWidget):
         self.v_save.setEnabled(False)
         self.cancel.clear()
         self.report = V.Report(on_row=self._row.emit, on_log=self._vlog.emit, cancel=self.cancel)
+        for name in stopped:
+            self.report.add("INFO", "Sequencer stopped", f"{name}: its program was stopped for the validation "
+                            "(start it again from the Debug Bridge)")
         self._settings_run = s
         self.validating = True
         self._update_controls()
@@ -1736,6 +1742,69 @@ class UartWindow(QWidget):
                     pass
 
         threading.Thread(target=lambda: self._run_thread(job), daemon=True).start()
+
+    SEQ_CTRL, SEQ_STATUS, SEQ_STOP, SEQ_BUSY = 0x08, 0x0C, 0x2, 0x1
+
+    def running_sequencers(self, s):
+        """Command sequencers above the UART(s) under test that run a program now, from the top
+        down: [(name, base)]. While a program runs the sequencer refuses the PC's writes to the
+        blocks under it (SLVERR, unless CTRL.PT_WR_RUN) and the program may use the UART itself."""
+        try:
+            entries = {e["name"]: e for e in self.client.address_map()}
+        except AxilError:
+            return []                       # older AXIL Studio, or not a project
+        names = [self.ip_name] + ([s.pair["b"]] if s.pair else [])
+        chain = []
+        for name in names:
+            up, seen = entries.get(name, {}).get("parent", ""), set()
+            path = []
+            while up and up not in seen:
+                seen.add(up)
+                e = entries.get(up)
+                if e is None:
+                    break
+                if e.get("kind") == "cmd_seq":
+                    path.append((up, int(e["base"])))
+                up = e.get("parent", "")
+            chain += [p for p in reversed(path) if p not in chain]
+        busy = []
+        for name, base in chain:
+            try:
+                if self.client.read(addr=base + self.SEQ_STATUS, quiet=True) & self.SEQ_BUSY:
+                    busy.append((name, base))
+            except AxilError:
+                pass
+        return busy
+
+    def _check_sequencers(self, s):
+        """Ask before a run under a running sequencer. Returns the names stopped ([] when none),
+        or None when the user cancelled."""
+        busy = self.running_sequencers(s)
+        if not busy:
+            return []
+        names = ", ".join(n for n, _ in busy)
+        box = QMessageBox(QMessageBox.Icon.Warning, tr("Validation"),
+                          tr("A command sequencer above this UART is running a program: {0}.\n\n"
+                             "While it runs it refuses the PC's writes to the UART (the run fails with a "
+                             "hexbus error), and its program may use the UART itself.\n\n"
+                             "Stop it for the validation?").format(names), parent=self)
+        stop = box.addButton(tr("Stop and validate"), QMessageBox.ButtonRole.AcceptRole)
+        anyway = box.addButton(tr("Validate anyway"), QMessageBox.ButtonRole.DestructiveRole)
+        box.addButton(tr("Cancel"), QMessageBox.ButtonRole.RejectRole)
+        box.setDefaultButton(stop)
+        box.exec()
+        if box.clickedButton() is anyway:
+            return []
+        if box.clickedButton() is not stop:
+            return None
+        for name, base in busy:             # the top first: it cannot start the ones below again
+            try:
+                ctrl = self.client.read(addr=base + self.SEQ_CTRL, quiet=True)
+                self.client.write(addr=base + self.SEQ_CTRL, value=(ctrl & 0xF0) | self.SEQ_STOP, quiet=True)
+            except AxilError as exc:
+                QMessageBox.warning(self, tr("Validation"), tr("Could not stop {0}: {1}").format(name, exc))
+                return None
+        return [n for n, _ in busy]
 
     def _run_thread(self, job):
         # the validation runs on its own thread: the window keeps answering AXIL Studio's events
