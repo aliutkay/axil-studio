@@ -11,6 +11,19 @@ Geliştirme aşamaları: **early-alpha → alpha → beta → release**. AXIL St
 - Her sürüm için bu dosyaya bir bölüm eklenir ve `early-alpha-<hub sürümü>` etiketi atılır.
 - early-alpha boyunca eski dosya biçimleriyle geriye dönük uyumluluk yoktur; alpha'dan itibaren sağlanır.
 
+## early-alpha 0.1.90 — Reset standardı yeniden yazıldı
+- `docs/RESET_STANDARD.md` (main'den alındı) proje bağımsız, yapay zeka ajanlarının uygulayacağı
+  bir standart olarak yeniden yazıldı:
+  - Birincil hedef Intel / Altera ve Microchip.
+  - Kimlikli kurallar (`RST-01` … `RST-21`), her biri ZORUNLU / YASAK / ÖNERİLİR olarak işaretli.
+  - Her kuralın gerekçesi üreticinin çevrimiçi dokümanına bağlantıyla veriliyor: Intel Design
+    Recommendations ve Design Assistant kuralları, Microchip PolarFire reset kılavuzu ve
+    CORERESET_PF / CoreResetP, AMD UG949 / WP272, Arm AXI, Cummings SNUG 2003, NASA rehberi.
+  - Ayrıca: aileye özgü notlar (Hyperflex, RTG4, AMD, Lattice, ürün terimli CPLD), istisna kuralı,
+    denetim listesi.
+- Kod örnekleri ve projeye özgü geçiş planı çıkarıldı. Doğrulanamayan iddialar kaldırıldı ya da
+  düzeltildi.
+
 ## early-alpha 0.1.89 — VHDL eşdeğerlik taraması
 - `python3 ips/uart/vhdl/equiv.py --sweep`: `axiluart_phy` için generator'ın sunduğu her FIFO
   derinliği (LGFLEN 2–10) ile her HAS_TX / HAS_RX / HAS_DE / HAS_RE / HAS_FLOW kombinasyonu,
