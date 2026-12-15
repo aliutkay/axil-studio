@@ -3,6 +3,7 @@
 
     python3 ips/uart/vhdl/equiv.py              # every module, every parameter set
     python3 ips/uart/vhdl/equiv.py txuart_v2    # one module
+    python3 ips/uart/vhdl/equiv.py --sweep      # axiluart_phy with every FIFO depth x pin set (288)
 
 For each module and parameter set, Yosys reads the Verilog original (gold) and the VHDL
 translation through GHDL (gate) with the same parameter values, and:
@@ -119,15 +120,21 @@ def _read_gate(top, mod, params):
     return f"ghdl --std=93c {_generics(params)} {' '.join(mod['vhdl'])} -e {top}"
 
 
-def _yosys(script, work):
+def _yosys(script, work, tries=4):
+    """Run a Yosys script. GHDL 4.1 now and then stops with an internal error ("GHDL Bug occurred",
+    CONSTRAINT_ERROR in elab-vhdl_annotations) on the big FIFOs and works when run again: such a
+    run is repeated. It cannot make a proof pass: a netlist GHDL got wrong would not be equivalent."""
     path = os.path.join(work, "run.ys")
     with open(path, "w") as fh:
         fh.write(script)
-    r = subprocess.run(["yosys", "-m", "ghdl", "-q", "-l", os.path.join(work, "log.txt"), "-s", path],
-                       capture_output=True, text=True)
-    with open(os.path.join(work, "log.txt")) as fh:
-        log = fh.read()
-    return r.returncode == 0, log + r.stderr
+    for _ in range(tries):
+        r = subprocess.run(["yosys", "-m", "ghdl", "-q", "-l", os.path.join(work, "log.txt"), "-s", path],
+                           capture_output=True, text=True)
+        with open(os.path.join(work, "log.txt")) as fh:
+            log = fh.read() + r.stderr
+        if r.returncode == 0 or "GHDL Bug occurred" not in log:
+            break
+    return r.returncode == 0, log
 
 
 def _inits(path, top):
@@ -178,24 +185,11 @@ def check(top, params, synth=True):
         gj, hj = os.path.join(work, "gold.json"), os.path.join(work, "gate.json")
         gr, hr = os.path.join(work, "gold.il"), os.path.join(work, "gate.il")
         # pass 1: both designs as flat netlists (memories as flip-flops)
-        ok, log = _yosys(f"""
-{_read_gold(top, mod, params)}
-prep -top {top} -flatten
-memory_map
-opt_clean
-write_json {gj}
-write_rtlil {gr}
-design -reset
-{_read_gate(top, mod, params)}
-prep -top {top} -flatten
-memory_map
-opt_clean
-write_json {hj}
-write_rtlil {hr}
-""", work)
-        res = dict(ok=False, proven=0, unproven=-1, inits=[], gold={}, gate={}, log=log)
-        if not ok:
-            return res
+        for read, js, il in ((_read_gold(top, mod, params), gj, gr), (_read_gate(top, mod, params), hj, hr)):
+            ok, log = _yosys(f"{read}\nprep -top {top} -flatten\nmemory_map\nopt_clean\n"
+                             f"write_json {js}\nwrite_rtlil {il}\n", work)
+            if not ok:
+                return dict(ok=False, proven=0, unproven=-1, inits=[], gold={}, gate={}, log=log)
         # GHDL writes every VHDL name in lower case: give the VHDL wires the Verilog spelling
         gold_names = {n.lower(): n for n in _names(gj, top)}
         renames = [(n, gold_names[n.lower()]) for n in _names(hj, top)
@@ -251,5 +245,85 @@ def main(tops=None):
     return 1 if failed else 0
 
 
+# Full sweep of axiluart_phy: every LGFLEN the generator offers (FIFO 4 .. 1024) times every
+# HAS_TX / HAS_RX / HAS_DE / HAS_RE / HAS_FLOW combination. The 31/32-bit reset values cannot all
+# be enumerated; each set gets its own: the generator's line presets for DEF_CTRL, generator-style
+# INITIAL_SETUP words (data bits, parity, stop bits, flow bit 30, divider) and seeded random values,
+# so that every bit of the three words is 0 in some sets and 1 in others.
+PRESETS = (0xC0, 0xC1, 0xC2, 0xC6, 0xCE)
+
+
+def sweep_sets(seed=1):
+    import random
+    rnd = random.Random(seed)
+    out = []
+    for lg in range(2, 11):
+        for k in range(32):
+            tx, rx, de, re_, fl = ((k >> b) & 1 for b in range(5))
+            n = len(out)
+            if n % 3 == 0:          # as the generator writes them
+                setup = (rnd.randrange(2, 1 << 24) | rnd.randrange(4) << 28 | rnd.randrange(2) << 27
+                         | rnd.randrange(8) << 24 | (not fl) << 30)
+                ctrl = PRESETS[n % 5] & ~(0 if tx else 0x40) & ~(0 if rx else 0x80)
+                timing = rnd.randrange(1 << 16) << 16 | rnd.randrange(1 << 16)
+            else:                   # any value
+                setup, ctrl, timing = rnd.getrandbits(31), rnd.getrandbits(32), rnd.getrandbits(32)
+            out.append({"INITIAL_SETUP": U(setup, 31), "LGFLEN": N(lg), "HAS_TX": B(tx), "HAS_RX": B(rx),
+                        "HAS_DE": B(de), "HAS_RE": B(re_), "HAS_FLOW": B(fl), "DEF_CTRL": U(ctrl, 32),
+                        "DEF_TIMING": U(timing, 32)})
+    return out
+
+
+def _sweep_one(params):
+    r = check("axiluart_phy", params)
+    return params, r
+
+
+def sweep(jobs=None, log=None):
+    from multiprocessing import Pool
+    sets = sweep_sets()
+    failed, differ, worst = [], [], 0.0
+    out = open(log, "w") if log else None
+
+    def results():
+        crashed = []                # Yosys stopped (out of memory with several big FIFOs at once)
+        with Pool(jobs or os.cpu_count()) as pool:
+            for params, r in pool.imap_unordered(_sweep_one, sets):
+                if r["unproven"] < 0:
+                    crashed.append(params)
+                else:
+                    yield params, r
+        for params in crashed:      # again, one at a time
+            yield _sweep_one(params)
+
+    for n, (params, r) in enumerate(results(), 1):
+        label = " ".join(f"{k}={v[0]:#x}" if k in ("INITIAL_SETUP", "DEF_CTRL", "DEF_TIMING") else f"{k}={v[0]}"
+                         for k, v in params.items())
+        v, h = r["gold"] or {}, r["gate"] or {}
+        same = all(v.get(k, 0) == h.get(k, 0) for k in ("FF", "CARRY4", "RAM32M", "RAM64M"))
+        d = (h.get("LUT", 0) - v.get("LUT", 0)) / max(v.get("LUT", 1), 1) * 100
+        worst = max(worst, d)
+        line = (f"[{n}/{len(sets)}] {'PROVEN' if r['ok'] else 'FAILED'} {r['proven']}/{r['unproven']} "
+                f"LUT {v.get('LUT')}->{h.get('LUT')} ({d:+.1f}%) FF {v.get('FF')}->{h.get('FF')}"
+                f"{'' if same else ' RESOURCES DIFFER'} | {label}")
+        print(line, flush=True)
+        if out:
+            out.write(line + "\n")
+            out.flush()
+        if not r["ok"]:
+            failed.append(label)
+        elif not same:              # proven equal: the synthesis merged flip-flops in one and not the other
+            differ.append(label)
+    print(f"sweep: {len(sets) - len(failed)}/{len(sets)} proven, worst LUT difference {worst:+.1f}%, "
+          f"FF / CARRY / LUTRAM counts differ in {len(differ)}")
+    for f in differ:
+        print("RESOURCES DIFFER:", f)
+    for f in failed:
+        print("FAILED:", f)
+    return 1 if failed else 0
+
+
 if __name__ == "__main__":
+    if sys.argv[1:2] == ["--sweep"]:
+        sys.exit(sweep(log=sys.argv[2] if len(sys.argv) > 2 else None))
     sys.exit(main(sys.argv[1:] or None))

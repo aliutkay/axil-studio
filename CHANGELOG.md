@@ -11,6 +11,16 @@ Geliştirme aşamaları: **early-alpha → alpha → beta → release**. AXIL St
 - Her sürüm için bu dosyaya bir bölüm eklenir ve `early-alpha-<hub sürümü>` etiketi atılır.
 - early-alpha boyunca eski dosya biçimleriyle geriye dönük uyumluluk yoktur; alpha'dan itibaren sağlanır.
 
+## early-alpha 0.1.89 — VHDL eşdeğerlik taraması
+- `python3 ips/uart/vhdl/equiv.py --sweep`: `axiluart_phy` için generator'ın sunduğu her FIFO
+  derinliği (LGFLEN 2–10) ile her HAS_TX / HAS_RX / HAS_DE / HAS_RE / HAS_FLOW kombinasyonu,
+  toplam 288 set.
+  - 31/32 bitlik reset değerleri (INITIAL_SETUP, DEF_CTRL, DEF_TIMING) her sette farklı: kimi
+    generator'ın yazdığı gibi, kimi rastgele. Böylece her bit bazı setlerde 0, bazılarında 1.
+  - Davranış ispatı başarısızlık sayılıyor. FF / CARRY / LUTRAM sayısı farkları ayrıca listeleniyor.
+- `equiv.py`: GHDL 4.1 büyük FIFO'larda ara sıra kendi iç hatasıyla duruyor ("GHDL Bug occurred");
+  böyle bir çalıştırma tekrarlanıyor. Verilog ve VHDL ayrı Yosys süreçlerinde okunuyor.
+
 ## early-alpha 0.1.88 — uart IP'si VHDL-93'te
 - `ips/uart/vhdl/`: UART'ın bütün Verilog'u elle VHDL-93'e çevrildi. Dosyalar:
   `skidbuffer`, `ufifo`, `rxuart`, `txuart_v2`, `axiluart_v2`, `uart_phy_adapter`, `axiluart_phy`.
