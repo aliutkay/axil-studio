@@ -11,6 +11,23 @@ Geliştirme aşamaları: **early-alpha → alpha → beta → release**. AXIL St
 - Her sürüm için bu dosyaya bir bölüm eklenir ve `early-alpha-<hub sürümü>` etiketi atılır.
 - early-alpha boyunca eski dosya biçimleriyle geriye dönük uyumluluk yoktur; alpha'dan itibaren sağlanır.
 
+## early-alpha 0.1.96 — Reset standardı: dış gözden geçirme düzeltmeleri
+
+- Microchip SLE: `ALn` etkinken çıkış `ADn`'nin tersine gider (`Q = !ADn`); önceki metin polariteyi
+  ters veriyordu.
+- Stratix 10 Hyper-Register'ları 0 ya da 1 açılabilir (Agilex'te 1); tablo ve karşılaştırma
+  düzeltildi.
+- Intel bellek bloklarında clear yalnızca blok çıkışına etki eder; Stratix 10 / Agilex M20K ve
+  MLAB'de yalnızca çıkış latch'i ve çıkış register'ı (önceki metin "giriş / çıkış" diyordu).
+- RST-04 netleştirildi: köprü girişindeki kapıya yalnızca statik hard reset kaynakları girer;
+  çıkıştan sonra mantık yasağı ile giriş kapısı ayrı ayrı gerekçelendirildi.
+- SmartFusion2 / IGLOO2: `CoreResetP` MSS / MDDR / FDDR / SERDES kullanılıyorsa zorunlu; yalnızca
+  fabric kullanan tasarımda `POWER_ON_RESET_N` + PLL kilidi köprüye bağlanır (standart seçimi).
+- RTG4: `RGRESET`'in üçlenmiş girişi ve AN4829 (eski AC463) eklendi.
+- 2045 ömür uzatmasında entegre HBM2E'li Agilex 7 istisnası eklendi.
+- Yeni kural RST-24: köprü flip-flop'ları sentezde korunur (`preserve` / `syn_preserve` /
+  `ASYNC_REG`) ve Quartus'ta `SYNCHRONIZER_IDENTIFICATION` ile senkronlayıcı olarak tanıtılır.
+
 ## early-alpha 0.1.95 — Değişiklik günlüğü düzeltmesi
 
 - 0.1.94 günlüğündeki "`.sby` satır içi yorumu hata verir" iddiası kaldırıldı: SymbiYosys
