@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Run uart_selftest.s on cmd_seq + two real axiluart_phy blocks (Icarus Verilog) and check its result.
 
-    python3 ips/axiluart_phy/examples/selftest/sim/run_selftest.py
+    python3 ips/uart/examples/selftest/sim/run_selftest.py
 
 The program's own .equ values are kept except the clock / baud rates (two fast rates so that the
 simulation stays short: divisors 16 and 23 at 50 MHz) and the bytes per format. Six wirings:

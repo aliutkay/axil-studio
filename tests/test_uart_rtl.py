@@ -1,4 +1,4 @@
-"""axiluart_phy RTL checks (IP package ips/axiluart_phy: RTL and patches in hdl/, testbenches in
+"""axiluart_phy RTL checks (IP package ips/uart: RTL and patches in hdl/, testbenches in
 tests/tb; wbuart32 from hdl/v2005)."""
 
 import os
@@ -10,7 +10,7 @@ import pytest
 from tests.conftest import needs_iverilog
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-PKG = os.path.join(ROOT, "ips", "axiluart_phy")
+PKG = os.path.join(ROOT, "ips", "uart")
 RTL = os.path.join(PKG, "hdl")
 TB = os.path.join(PKG, "tests", "tb")
 

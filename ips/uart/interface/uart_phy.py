@@ -1,16 +1,16 @@
 """axiluart_phy: register layout, line formats, line presets and terminal helpers.
 
-axiluart_phy (ips/axiluart_phy/hdl) is the ZipCPU axiluart (patched as axiluart_v2) with a line
+axiluart_phy (ips/uart/hdl) is the ZipCPU axiluart (patched as axiluart_v2) with a line
 interface adapter: DE / /RE sequencing for RS-422 / RS-485 transceivers, half duplex, echo,
 polarity and TX / RX enable. This module holds everything the UART interface and the hardware
 validation need that does not touch Qt or a serial port. The register map itself comes from
-AXIL Studio (the IP's register map, ips/axiluart_phy/axiluart_phy.axlib.json).
+AXIL Studio (the IP's register map, ips/uart/uart.axlib.json).
 """
 
 import math
 import re
 
-PANEL_ID = "axiluart_phy"
+PANEL_ID = "uart"
 
 # ---------------------------------------------------------------- register offsets
 SETUP, FIFO, RXREG, TXREG = 0x00, 0x04, 0x08, 0x0C

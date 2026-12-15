@@ -1,12 +1,15 @@
-# axiluart_phy — AXI4-Lite UART with a configurable line interface
+# uart (axiluart_phy) — AXI4-Lite UART with a configurable line interface
+
+In AXIL Studio the IP is called `uart` (package `ips/uart`); its Verilog top module stays
+`axiluart_phy`. Projects saved with the old IP name `axiluart_phy` open with the new one.
 
 ZipCPU `axiluart` (patched as `axiluart_v2`) behind a line interface adapter: DE / /RE sequencing
 for RS-422 / RS-485 transceivers, half duplex, echo, polarity and TX / RX enable.
 
-This folder is an AXIL Studio **IP package** (`ips/axiluart_phy`, see `ips/README.md`): the library
-`axiluart_phy.axlib.json`, the RTL in `hdl/`, the HDL generator in `generator/`, the interface in
+This folder is an AXIL Studio **IP package** (`ips/uart`, see `ips/README.md`): the library
+`uart.axlib.json`, the RTL in `hdl/`, the HDL generator in `generator/`, the interface in
 `interface/`, testbenches in `tests/tb`, example project and line presets in `examples/`. Its register map
-names the **UART interface** (`"panel": "axiluart_phy"`, the application in `interface/`):
+names the **UART interface** (`"panel": "uart"`, the application in `interface/`):
 select the IP in the UART-to-AXI Debug Bridge and open it for line settings, a terminal and hardware
 validation.
 
@@ -77,7 +80,7 @@ only with HALF. The value read after reset can therefore always be written back 
 
 ## Simulation
 ```
-# in ips/axiluart_phy; V = <AXIL Studio>/hdl/v2005
+# in ips/uart; V = <AXIL Studio>/hdl/v2005
 iverilog -g2012 -o sim tests/tb/tb_axiluart_phy.v hdl/{axiluart_phy,axiluart_v2,txuart_v2,uart_phy_adapter}.v \
     $V/wbuart32/{rxuart,ufifo}.v $V/common/skidbuffer.v
 vvp sim

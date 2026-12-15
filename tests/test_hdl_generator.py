@@ -13,7 +13,7 @@ from axil_studio.core.model import Project
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 RS485 = os.path.join(ROOT, "examples", "cmd_seq_rs485", "rs485_terminal.axproj.json")
 V = os.path.join(ROOT, "hdl", "v2005")
-UP = os.path.join(ROOT, "ips", "axiluart_phy", "hdl")
+UP = os.path.join(ROOT, "ips", "uart", "hdl")
 GP = os.path.join(ROOT, "ips", "axilgpio", "hdl")
 IVERILOG = shutil.which("iverilog")
 
@@ -30,27 +30,27 @@ def _req(name, gid, settings):
 
 def test_discovery():
     gens = _gens()
-    assert {"axiluart_phy", "hexbus_axil_top", "axilgpio"} <= set(gens)
+    assert {"uart", "hexbus_axil_top", "axilgpio"} <= set(gens)
     for g in gens.values():
         assert os.path.isfile(g.source), g.source
 
 
 def test_uart_values():
-    g = _gens()["axiluart_phy"]
-    r = GN.run_batch(g, _req("U", "axiluart_phy", {}))
+    g = _gens()["uart"]
+    r = GN.run_batch(g, _req("U", "uart", {}))
     # the defaults give the reset values of the hardware (library SETUP reset, DEF_TIMING default)
     assert r["params"]["INITIAL_SETUP"] == "31'h400001B2" and r["params"]["DEF_TIMING"] == "32'h00000000"
-    r = GN.run_batch(g, _req("U", "axiluart_phy", {"clock_mhz": 50, "baud": 9600, "parity": "even",
+    r = GN.run_batch(g, _req("U", "uart", {"clock_mhz": 50, "baud": 9600, "parity": "even",
                                                    "stop_bits": 2, "line": "rs485_2w"}))
     assert r["params"]["INITIAL_SETUP"] == "31'h4D001458"          # div 5208, PAR_EN, even, 2 stop, no flow
     assert r["params"]["DEF_CTRL"] == "32'h000000C6" and r["params"]["DEF_TIMING"] == "32'h00FA0032"
-    r = GN.run_batch(g, _req("U", "axiluart_phy", {"data_bits": 7, "parity": "mark", "flow": True}))
+    r = GN.run_batch(g, _req("U", "uart", {"data_bits": 7, "parity": "mark", "flow": True}))
     setup = int(r["params"]["INITIAL_SETUP"].split("h")[1], 16)
     assert setup >> 28 & 3 == 1 and setup >> 24 & 7 == 0b111 and not setup >> 30 & 1
     with pytest.raises(GN.GeneratorError):
-        GN.run_batch(g, _req("U", "axiluart_phy", {"clock_mhz": 1, "baud": 1_000_000}))
+        GN.run_batch(g, _req("U", "uart", {"clock_mhz": 1, "baud": 1_000_000}))
     with pytest.raises(GN.GeneratorError):
-        GN.run_batch(g, _req("U", "axiluart_phy", {"line": "rs485_2w", "has_de": False}))
+        GN.run_batch(g, _req("U", "uart", {"line": "rs485_2w", "has_de": False}))
 
 
 def test_hexbus_and_gpio_values():
@@ -67,13 +67,13 @@ def test_hexbus_and_gpio_values():
 def test_blocks_compile(tmp_path):
     gens = _gens()
     files = {
-        "axiluart_phy": [f"{UP}/{f}.v" for f in ("axiluart_phy", "axiluart_v2", "txuart_v2", "uart_phy_adapter")]
+        "uart": [f"{UP}/{f}.v" for f in ("axiluart_phy", "axiluart_v2", "txuart_v2", "uart_phy_adapter")]
         + [f"{V}/wbuart32/rxuart.v", f"{V}/wbuart32/ufifo.v", f"{V}/common/skidbuffer.v"],
         "axilgpio": [f"{GP}/axilgpio.v", f"{V}/common/skidbuffer.v"],
         "hexbus_axil_top": [f"{V}/hexbus/{f}" for f in os.listdir(f"{V}/hexbus") if f.startswith(("hexbus_axil_top.", "hb"))]
         + [f"{V}/wbuart32/rxuartlite.v", f"{V}/wbuart32/txuartlite.v"],
     }
-    for name, gid, st in (("UART1", "axiluart_phy", {"baud": 9600, "fifo": 64}),
+    for name, gid, st in (("UART1", "uart", {"baud": 9600, "fifo": 64}),
                           ("LEDS", "axilgpio", {"outputs": 4, "inputs": 2}),
                           ("DBG", "hexbus_axil_top", {"clock_mhz": 100})):
         r = GN.run_batch(gens[gid], _req(name, gid, st))
@@ -88,10 +88,10 @@ def test_blocks_compile(tmp_path):
 
 @pytest.mark.skipif(not shutil.which("yosys"), reason="needs Yosys")
 def test_uart_defaults_equal_the_ready_block(tmp_path):
-    """The UART generator with its defaults gives the same logic as ips/axiluart_phy/hdl/axiluart_phy_pk.v
+    """The UART generator with its defaults gives the same logic as ips/uart/hdl/axiluart_phy_pk.v
     except for the documented reset values (it writes DEF_CTRL / DEF_TIMING of a TTL line)."""
-    g = _gens()["axiluart_phy"]
-    r = GN.run_batch(g, _req("U", "axiluart_phy", {"line": "rs485_4w"}))
+    g = _gens()["uart"]
+    r = GN.run_batch(g, _req("U", "uart", {"line": "rs485_4w"}))
     assert r["params"]["DEF_CTRL"] == "32'h000000C2" and r["params"]["DEF_TIMING"] == "32'h00FA0032"
     p = GN.write_block(g, "axiluart_phy", r["params"], str(tmp_path))
     cores = " ".join(f"{UP}/{f}.v" for f in ("axiluart_phy", "axiluart_v2", "txuart_v2", "uart_phy_adapter")) \
@@ -108,10 +108,10 @@ def test_uart_defaults_equal_the_ready_block(tmp_path):
 
 def test_rows_store_and_generate_all(tmp_path):
     p = Project.load(RS485)
-    assert GN.rows(p) == [("GPIO", "axilgpio", "instance"), ("UART1", "axiluart_phy", "instance"),
-                          ("UART2", "axiluart_phy", "instance"), ("hexbus", "hexbus_axil_top", "master")]
+    assert GN.rows(p) == [("GPIO", "axilgpio", "instance"), ("UART1", "uart", "instance"),
+                          ("UART2", "uart", "instance"), ("hexbus", "hexbus_axil_top", "master")]
     GN.blocks(p)["DBG"] = {"generator": "hexbus_axil_top", "settings": {"clock_mhz": 50}, "free": True}
-    GN.blocks(p)["UART1"] = {"generator": "axiluart_phy", "settings": {"line": "rs485_4w", "baud": 57600}}
+    GN.blocks(p)["UART1"] = {"generator": "uart", "settings": {"line": "rs485_4w", "baud": 57600}}
     paths, errors = GN.generate_all(p, _gens(), str(tmp_path))
     assert not errors and sorted(os.path.basename(x) for x in paths) == ["dbg_pk.v", "gpio_pk.v", "hexbus_pk.v", "uart1_pk.v",
                                                                                     "uart2_pk.v"]
@@ -166,15 +166,15 @@ def test_tool_page(qapp, no_dialogs, monkeypatch, tmp_path):
     assert page.export_sel_btn.text().endswith("(1)")
     res = page.export_selected()
     assert res is not None
-    assert (tmp_path / "ip" / "axiluart_phy" / "uart2_pk.v").exists()
+    assert (tmp_path / "ip" / "uart" / "uart2_pk.v").exists()
     assert (tmp_path / "ip" / "common" / "skidbuffer.v").exists()
-    assert not (tmp_path / "ip" / "axiluart_phy" / "uart1_pk.v").exists() and not (tmp_path / "ip" / "DBG").exists()
-    assert "230400" in (tmp_path / "ip" / "axiluart_phy" / "uart2_pk.v").read_text()
+    assert not (tmp_path / "ip" / "uart" / "uart1_pk.v").exists() and not (tmp_path / "ip" / "DBG").exists()
+    assert "230400" in (tmp_path / "ip" / "uart" / "uart2_pk.v").read_text()
     # then everything
     res = page.export_all()
     assert res is not None and not res["kept"]
     assert (tmp_path / "ip" / "DBG" / "dbg_pk.v").exists() and (tmp_path / "ip" / "hexbus" / "hexbus_pk.v").exists()
-    assert (tmp_path / "ip" / "common" / "rxuartlite.v").exists()       # UART PHY + hexbus: one copy
+    assert (tmp_path / "ip" / "common" / "rxuartlite.v").exists()       # UART + hexbus: one copy
     listed = (tmp_path / "files.f").read_text().split()
     assert listed[0] == "ip/common/skidbuffer.v" and "ip/DBG/dbg_pk.v" in listed
     # a selected export later keeps the other files and their place in files.f
@@ -224,11 +224,11 @@ def test_shown_settings():
     """Every generator reports its settings with labels and units (enabled fields only): the System
     Builder shows them on the instance's card."""
     gens = _gens()
-    r = GN.run_batch(gens["axiluart_phy"], _req("U", "axiluart_phy", {"baud": 9600}))
+    r = GN.run_batch(gens["uart"], _req("U", "uart", {"baud": 9600}))
     shown = dict(r["shown"])
     assert shown["Baud rate"] == "9600 baud" and shown["RTS / CTS flow control"] == "✗"
     assert not any("DE on" in k for k in shown)           # RS-485 timing only on an RS-485 line
-    r = GN.run_batch(gens["axiluart_phy"], _req("U", "axiluart_phy", {"line": "rs485_2w"}))
+    r = GN.run_batch(gens["uart"], _req("U", "uart", {"line": "rs485_2w"}))
     assert any("DE on" in k for k, _ in r["shown"])
     r = GN.run_batch(gens["hexbus_axil_top"], _req("H", "hexbus_axil_top", {}))
     assert ["AXI address width", "32 bit"] in r["shown"]

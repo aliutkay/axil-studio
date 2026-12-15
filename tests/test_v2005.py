@@ -15,7 +15,7 @@ sys.path.insert(0, V)
 import no_localparam  # noqa: E402
 
 GP = os.path.join(ROOT, "ips", "axilgpio", "hdl")          # IP packages that come with AXIL Studio
-UP = os.path.join(ROOT, "ips", "axiluart_phy", "hdl")
+UP = os.path.join(ROOT, "ips", "uart", "hdl")
 RTL = sorted(p for d in (V, GP, UP) for p in glob.glob(os.path.join(d, "**", "*.v"), recursive=True)
              if not os.path.basename(p).startswith("tb_"))
 IVERILOG = shutil.which("iverilog") and shutil.which("vvp")

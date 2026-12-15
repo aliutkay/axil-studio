@@ -63,9 +63,9 @@ def build(work, bit=16, wire2=False):
         opts += [f'-Ptb_loopback.P{key}="{hexf}"', f"-Ptb_loopback.N{key}={len(prog)}"]
     v = os.path.join(ROOT, "hdl", "v2005")
     ips = os.path.join(ROOT, "ips")      # the IP packages that come with AXIL Studio
-    uart_pk = os.path.join(ips, "axiluart_phy", "hdl", "axiluart_phy_pk.v")
+    uart_pk = os.path.join(ips, "uart", "hdl", "axiluart_phy_pk.v")
     if bit != 434:
-        _, text = axilpack.pack_file(os.path.join(ips, "axiluart_phy", "hdl", "axiluart_phy.v"),
+        _, text = axilpack.pack_file(os.path.join(ips, "uart", "hdl", "axiluart_phy.v"),
                                      values={"INITIAL_SETUP": f"31'd{bit}"})
         uart_pk = os.path.join(work, "axiluart_phy_pk.v")
         open(uart_pk, "w").write(text)
@@ -75,8 +75,8 @@ def build(work, bit=16, wire2=False):
     rtl += [os.path.join(v, "interconnect", "axilxbar.v"), os.path.join(v, "interconnect", "addrdecode.v"),
             os.path.join(v, "common", "skidbuffer.v"), os.path.join(ips, "axilgpio", "hdl", "axilgpio_pk.v"),
             os.path.join(ips, "axilgpio", "hdl", "axilgpio.v"), uart_pk,
-            os.path.join(ips, "axiluart_phy", "hdl", "axiluart_phy.v"), os.path.join(ips, "axiluart_phy", "hdl", "axiluart_v2.v"),
-            os.path.join(ips, "axiluart_phy", "hdl", "txuart_v2.v"), os.path.join(ips, "axiluart_phy", "hdl", "uart_phy_adapter.v"),
+            os.path.join(ips, "uart", "hdl", "axiluart_phy.v"), os.path.join(ips, "uart", "hdl", "axiluart_v2.v"),
+            os.path.join(ips, "uart", "hdl", "txuart_v2.v"), os.path.join(ips, "uart", "hdl", "uart_phy_adapter.v"),
             os.path.join(v, "wbuart32", "rxuart.v"), os.path.join(v, "wbuart32", "ufifo.v")]
     return srcs + rtl, opts
 

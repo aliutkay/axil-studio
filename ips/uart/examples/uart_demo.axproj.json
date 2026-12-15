@@ -1,10 +1,10 @@
 {
   "format": "axil-uart-project",
   "version": 2,
-  "name": "UART PHY demo",
+  "name": "UART demo",
   "ips": [
     {
-      "name": "axiluart_phy",
+      "name": "uart",
       "desc": "AXI4-Lite UART (ZipCPU axiluart_v2) with a configurable line interface: RS-232, RS-422, RS-485 2/4-wire, half duplex, echo, polarity.",
       "sources": [
         "@studio/hdl/v2005/common/skidbuffer.v",
@@ -12,10 +12,10 @@
         "@studio/hdl/v2005/wbuart32/rxuartlite.v",
         "@studio/hdl/v2005/wbuart32/txuartlite.v",
         "@studio/hdl/v2005/wbuart32/rxuart.v",
-        "@studio/ips/axiluart_phy/hdl/txuart_v2.v",
-        "@studio/ips/axiluart_phy/hdl/axiluart_v2.v",
-        "@studio/ips/axiluart_phy/hdl/uart_phy_adapter.v",
-        "@studio/ips/axiluart_phy/hdl/axiluart_phy.v"
+        "@studio/ips/uart/hdl/txuart_v2.v",
+        "@studio/ips/uart/hdl/axiluart_v2.v",
+        "@studio/ips/uart/hdl/uart_phy_adapter.v",
+        "@studio/ips/uart/hdl/axiluart_phy.v"
       ],
       "registers": [
         {
@@ -468,22 +468,22 @@
           ]
         }
       ],
-      "source": "UART PHY",
+      "source": "UART",
       "version": "2.0.0",
-      "panel": "axiluart_phy",
-      "hdl_gen": "axiluart_phy"
+      "panel": "uart",
+      "hdl_gen": "uart"
     }
   ],
   "instances": [
     {
       "name": "UART0",
-      "ip": "axiluart_phy",
+      "ip": "uart",
       "base": "0x60001000",
       "fixed": true
     },
     {
       "name": "UART1",
-      "ip": "axiluart_phy",
+      "ip": "uart",
       "base": "0x60002000",
       "fixed": true
     }

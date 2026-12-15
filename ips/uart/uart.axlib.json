@@ -1,12 +1,12 @@
 {
   "format": "axil-ip-library",
   "version": 1,
-  "name": "UART PHY",
+  "name": "UART",
   "desc": "axiluart_phy: ZipCPU axiluart_v2 with an RS-232 / RS-422 / RS-485 line interface (hdl/).",
   "entries": [
     {
       "ip": {
-        "name": "axiluart_phy",
+        "name": "uart",
         "desc": "AXI4-Lite UART (ZipCPU axiluart_v2) with a configurable line interface: RS-232, RS-422, RS-485 2/4-wire, half duplex, echo, polarity.",
         "sources": [
           "@studio/hdl/v2005/common/skidbuffer.v",
@@ -471,8 +471,8 @@
           }
         ],
         "version": "2.0.0",
-        "panel": "axiluart_phy",
-        "hdl_gen": "axiluart_phy"
+        "panel": "uart",
+        "hdl_gen": "uart"
       },
       "updated": "2026-11-23"
     }

@@ -19,8 +19,8 @@ from axil_studio.core.library import IPLibrary
 from axil_studio.core.model import IPBlock, Project
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-EX = os.path.join(ROOT, "ips", "axiluart_phy", "examples")
-UART_DIR = os.path.join(ROOT, "ips", "axiluart_phy", "interface")
+EX = os.path.join(ROOT, "ips", "uart", "examples")
+UART_DIR = os.path.join(ROOT, "ips", "uart", "interface")
 for p in (ifc.SDK_DIR, UART_DIR):
     if p not in sys.path:
         sys.path.insert(0, p)
@@ -43,7 +43,7 @@ def _manifest(folder, iid, script="app.py", title="Test", proto=1):
 def test_builtin_interface_is_found():
     found, errors = ifc.discover()
     assert not errors
-    it = found["axiluart_phy"]
+    it = found["uart"]
     assert it.source == "builtin" and it.label("tr") == "UART arayüzü" and it.label("en") == "UART interface"
     argv = it.argv()
     assert argv[0] == sys.executable and argv[1] == os.path.join(UART_DIR, "uart_ui.py")
@@ -51,29 +51,29 @@ def test_builtin_interface_is_found():
 
 def test_search_order_and_errors(tmp_path):
     mine, lib_dir = tmp_path / "mine", tmp_path / "libs"
-    _manifest(str(mine / "uart_dev"), "axiluart_phy", title="Dev")
+    _manifest(str(mine / "uart_dev"), "uart", title="Dev")
     _manifest(str(lib_dir / "deep" / "x"), "other")
     (lib_dir / "my.axlib.json").write_text("{}")
     (tmp_path / "bad").mkdir()
     (tmp_path / "bad" / ifc.MANIFEST).write_text(json.dumps({"format": ifc.FORMAT, "id": "nocmd"}))
     found, errors = ifc.discover([str(mine), str(tmp_path / "bad")], [str(lib_dir / "my.axlib.json")])
-    assert found["axiluart_phy"].label() == "Dev" and found["axiluart_phy"].source == "settings"
-    assert found["axiluart_phy"].shadowed == [UART_DIR]                # the built-in copy is not used
+    assert found["uart"].label() == "Dev" and found["uart"].source == "settings"
+    assert found["uart"].shadowed == [UART_DIR]                # the built-in copy is not used
     assert found["other"].source == "library"
     assert len(errors) == 1 and "command" in errors[0]
 
 
 # ---------------------------------------------------------------- the IP interface id
 def test_panel_survives_project_library_and_spec():
-    lib = IPLibrary.load(os.path.join(ROOT, "ips", "axiluart_phy", "axiluart_phy.axlib.json"))
-    ip = lib.get("axiluart_phy").definition("uart")
+    lib = IPLibrary.load(os.path.join(ROOT, "ips", "uart", "uart.axlib.json"))
+    ip = lib.get("uart").definition("uart")
     assert ip.panel == U.PANEL_ID
     assert IPBlock.from_dict(ip.to_dict()).panel == U.PANEL_ID
     spec = G.spec_from_ipblock(ip)
     spec2 = G.ModuleSpec.from_dict(spec.to_dict())
     assert spec2.panel == U.PANEL_ID and G.to_ipblock(spec2, 0, with_spec=True).panel == U.PANEL_ID
     assert "panel" not in G.ModuleSpec("x").to_dict()
-    proj = Project.load(os.path.join(EX, "uart_phy_demo.axproj.json"))
+    proj = Project.load(os.path.join(EX, "uart_demo.axproj.json"))
     assert [(i.name, i.base, i.panel) for i in proj.address_ips()] == [("UART0", 0x60001000, U.PANEL_ID),
                                                                        ("UART1", 0x60002000, U.PANEL_ID)]
 
@@ -106,7 +106,7 @@ def bridge(qapp):
     from axil_studio.project import ProjectContext
     from axil_studio.tools.debug_bridge import DebugBridgePage
     ctx = ProjectContext(qapp)
-    ctx.project = Project.load(os.path.join(EX, "uart_phy_demo.axproj.json"))
+    ctx.project = Project.load(os.path.join(EX, "uart_demo.axproj.json"))
     page = DebugBridgePage(ctx)
     page.link.close()
     page.link = FakeLink()
@@ -120,7 +120,7 @@ def bridge(qapp):
 def _session(page, ip="UART0"):
     from axil_studio.interfaces.host import Session
     tok = secrets.token_hex(8)
-    page.service.sessions[tok] = Session(tok, page.ifaces["axiluart_phy"], "project", ip)
+    page.service.sessions[tok] = Session(tok, page.ifaces["uart"], "project", ip)
     return tok
 
 
@@ -148,7 +148,7 @@ def _in_thread(qapp, fn, timeout=10):
 def test_service_requests(qapp, bridge, no_dialogs):
     page = bridge
     c = _in_thread(qapp, lambda: axil_client.AxilClient(page.service.port, _session(page)))
-    assert c.ip["name"] == "UART0" and c.ip["base"] == 0x60001000 and c.connected and c.ip["panel"] == "axiluart_phy"
+    assert c.ip["name"] == "UART0" and c.ip["base"] == 0x60001000 and c.connected and c.ip["panel"] == "uart"
     assert {r["name"] for r in c.ip["registers"]} >= {"SETUP", "PHY_CTRL"}
     _in_thread(qapp, lambda: c.write(0x10, 0xC6))
     assert page.link.mem[0x60001010] == 0xC6
@@ -228,7 +228,7 @@ def test_interface_process_is_started_and_talks(qapp, tmp_path, monkeypatch):
     """))
     monkeypatch.setattr(H, "settings_folders", lambda: [str(tmp_path)])
     ctx = ProjectContext(qapp)
-    ctx.project = Project.load(os.path.join(EX, "uart_phy_demo.axproj.json"))
+    ctx.project = Project.load(os.path.join(EX, "uart_demo.axproj.json"))
     ctx.project.ips[0].panel = "probe_if"
     page = DebugBridgePage(ctx)
     page.link.close()
@@ -255,7 +255,7 @@ def test_missing_interface_is_reported(qapp, monkeypatch):
     shown = []
     monkeypatch.setattr(QMessageBox, "exec", lambda self: shown.append(self.text()) or 0)
     ctx = ProjectContext(qapp)
-    ctx.project = Project.load(os.path.join(EX, "uart_phy_demo.axproj.json"))
+    ctx.project = Project.load(os.path.join(EX, "uart_demo.axproj.json"))
     ctx.project.ips[0].panel = "not_installed"
     page = DebugBridgePage(ctx)
     page.select_key(("project", "UART0", "SETUP"))
@@ -292,7 +292,7 @@ def test_terminal_parsers():
 
 
 def test_library_register_map_matches_the_offsets():
-    ip = IPLibrary.load(os.path.join(ROOT, "ips", "axiluart_phy", "axiluart_phy.axlib.json")).get("axiluart_phy").ip
+    ip = IPLibrary.load(os.path.join(ROOT, "ips", "uart", "uart.axlib.json")).get("uart").ip
     assert {r.name: r.offset for r in ip.registers} == U.OFFSETS
     for r in ip.registers:
         used = 0
@@ -645,7 +645,7 @@ def test_uart_selftest_program_fits_and_runs_on_the_rtl():
     """examples/selftest/uart_selftest.s: fits the sequencer's 512-word I-mem; on the RTL it passes with two
     UARTs and with two 2-wire transceivers on one bus in both directions, and reports a broken line
     (one baud rate, to keep it short)."""
-    sim = os.path.join(ROOT, "ips", "axiluart_phy", "examples", "selftest", "sim")
+    sim = os.path.join(ROOT, "ips", "uart", "examples", "selftest", "sim")
     sys.path.insert(0, sim)
     try:
         import run_selftest

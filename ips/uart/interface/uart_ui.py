@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""UART interface of axiluart_phy: line settings, terminal and hardware validation.
+"""UART interface of the uart IP (HDL module axiluart_phy): line settings, terminal and hardware validation.
 
 An AXIL Studio IP interface: a separate application that AXIL Studio starts from the UART-to-AXI
-Debug Bridge for an IP whose register map names "axiluart_phy" (see axil-interface.json). Every
+Debug Bridge for an IP whose register map names "uart" (see axil-interface.json). Every
 register access goes through the Debug Bridge's connection over the local service
 (axil_client.py); the window does not work on its own.
 """
@@ -423,7 +423,7 @@ class UartWindow(QWidget):
             self.pair_lbl.setText(tr("Paired: {0} sends, {1} receives · {2}. Character format and timing are written "
                                      "to both IPs.").format(tx, rx, de))
         elif want_pair and not self.peers_list:
-            self.pair_lbl.setText(tr("No other IP in this project uses this interface: place a second axiluart_phy "
+            self.pair_lbl.setText(tr("No other IP in this project uses this interface: place a second uart "
                                      "in the address map."))
         elif want_pair:
             self.pair_lbl.setText(tr("Choose the other IP and this IP's role, then Pair."))
@@ -1817,7 +1817,7 @@ def main():
     except (AxilError, OSError) as exc:
         look.use_language(os.environ.get("AXIL_STUDIO_LANG", "en"))
         QMessageBox.critical(None, tr("UART interface"), tr("This window is opened from AXIL Studio's UART-to-AXI Debug "
-                                                           "Bridge (IP interface of axiluart_phy).") + f"\n\n{exc}")
+                                                           "Bridge (IP interface of uart).") + f"\n\n{exc}")
         return 2
     look.use_language(client.lang)
     look.apply(app, client.theme)

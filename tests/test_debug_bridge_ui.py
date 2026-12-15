@@ -13,7 +13,7 @@ from axil_studio.core.model import Project
 from tests.test_interfaces import _in_thread, _pump_until, _session
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-EX = os.path.join(ROOT, "ips", "axiluart_phy", "examples")
+EX = os.path.join(ROOT, "ips", "uart", "examples")
 sys.path.insert(0, os.path.join(ROOT, "interfaces", "sdk"))
 import axil_client  # noqa: E402
 
@@ -27,7 +27,7 @@ def sim_page(qapp, no_dialogs):
     from axil_studio.project import ProjectContext
     from axil_studio.tools.debug_bridge import DebugBridgePage
     ctx = ProjectContext(qapp)
-    ctx.project = Project.load(os.path.join(EX, "uart_phy_demo.axproj.json"))
+    ctx.project = Project.load(os.path.join(EX, "uart_demo.axproj.json"))
     page = DebugBridgePage(ctx)
     page.link.open(hexbus.SIM_PORT, 115200)
     page.port_cb.setCurrentText(hexbus.SIM_PORT)

@@ -11,6 +11,19 @@ Geliştirme aşamaları: **early-alpha → alpha → beta → release**. AXIL St
 - Her sürüm için bu dosyaya bir bölüm eklenir ve `early-alpha-<hub sürümü>` etiketi atılır.
 - early-alpha boyunca eski dosya biçimleriyle geriye dönük uyumluluk yoktur; alpha'dan itibaren sağlanır.
 
+## early-alpha 0.1.85 — UART PHY IP'sinin adı artık uart
+- IP'nin AXIL Studio'daki adı `uart`: paket klasörü `ips/uart`, kütüphane `uart.axlib.json`, IP
+  tanımı, arayüz ve generator kimliği `uart`; görünen adlar "UART" ("UART üreteci"). Örnek proje
+  `ips/uart/examples/uart_demo.axproj.json`.
+- Verilog üst modülü ve dosyaları değişmedi (`axiluart_phy`, `axiluart_phy_pk`): kartta / Vivado
+  projesinde modül adına bağlı her şey aynen çalışır. Dışa aktarılan dosyalar `ip/uart/` altına gider.
+- Eski adla (`axiluart_phy`) kaydedilmiş projeler ve kütüphaneler açılırken kendiliğinden `uart`'a
+  döner: IP tanımı, adres haritası girdileri, arayüz, generator blokları, `@studio/ips/...` kaynak
+  yolları ve kütüphane yolları (`model.RENAMED_IPS`).
+- **Dikkat:** sistem C başlığındaki IP makroları IP adından türer: `AXILUART_PHY_SETUP_OFFSET` gibi
+  adlar artık `UART_SETUP_OFFSET`. Başlığı yeniden üreten yazılım bu adlara geçmeli; örnek başına
+  adlar (`UART0_BASE`, `UART0_PHY_CTRL` …) değişmedi.
+
 ## early-alpha 0.1.84 — UART self-test'i: 2 telli + 2 telli bus, iki yön
 - `uart_selftest.s`: yeni `SWAP` ayarı. 1 olunca testler bitince roller değişir (B gönderir, A alır)
   ve hepsi ters yönde tekrarlanır. 4 telli kurulum: iki UART'ın her birinin 2 telli RS-485

@@ -1,12 +1,12 @@
 {
   "format": "axil-generator",
   "protocol": 1,
-  "id": "axiluart_phy",
+  "id": "uart",
   "version": "1.0.0",
-  "title": {"en": "UART PHY generator", "tr": "UART PHY üreteci"},
+  "title": {"en": "UART generator", "tr": "UART üreteci"},
   "desc": {
-    "en": "axiluart_phy: clock, baud rate, frame, line type (RS-232 / RS-422 / RS-485), DE timing, FIFO and pins -> INITIAL_SETUP, DEF_CTRL, DEF_TIMING, LGFLEN, HAS_*",
-    "tr": "axiluart_phy: saat, baud, çerçeve, hat tipi (RS-232 / RS-422 / RS-485), DE zamanlaması, FIFO ve pinler -> INITIAL_SETUP, DEF_CTRL, DEF_TIMING, LGFLEN, HAS_*"
+    "en": "uart (axiluart_phy): clock, baud rate, frame, line type (RS-232 / RS-422 / RS-485), DE timing, FIFO and pins -> INITIAL_SETUP, DEF_CTRL, DEF_TIMING, LGFLEN, HAS_*",
+    "tr": "uart (axiluart_phy): saat, baud, çerçeve, hat tipi (RS-232 / RS-422 / RS-485), DE zamanlaması, FIFO ve pinler -> INITIAL_SETUP, DEF_CTRL, DEF_TIMING, LGFLEN, HAS_*"
   },
   "module": "axiluart_phy",
   "source": "../hdl/axiluart_phy.v",

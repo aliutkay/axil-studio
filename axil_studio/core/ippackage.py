@@ -1,4 +1,4 @@
-"""IP packages: one folder per IP made for AXIL Studio (UART PHY, GPIO, ARINC 429 …), opened in the
+"""IP packages: one folder per IP made for AXIL Studio (UART, GPIO, ARINC 429 …), opened in the
 IP Library as a whole.
 
     <id>/
@@ -13,8 +13,8 @@ IP Library as a whole.
 
 Manifest:
 
-    {"format": "axil-ip-package", "protocol": 1, "id": "axiluart_phy", "name": "UART PHY",
-     "version": "1.0.0", "desc": "...", "library": "axiluart_phy.axlib.json"}
+    {"format": "axil-ip-package", "protocol": 1, "id": "uart", "name": "UART",
+     "version": "1.0.0", "desc": "...", "library": "uart.axlib.json"}
 
 Every folder role can be moved with a key of the same name ("hdl": "vhdl/rtl", "interface": ".") for
 a package whose repository has its own layout; "docs" may list several folders. Paths in the library are relative to the library

@@ -5,7 +5,7 @@ An IP definition names its interface by id in its register map (`IPBlock.panel`,
 and in IP libraries). The application itself lives anywhere: its folder holds an `axil-interface.json`
 manifest
 
-    {"format": "axil-interface", "protocol": 1, "id": "axiluart_phy", "version": "1.0.0",
+    {"format": "axil-interface", "protocol": 1, "id": "uart", "version": "1.0.0",
      "title": {"en": "UART interface", "tr": "UART arayüzü"}, "desc": "...",
      "command": ["{python}", "uart_ui.py"]}
 

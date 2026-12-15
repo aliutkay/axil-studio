@@ -1,6 +1,6 @@
 # IP packages
 
-An IP made for AXIL Studio (UART PHY, GPIO, ARINC 429 …) lives in one folder with a fixed layout, so
+An IP made for AXIL Studio (UART, GPIO, ARINC 429 …) lives in one folder with a fixed layout, so
 the IP Library can open it as a whole (*Open IP package…*) and the HDL Generator, the Debug Bridge and
 the export find everything that belongs to it.
 
@@ -19,8 +19,8 @@ the export find everything that belongs to it.
 `axil-ip.json`:
 
 ```json
-{"format": "axil-ip-package", "protocol": 1, "id": "axiluart_phy", "name": "UART PHY",
- "version": "1.0.0", "desc": {"en": "...", "tr": "..."}, "library": "axiluart_phy.axlib.json"}
+{"format": "axil-ip-package", "protocol": 1, "id": "uart", "name": "UART",
+ "version": "1.0.0", "desc": {"en": "...", "tr": "..."}, "library": "uart.axlib.json"}
 ```
 
 A repository with its own layout keeps it and names its folders in the manifest, e.g. the ARINC 429
@@ -42,7 +42,7 @@ comes with AXIL Studio (`@studio/hdl/v2005/common/skidbuffer.v`, the wbuart32 fi
 ## Packages that come with AXIL Studio
 | Folder | IP | Generator | Interface |
 |---|---|---|---|
-| `axiluart_phy/` | UART with RS-232 / RS-422 / RS-485 line interface | ✓ | ✓ |
+| `uart/` | UART with RS-232 / RS-422 / RS-485 line interface | ✓ | ✓ |
 | `axilgpio/` | GPIO (ZipCPU axilgpio) | ✓ | – |
 
 Their generators and interfaces are found without opening them. The HDL of the project's own

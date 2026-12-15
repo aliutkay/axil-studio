@@ -82,7 +82,7 @@ dosyaları açılırken IP'ler ve interconnect slave listesi otomatik olarak IP 
   seçilen yer sonraki Kaydet'lerde kullanılır. Kütüphaneden açılan IP'de Kaydet o kütüphaneye yazar. **İçe aktar…** bir
   `.regspec.json` açar. (Eski *Projeye kaydet* / *Kütüphaneye kaydet* / *Dosyaya kaydet* düğmeleri bunlarla değişti.)
 - **IP aç** IP Library'den bir IP açar.
-- HDL'i hazır olan IP'de (generator'ı ya da kendi kaynak dosyaları var: UART PHY, GPIO, ARINC 429 …) register
+- HDL'i hazır olan IP'de (generator'ı ya da kendi kaynak dosyaları var: UART, GPIO, ARINC 429 …) register
   yapısı kilitlidir: register / bit alanı eklenmez, silinmez, taşınmaz; ad, ofset, genişlik, tip değişmez.
   Açıklamalar, veri tipleri ve değer anlamları düzenlenir (belgeye, C header'a ve arayüzlere gider).
 - **HDL'i göster**: IP'nin slave'ini HDL Generator'da açar (önizleme, testbench, export). HDL Generator adres
@@ -297,7 +297,7 @@ Eski **Address Map Editor** ile **Interconnect Configurator** tek araçta birle�
 
 - **C header…** adres haritasının C header'ını yazar (`<proje>_map.h`): her IP tanımı için bir kez register
   offset'leri, bit alanlarının shift / mask tanımları ve IP sürümü; her örnek için `<ÖRNEK>_BASE`, `<ÖRNEK>_SIZE` ve
-  register adresleri (`UART0_PHY_CTRL = UART0_BASE + AXILUART_PHY_PHY_CTRL_OFFSET`); harici slave'ler ve alt sistemler
+  register adresleri (`UART0_PHY_CTRL = UART0_BASE + UART_PHY_CTRL_OFFSET`); harici slave'ler ve alt sistemler
   için taban ve pencere. Register haritasının kendi adresi olmadığı için (bir IP birden çok yerde olabilir) header
   HDL Generator'da değil burada üretilir. Komut satırı: `python -m axil_studio.core.cheader proje.axproj.json -o map.h`.
 - **Assembler include…** aynı adları cmd_seq assembler'ı için `.equ` satırları olarak yazar (`<proje>_map.inc`;
@@ -410,8 +410,8 @@ Paketli bus her zaman 32 bit adres ve veri taşır; daha dar adresli çekirdekle
   başka değer için pencere üretmeden önce parametreleri sorar, komut satırında `--set AD=DEĞER` (tekrarlanabilir):
   `python -m axil_studio.core.axilgen --pack axilgpio.v --set NOUT=8 --set NIN=2 -o out`. Interconnect `_pk`'sinde adres
   haritası Studio'daki haritadan sabit yazılır; adres değişince yeniden üret. Dosya ve modül adları değişmedi.
-- Hazır paketli sarmalayıcılar (varsayılan değerlerle, parametresiz) IP paketlerinde ve `hdl/v2005/` içinde: `ips/axilgpio/hdl/axilgpio_pk.v`, `ips/axiluart_phy/hdl/axiluart_phy_pk.v`, `hdl/v2005/hexbus/hexbus_axil_top_pk.v` (`CLK_FREQ_HZ` = 50 MHz, `BAUD_RATE` = 115200; farklı saat için `--set` ile yeniden üret), ayrıca `hdl/cmd_seq_pk.v` (`SELF_ID` = 0); `ips/axilgpio/hdl/axilgpio.v` çekirdeğin kendisi (ZipCPU, Apache-2.0), `axilgpio_a32.v` onun 32 bit adresli sarmalayıcısı (Libero bus interface gibi port genişliklerinin eşit olmasını isteyen araçlar için).
-- `hdl/v2005/`: hexbus (UART'lı) + interconnect + UART PHY + axilgpio için `localparam`'sız Verilog-2005 dosya seti (HDL Designer, Libero Verilog modu); orijinallerle eşdeğerliği Yosys ile ispatlı, örnek sistem ve `no_localparam.py` çeviricisi içinde.
+- Hazır paketli sarmalayıcılar (varsayılan değerlerle, parametresiz) IP paketlerinde ve `hdl/v2005/` içinde: `ips/axilgpio/hdl/axilgpio_pk.v`, `ips/uart/hdl/axiluart_phy_pk.v`, `hdl/v2005/hexbus/hexbus_axil_top_pk.v` (`CLK_FREQ_HZ` = 50 MHz, `BAUD_RATE` = 115200; farklı saat için `--set` ile yeniden üret), ayrıca `hdl/cmd_seq_pk.v` (`SELF_ID` = 0); `ips/axilgpio/hdl/axilgpio.v` çekirdeğin kendisi (ZipCPU, Apache-2.0), `axilgpio_a32.v` onun 32 bit adresli sarmalayıcısı (Libero bus interface gibi port genişliklerinin eşit olmasını isteyen araçlar için).
+- `hdl/v2005/`: hexbus (UART'lı) + interconnect + UART (axiluart_phy) + axilgpio için `localparam`'sız Verilog-2005 dosya seti (HDL Designer, Libero Verilog modu); orijinallerle eşdeğerliği Yosys ile ispatlı, örnek sistem ve `no_localparam.py` çeviricisi içinde.
 - `examples/cmd_seq_rs485/`: üç komut sıralayıcı (ana + GPIO + UART), RS-485 terminalinden gelen bayta cevap ve LED blink; alıcı / verici UART çalışırken PC'den seçilir; HDL Designer blokları ve sistem simülasyonu içinde.
 - `examples/cmd_seq_led_fade/`: komut sıralayıcının axilgpio'daki iki LED'i PWM ile yumuşak geçişle sürdüğü örnek (program, axilgpio kütüphanesi, proje, RTL simülasyonu).
 
@@ -436,14 +436,14 @@ HDL Designer'da: hexbus `MASTER_AXI_REQ/RSP` ↔ xbar `_pk` `MASTER0_AXI_REQ/RSP
   *Debug* menüsü → *IP arayüzü klasörleri…* ile eklenen klasörlerde, açık IP kütüphanelerinin yanında ve
   `interfaces/` altında aranır. Tanıtım dosyası, protokol ve Python istemcisi: [`interfaces/README.md`](interfaces/README.md).
 
-### UART arayüzü (axiluart_phy)
+### UART arayüzü (uart)
 
-axiluart_phy IP paketinin (`ips/axiluart_phy`) arayüzü (`interface/`, AXIL Studio ile gelen ayrı
-uygulama); IP paketin `axiluart_phy.axlib.json` kütüphanesinde, örnek proje
-`ips/axiluart_phy/examples/uart_phy_demo.axproj.json`. Üstte ACLK frekansı (baud bölücüleri ve DE zamanlaması buna göre
+uart IP paketinin (`ips/uart`; HDL modülü `axiluart_phy`) arayüzü (`interface/`, AXIL Studio ile gelen ayrı
+uygulama); IP paketin `uart.axlib.json` kütüphanesinde, örnek proje
+`ips/uart/examples/uart_demo.axproj.json`. Üstte ACLK frekansı (baud bölücüleri ve DE zamanlaması buna göre
 hesaplanır; projede saklanır). Pencere AXIL Studio'nun temasını ve dilini kullanır.
 
-- **Çalışma modu:** *Tek IP (2 telli)* ya da *4 telli çift*. Çift, aynı projede bu arayüzü kullanan iki axiluart_phy
+- **Çalışma modu:** *Tek IP (2 telli)* ya da *4 telli çift*. Çift, aynı projede bu arayüzü kullanan iki uart
   örneğinden oluşur: biri gönderir (TX: DE sürekli açık ya da gönderirken açık, alıcı kapalı), diğeri alır (RX: DE
   kapalı, alıcı açık). Eş IP, bu IP'nin rolü ve TX'teki DE seçilip **Eşleştir** ile çift iki IP'nin ayarlarına birden
   kaydedilir (projede; iki IP'nin arayüzü de aynı çifti gösterir, Debug Bridge ağacının ipucu da belirtir).
@@ -549,7 +549,7 @@ Projede kullanılan tüm HDL tek **export klasöründe** toplanır; her dosya bi
 - **IP kaynakları:** her IP kendi HDL dosyalarını derleme sırasıyla `sources` alanında listeler (IP Library →
   *Kaynak dosyalar…*). Yol, listeyi tutan dosyaya (kütüphane ya da proje) göredir; AXIL Studio ile gelen dosyalar
   `@studio/...` yazılır. IP kütüphaneden projeye alınınca ya da proje başka yere kaydedilince yollar taşınır.
-  Yerleşik IP'ler (GPIO, UART PHY, cmd_seq) ve üreticiler (`axil-generator.json` → `sources`) listelerini getirir.
+  Yerleşik IP'ler (GPIO, UART, cmd_seq) ve üreticiler (`axil-generator.json` → `sources`) listelerini getirir.
 - **Bloklar:** sol tarafta projenin blokları bölümler hâlinde: *Masters* (Interconnect'teki hexbus ve sıralayıcı
   köprüleri; ayarlanmamışsa işaretli), *Slaves* (register haritalı IP'ler ve üretici örnekleri), *Interconnect*
   (her crossbar), *Sequencers* ve *Elle eklenen*. Her blok satırı işaretlenebilir; altında export edeceği dosyalar.
@@ -582,7 +582,7 @@ blok generic görmez, 32 bitlik değerler taşmaz.
 
 | Üretici | Ayarlar | Parametreler |
 |---|---|---|
-| `axiluart_phy` | saat, baud, veri / parite / stop, hat (TTL/RS-232, RS-422, RS-485 4 / 2 telli, yankılı), DE lead / tail µs, FIFO, pinler, RTS/CTS | `INITIAL_SETUP`, `DEF_CTRL`, `DEF_TIMING`, `LGFLEN`, `HAS_*` |
+| `uart` | saat, baud, veri / parite / stop, hat (TTL/RS-232, RS-422, RS-485 4 / 2 telli, yankılı), DE lead / tail µs, FIFO, pinler, RTS/CTS | `INITIAL_SETUP`, `DEF_CTRL`, `DEF_TIMING`, `LGFLEN`, `HAS_*` |
 | `hexbus_axil_top` | saat, baud, adres genişliği | `CLK_FREQ_HZ`, `BAUD_RATE`, `C_AXI_ADDR_WIDTH` |
 | `axilgpio` | çıkış / giriş sayısı, reset sonrası çıkışlar | `NOUT`, `NIN`, `DEFAULT_OUTPUT` |
 | `arinc429` (a429 deposu, `generator/`) | saat, RX kanal sayısı, TX / TX BIT, Word / Error RAM derinliği, Bit Diagnostic, RAM stili, top portları | parametre yok: örneğin register haritası ve `<örnek>_ip.vhd` |
@@ -592,7 +592,7 @@ için. Her örnek kendi ayarına sahiptir; aynı projede farklı RX sayılı ARI
 haritası, slave'i (`<örnek>_axil.v`) ve üreticinin yazdığı top'u (`<örnek>_ip.vhd`) bu ayarlardan üretilir; IP'nin
 kendi haritası değişmez. Ayarlar System Builder'da örneğin *IP AYARLARI* kartından ya da HDL Generator'dan yapılır.
 
-IP, üreticisini kütüphane kaydında belirtir (`"hdl_gen": "axiluart_phy"`). Yeni üretici yazmak
+IP, üreticisini kütüphane kaydında belirtir (`"hdl_gen": "uart"`). Yeni üretici yazmak
 (manifest, `generators/sdk/axil_gen.py`, protokol): `generators/README.md`.
 
 ## IP Library
@@ -610,7 +610,7 @@ IP, üreticisini kütüphane kaydında belirtir (`"hdl_gen": "axiluart_phy"`). Y
   ve dokümana yazılır. Kütüphane aynı IP'nin birden fazla sürümünü tutar; en yenisi üstte, önceki sürümler
   altında listelenir. Projeden kaydederken sürüm sorulur (öneri: en yeni sürümün bir sonrası).
 - İçe aktarma: `.regspec.json` ya da başka bir `.axproj.json`.
-- **IP paketi aç…**: AXIL Studio için yapılmış bir IP'nin klasörü (`axil-ip.json`; UART PHY, GPIO, ARINC 429 …)
+- **IP paketi aç…**: AXIL Studio için yapılmış bir IP'nin klasörü (`axil-ip.json`; UART, GPIO, ARINC 429 …)
   tek seferde açılır: kütüphanesi listeye gelir, `generator/` ve `interface/` klasörleri HDL Generator ile
   Debug Bridge tarafından bulunur. Paketin kütüphanesi seçilince klasörleri görünür, **Belgeler** paketin
   `docs/` belgelerini açar. Klasör düzeni `ips/README.md`'de; AXIL Studio ile gelen paketler `ips/` altında.
@@ -727,11 +727,11 @@ commit'in yanında görünür.
 | `axil_studio/` | Hub ve ortak arayüz parçaları (PySide6): `hub.py`, `ui.py`, `dialogs.py`, `theme.py`, `icons.py`, `project.py`; `history.py` (geri al / yinele), `errors.py` (hata yakalayıcı ve log) |
 | `axil_studio/tools/` | Araçlar: `regmap.py`, `system_builder.py` (adres haritası `address_map.py` ve bağlantılar `interconnect.py` + `xbar_diagram.py` üzerine), `hdl_generator.py` (+ `hdl_editor.py`), `debug_bridge.py` (+ `debug_bridge_views.py`), `ip_library.py` |
 | `axil_studio/interfaces/` | IP arayüzleri için Studio tarafı: arama (`__init__.py`), yerel servis, başlatıcı ve klasör ayarları (`host.py`) |
-| `interfaces/` | IP arayüzü uygulamaları (Studio'nun dışında çalışır): Python istemcisi `sdk/axil_client.py`, komut sıralayıcı arayüzü `cmd_seq/` (UART arayüzü `ips/axiluart_phy/interface`); protokol `interfaces/README.md` |
+| `interfaces/` | IP arayüzü uygulamaları (Studio'nun dışında çalışır): Python istemcisi `sdk/axil_client.py`, komut sıralayıcı arayüzü `cmd_seq/` (UART arayüzü `ips/uart/interface`); protokol `interfaces/README.md` |
 | `axil_studio/core/` | Arayüzden bağımsız çekirdek (Qt yok), aşağıda |
 | `scripts/` | Komut satırı araçları: `i18n_check.py` (çeviri denetimi), `bump_version.py` |
 | `hdl/` | `v2005/`: sentez için tüm RTL, `localparam`'sız Verilog-2005 (hexbus, wbuart32, axilxbar, skidbuffer, örnek sistem; bkz. `hdl/v2005/README.md`); slave şablonu `easyaxil.v`; `cmd_seq/`: programlanabilir komut sıralayıcı, assembler'ı ve doğrulama ortamı (formal, referans model, rastgele ve yönlendirilmiş testler; bkz. `hdl/cmd_seq/README.md`) |
-| `ips/` | AXIL Studio ile gelen IP paketleri (`axiluart_phy`, `axilgpio`): her biri `axil-ip.json`, kütüphane, `hdl/`, `generator/`, `interface/`, `docs/`, `examples/`, `tests/`; bkz. `ips/README.md` |
+| `ips/` | AXIL Studio ile gelen IP paketleri (`uart`, `axilgpio`): her biri `axil-ip.json`, kütüphane, `hdl/`, `generator/`, `interface/`, `docs/`, `examples/`, `tests/`; bkz. `ips/README.md` |
 | `generators/` | Uygulamanın kendi HDL üreticisi (`hexbus_axil_top`) ve SDK'sı (`sdk/axil_gen.py`); bkz. `generators/README.md` |
 | `examples/` | Örnek GPIO projesi ve config dosyaları; `cmd_seq/`: cmd_seq register haritası kütüphanesi ve komut sıralayıcılı örnek proje |
 | `.githooks/` | Commit başına sürüm artıran git hook'u (bkz. Sürümler) |
@@ -762,10 +762,10 @@ Hexbus notları: her işlem `A<adres|1>W<veri>\n` veya `A<adres|1>R\n` olarak g�
 yanıtlar `A` adres, `K` yazma onayı, `R` okuma verisi, `E` AXI bus hatası, `Z` idle. Hexbus'ta FIFO yoktur;
 her isteğin yanıtı beklenerek sıralı çalışılır.
 
-## Donanım doğrulama (axiluart_phy)
+## Donanım doğrulama (uart)
 
-UART arayüzünün **Doğrulama** sekmesi (`ips/axiluart_phy/interface/uart_validate.py`). Ayarlar sekmedeki alanlardır;
-JSON olarak kaydedilip açılabilir (ör. `ips/axiluart_phy/examples/bench_rs485_4w.json`). Hat ayarları (PHY_CTRL /
+UART arayüzünün **Doğrulama** sekmesi (`ips/uart/interface/uart_validate.py`). Ayarlar sekmedeki alanlardır;
+JSON olarak kaydedilip açılabilir (ör. `ips/uart/examples/bench_rs485_4w.json`). Hat ayarları (PHY_CTRL /
 PHY_TIMING) testten önce yazılır, kartta o an yazılı olan değerler kullanılmaz; test bitince (durdurulsa da) kartın
 register'ları eski hâline döner.
 

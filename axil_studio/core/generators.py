@@ -6,8 +6,8 @@ values built in, one module per instance so two instances can have different set
 An IP definition names its generator (`IPBlock.hdl_gen`, kept in the project and in IP libraries).
 The application lives in a folder with an `axil-generator.json` manifest:
 
-    {"format": "axil-generator", "protocol": 1, "id": "axiluart_phy", "version": "1.0.0",
-     "title": {"en": "UART PHY generator", "tr": "UART PHY üreteci"}, "desc": "...",
+    {"format": "axil-generator", "protocol": 1, "id": "uart", "version": "1.0.0",
+     "title": {"en": "UART generator", "tr": "UART üreteci"}, "desc": "...",
      "module": "axiluart_phy", "source": "../hdl/axiluart_phy.v",
      "command": ["{python}", "gen.py"]}
 
@@ -19,7 +19,7 @@ library folders) and in <AXIL Studio>/generators.
 
 Protocol (the application is started in its folder, generators/sdk on PYTHONPATH):
     <command> --in IN.json --out OUT.json [--batch] [--lang tr]
-IN:  {"name": "UART1", "ip": "axiluart_phy", "base": 327680, "settings": {...}}  (settings {} = defaults;
+IN:  {"name": "UART1", "ip": "uart", "base": 327680, "settings": {...}}  (settings {} = defaults;
      a generator with "wrap": false also gets "module": the name of the instance's slave module)
 OUT: {"settings": {...}, "params": {"INITIAL_SETUP": "31'd434", ...}, "summary": "115200 8N1 ..."}
 With --batch the application computes OUT from the settings without a window (Generate all).

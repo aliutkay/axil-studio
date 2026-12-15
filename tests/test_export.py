@@ -28,7 +28,7 @@ def _plan(path):
 
 def test_every_project_ip_lists_existing_sources():
     for lib in ("examples/cmd_seq/cmd_seq.axlib.json", "ips/axilgpio/axilgpio.axlib.json",
-                "ips/axiluart_phy/axiluart_phy.axlib.json"):
+                "ips/uart/uart.axlib.json"):
         path = os.path.join(ROOT, lib)
         for e in IPLibrary.load(path).entries:
             assert e.ip.sources, e.name
@@ -77,11 +77,11 @@ def test_one_copy_of_every_file_and_compile_order():
     assert not pl.errors
     names = [i.name for i in pl.items]
     assert len(names) == len(set(names))                     # no file twice
-    assert pl.groups == ["common", "axilgpio", "axiluart_phy", "hexbus", "interconnect", "cmd_seq"]
+    assert pl.groups == ["common", "axilgpio", "uart", "hexbus", "interconnect", "cmd_seq"]
     shared = {i.name for i in pl.in_group("common")}
-    # skidbuffer: GPIO, UART PHY and axilxbar; rxuartlite / txuartlite: UART PHY and the hexbus master
+    # skidbuffer: GPIO, UART and axilxbar; rxuartlite / txuartlite: UART and the hexbus master
     assert shared == {"skidbuffer.v", "rxuartlite.v", "txuartlite.v"}
-    uart = [i.name for i in pl.in_group("axiluart_phy")]
+    uart = [i.name for i in pl.in_group("uart")]
     assert uart.index("axiluart_phy.v") < uart.index("uart1_pk.v")     # sources before the blocks
     assert not any(n.endswith(("_inst.v", "_tb.v", ".md", ".json")) for n in names)
 
@@ -131,7 +131,7 @@ def test_write_keeps_unchanged_files_and_cleans_up_only_its_own(tmp_path):
     assert "ip/axilgpio/axilgpio.v" in res["removed"] and res["kept"] == ["ip/axilgpio/gpio_pk.v"]
     assert (tmp_path / "x" / "ip" / "notes.txt").read_text() == "mine"
     assert (tmp_path / "x" / "ip" / "common" / "skidbuffer.v").exists() or \
-        (tmp_path / "x" / "ip" / "axiluart_phy" / "skidbuffer.v").exists()
+        (tmp_path / "x" / "ip" / "uart" / "skidbuffer.v").exists()
 
 
 @pytest.mark.skipif(not shutil.which("iverilog"), reason="needs iverilog")

@@ -18,13 +18,13 @@ The System Builder's context menu has *Configure HDL block* for such instances.
 ## Generators that come with AXIL Studio
 | id | IP | Settings | Parameters |
 |---|---|---|---|
-| `axiluart_phy` | UART PHY (`ips/axiluart_phy`) | clock, baud, data / parity / stop bits, line (TTL/RS-232, RS-422, RS-485 4-wire / 2-wire / echo), DE lead / tail in µs, FIFO depth, pins, RTS/CTS | `INITIAL_SETUP`, `DEF_CTRL`, `DEF_TIMING`, `LGFLEN`, `HAS_*`; shows the divider, the real baud rate and its error |
+| `uart` | UART (`ips/uart`, module `axiluart_phy`) | clock, baud, data / parity / stop bits, line (TTL/RS-232, RS-422, RS-485 4-wire / 2-wire / echo), DE lead / tail in µs, FIFO depth, pins, RTS/CTS | `INITIAL_SETUP`, `DEF_CTRL`, `DEF_TIMING`, `LGFLEN`, `HAS_*`; shows the divider, the real baud rate and its error |
 | `hexbus_axil_top` | Debug Bridge master (`hdl/v2005/hexbus`) | clock, baud, AXI address width | `CLK_FREQ_HZ`, `BAUD_RATE`, `C_AXI_ADDR_WIDTH`; clocks per bit, baud error |
 | `axilgpio` | GPIO (`ips/axilgpio`) | outputs, inputs, outputs after reset, skid buffer | `NOUT`, `NIN`, `DEFAULT_OUTPUT`, `OPT_SKIDBUFFER` |
 
-An IP names its generator in its library entry: `"hdl_gen": "axiluart_phy"` next to its register
-map (`ips/axiluart_phy/axiluart_phy.axlib.json`, `ips/axilgpio/axilgpio.axlib.json`). The generators
-of `axiluart_phy` and `axilgpio` live in their IP packages (`ips/<id>/generator`, see `ips/README.md`);
+An IP names its generator in its library entry: `"hdl_gen": "uart"` next to its register
+map (`ips/uart/uart.axlib.json`, `ips/axilgpio/axilgpio.axlib.json`). The generators
+of `uart` and `axilgpio` live in their IP packages (`ips/<id>/generator`, see `ips/README.md`);
 this folder keeps `hexbus_axil_top` (part of AXIL Studio) and the SDK.
 Command sequencers are not listed here: the System Builder writes their blocks
 (`<subsystem>_cmd_seq_pk.v`, SELF_ID from the address map).

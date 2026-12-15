@@ -1,6 +1,6 @@
 # IP arayüzleri
 
-Bir **IP arayüzü**, tek bir IP türü için yazılmış ayrı bir uygulamadır (ör. axiluart_phy için hat ayarları,
+Bir **IP arayüzü**, tek bir IP türü için yazılmış ayrı bir uygulamadır (ör. uart için hat ayarları,
 terminal ve donanım doğrulaması). AXIL Studio'nun içinde çalışmaz: UART-to-AXI Debug Bridge onu ayrı bir süreç
 olarak başlatır, arayüz de Debug Bridge'e bilgisayarın içindeki yerel bir servis üzerinden bağlanır. Kart erişimi
 her zaman Debug Bridge'in bağlantısından ve istek kuyruğundan geçer; arayüz seri portu kendisi açmaz ve
@@ -9,7 +9,7 @@ AXIL Studio olmadan çalışmaz.
 | Klasör | İçerik |
 |---|---|
 | `sdk/axil_client.py` | Python istemcisi (tek dosya, yalnızca standart kütüphane) |
-| `../ips/axiluart_phy/interface/` | axiluart_phy'nin UART arayüzü (AXIL Studio ile gelen IP paketinde; `ips/` de aranır) |
+| `../ips/uart/interface/` | uart IP'sinin arayüzü (AXIL Studio ile gelen IP paketinde; `ips/` de aranır) |
 | `cmd_seq/` | Komut sıralayıcı alt sistemlerin arayüzü: blok (Scratch tarzı) editörü, program editörü ve assembler, yükleme, çalıştırma, D-mem |
 
 ## Bir IP'yi arayüzüne bağlamak
@@ -26,7 +26,7 @@ Arayüz uygulamasının klasöründe bulunur:
 {
   "format": "axil-interface",
   "protocol": 1,
-  "id": "axiluart_phy",
+  "id": "uart",
   "version": "1.0.0",
   "title": {"en": "UART interface", "tr": "UART arayüzü"},
   "desc": {"en": "...", "tr": "..."},

@@ -4,13 +4,13 @@ A register map alone has no address (an IP can be placed several times, anywhere
 is made from the address map, where every IP instance has its base:
 
     /* register maps: one block per IP definition, offsets from the IP's base */
-    #define AXILUART_PHY_SETUP_OFFSET            0x00u
-    #define AXILUART_PHY_SETUP_DATA_BITS_SHIFT   28u
-    #define AXILUART_PHY_SETUP_DATA_BITS_MASK    0x30000000u
+    #define UART_SETUP_OFFSET            0x00u
+    #define UART_SETUP_DATA_BITS_SHIFT   28u
+    #define UART_SETUP_DATA_BITS_MASK    0x30000000u
     /* address map: one block per instance */
     #define UART0_BASE   0x60001000u
     #define UART0_SIZE   0x00001000u
-    #define UART0_SETUP  (UART0_BASE + AXILUART_PHY_SETUP_OFFSET)
+    #define UART0_SETUP  (UART0_BASE + UART_SETUP_OFFSET)
 
 External slaves and subsystems get their base and window size. Command line:
     python -m axil_studio.core.cheader project.axproj.json -o soc_map.h

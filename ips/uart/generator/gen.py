@@ -95,4 +95,4 @@ def compute(s):
 
 
 if __name__ == "__main__":
-    raise SystemExit(run({"en": "UART PHY generator", "tr": "UART PHY üreteci"}, FIELDS, compute))
+    raise SystemExit(run({"en": "UART generator", "tr": "UART üreteci"}, FIELDS, compute))

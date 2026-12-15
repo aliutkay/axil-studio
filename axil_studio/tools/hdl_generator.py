@@ -1071,7 +1071,7 @@ class AddBlockDialog(QDialog):
                  tr("From the project or an IP library: placed in the address map, its AXI4-Lite slave is generated "
                     "(with the HDL Designer wrapper if you want it).")),
                 ("generator", tr("Generator block"),
-                 tr("hexbus, UART PHY, GPIO …: set up in the generator's own window (clock, baud rate, pins).")),
+                 tr("hexbus, UART, GPIO …: set up in the generator's own window (clock, baud rate, pins).")),
                 ("wrap", tr("Wrap a ready-made module"),
                  tr("A .v file with S_AXI_* ports gets a packed REQ/RSP block (_pk) for HDL Designer."))):
             rb = QRadioButton(title)

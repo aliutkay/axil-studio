@@ -238,7 +238,7 @@ def test_diagram_is_symmetric(qapp, no_dialogs):
 
 def test_ip_settings_in_the_inspector(qapp, tmp_path, monkeypatch):
     """An instance whose IP has an HDL generator shows its settings in the right panel and configures
-    it from there (here: a UART PHY instance)."""
+    it from there (here: a UART instance)."""
     from axil_studio import hub
     from axil_studio.core import generators as GN
     from axil_studio.dialogs import BridgeDialog
@@ -257,7 +257,7 @@ def test_ip_settings_in_the_inspector(qapp, tmp_path, monkeypatch):
 
     def fake_start(parent, project, gens, name, done, failed):
         calls.append(name)
-        gid = "hexbus_axil_top" if name == "hexbus" else "axiluart_phy"
+        gid = "hexbus_axil_top" if name == "hexbus" else "uart"
         done(name, gid, {"settings": {"baud": 9600}, "params": {"LGFLEN": 4}, "summary": "9600",
                                     "info": [["Baud", "9600"]]}, False)
         return None
