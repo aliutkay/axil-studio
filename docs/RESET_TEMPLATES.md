@@ -40,7 +40,9 @@ module eth_f_reset_synchronizer (
     input   clk,
     output  aclr_sync
 );
+
 wire aclr_sync_n;
+
     eth_f_altera_std_synchronizer_nocut #(
                     .depth(3),
                     .rst_value(1'b0)
@@ -50,7 +52,9 @@ wire aclr_sync_n;
                     .din(1'b1),
                     .dout(aclr_sync_n)
     );
+
 assign aclr_sync = ~aclr_sync_n;
+
 endmodule
 ```
 

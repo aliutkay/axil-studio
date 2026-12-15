@@ -11,6 +11,32 @@ Geliştirme aşamaları: **early-alpha → alpha → beta → release**. AXIL St
 - Her sürüm için bu dosyaya bir bölüm eklenir ve `early-alpha-<hub sürümü>` etiketi atılır.
 - early-alpha boyunca eski dosya biçimleriyle geriye dönük uyumluluk yoktur; alpha'dan itibaren sağlanır.
 
+## early-alpha 0.1.98 — Standartlar İngilizce; Gemini AXI incelemesi; AXI doğrulama şablonları
+
+- `docs/RESET_STANDARD.md` ve `docs/AXI_VERIFICATION_STANDARD.md` sıfırdan, doğrudan İngilizce yazıldı
+  (çeviri değil). Kural kimlikleri (RST-xx, AXV-xx) ve kaynak numaraları aynı kaldı.
+- Gemini'nin AXI doğrulama incelemesi birincil kaynaklarla kontrol edildi ve şu düzeltmeler yapıldı:
+  - [ARM4] artık 2019 tarihli Issue G blog yazısı değil; Issue J PDF'inin revizyon tablosu
+    ("AXI3, AXI4, AXI4-Lite, ACE, and ACE5 content removed", 2023/Mar/01).
+  - `wb2axip`: AXI4-Lite (`faxil_*`) ve AXI4-Stream (`faxis_*`) tam; AXI4 (full) `faxi_*` yalnızca işlevsel
+    olmayan bir alt küme (README ve `faxi_slave.v` başlığı). AXI4 (full) formal boşluğu, seçenekleri ve
+    istisna yazımı eklendi.
+  - Siemens AXI VIP: AXI3 BFM artık desteklenmiyor; AXI4 BFM Quartus Pro 25.1'de kullanımdan kaldırılacak
+    (deprecated) ilan edildi ve Altera AXI4 BFM'e geçiyor. Gemini'nin "lisans tamamen kaldırıldı" iddiası
+    kaynakta doğrulanamadı; yazılmadı.
+  - AXV-14: AXI4'te farklı `ARID`'li okuma verisinin araya karışabileceği (IHI 0022 H.c E1.12,
+    `Read_Interleaving_Disabled`) eklendi; manager ve interconnect senaryolarına ve kapanış ölçütlerine işlendi.
+  - CSR tablosu: `W1C` / `W1S` / pulse adlarının SystemRDL adı değil endüstri kısaltması olduğu yazıldı;
+    SystemRDL karşılıkları (`onwrite = woclr` / `woset`, `singlepulse`, `sw = rw / r / w`) verildi.
+  - AXV-12: H.c B1.1.3'e göre bellek erişimi sağlayan subordinate'in strobe'ları tam desteklemesi zorunlu
+    olduğu eklendi.
+- `RESET_STANDARD.md` [R1] artık AXI4 kurallarını içeren Issue H.c PDF'ine gidiyor (güncel sürüm yalnızca AXI5).
+- Yeni `docs/AXI_VERIFICATION_TEMPLATES.md` (İngilizce): `wb2axip`'ten aynen alınmış SymbiYosys işi, AXI4-Lite
+  property bağlantısı, indüksiyon invariant'ları ve reset parametreleri. Bu oturumda çalıştırılmadı; dokümanda
+  böyle yazılı.
+- `RESET_TEMPLATES.md` T1: Intel modülü alıntısındaki boş satırlar geri kondu (artık birebir aynı).
+- Arm doküman sunucuları (developer.arm.com, documentation-service.arm.com) ağ izin listesine eklendi.
+
 ## early-alpha 0.1.97 — Reset şablonları (üretici kodundan)
 
 - `docs/RESET_TEMPLATES.md` eklendi (İngilizce, doğrudan İngilizce yazıldı): T1 köprü (Verilog), T2 köprü (VHDL-93), T3 Quartus SDC false path,
