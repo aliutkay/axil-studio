@@ -109,6 +109,17 @@ passes them through, and the generator writes a `generic map` instead of editing
    second clock domain inside carries a bridge for that domain only.
 5. **Generators compute generic values; they do not write logic.** The only exceptions stay as today:
    the register-map slave (`axilgen`) and the interconnect (`xbargen`) are generated code.
+6. **Verification is phased (owner decision, 2026-12-16).** Each block first gets working code that is
+   largely tested and verified (V1 / V2 / V3 / V4 / V7, simulation), so the flow moves forward quickly.
+   Where a full proof does not finish in reasonable time, a bounded proof is accepted for now and marked
+   *bounded* in the README and in section 7 (first case: the `ufifo` V3, whose induction does not
+   converge because the FIFO memory is not reset). Closing every remaining case (unbounded proofs, the
+   deferred sweep sets, deeper V5 / V6 checks) is a later stage per block, listed in section 7, not a
+   blocker for the next step.
+7. **Every IP ships its board test tool.** The owner runs the board tests, so each IP has an IP
+   interface (`ips/<id>/interface/`, see `interfaces/README.md`) that drives the IP through the Debug
+   Bridge and checks it on the board, like the UART interface (line settings, terminal, hardware
+   validation). An IP without one gets it before its export-and-board step.
 
 ---
 
@@ -218,13 +229,17 @@ covered by tests (parser, validation, round trip through the project file).
 **1.6 Export and board.** HDL export (`axil_studio/core/export.py`) ships the UART VHDL, its `_pk`, the
 reset bridge and a `files.f` in compile order. Synthesise in Libero and Quartus (V8); run the Debug
 Bridge UART self-test on the board. *Done when* both tools synthesise without errors and the self-test
-passes. Then archive the UART Verilog (ask the owner where) and drop it from the export.
+passes. Quartus is not installed on the owner's computer yet: until it is, V8 runs in Libero only
+(PolarFire, Synplify Pro) for every finished block, and the Quartus half stays open in section 7. Then archive the UART Verilog (ask the owner where) and drop it from the export.
 
 ### Phase 2 — GPIO (`ips/axilgpio`)
 
 Same flow, smaller: **2.1** 1:1 VHDL with V1 / V2 (`NOUT`, `NIN`, `DEFAULT_OUTPUT`), **2.2** reset
 refactor with V3 / V4, **2.3** generics and VHDL `_pk`, **2.4** generator writes generics, **2.5** V5 with
-`faxil_slave`, **2.6** export and board.
+`faxil_slave`, **2.6** export and board. Before 2.6, **2.5b** the GPIO IP interface
+(`ips/axilgpio/interface/`, principle 7): write the outputs (load / set / clear / toggle), read the
+inputs, show change flags and the interrupt, and a hardware validation that checks the outputs and the
+inputs on the board (loopback or the owner's wiring), like the UART interface.
 
 ### Phase 3 — Studio blocks and the generated HDL
 
@@ -277,6 +292,9 @@ the generic editor records. Do this after Phase 1, when the generic editor exist
 | D3 | What happens to the Verilog after a block is converted? | Keep it in an archive folder as the V1 reference until Phase 4, then delete it from the IP packages. |
 | D4 | VHDL file location in IP packages | `ips/<id>/hdl/` holds the VHDL (the folder the package manifest names); the 1:1 reference goes to `ips/<id>/hdl/ref/` and is not exported. |
 | D5 | How far does the V2 matrix go for slow modules? | Every option combination at small sizes, plus the largest size for a few seeded sets. |
+| D6 | V3 for blocks whose induction does not converge (`ufifo`) | **Decided: bounded proof for now** (principle 6); an unbounded method (register correspondence, invariants) is a later stage. |
+| D7 | Board tests | **Decided:** the owner runs them; every IP ships a board test tool (principle 7). |
+| D8 | V8 without Quartus | **Decided:** Libero reports for every finished block now; Quartus when it is installed. |
 
 ---
 

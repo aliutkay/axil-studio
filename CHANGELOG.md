@@ -18,6 +18,15 @@ Geliştirme aşamaları: **early-alpha → alpha → beta → release**. AXIL St
 
 
 
+## (sürüm değişmedi) — Yol haritası: fazlı doğrulama, IP kart test aracı, Libero ile V8
+
+- `docs/ROADMAP_VHDL.md`: sahip kararları işlendi. İlke 6: doğrulama fazlı; önce büyük ölçüde test
+  edilmiş çalışan kod, tam kapanış (sınırsız kanıtlar, ertelenen setler) blok başına sonraki aşama.
+  Tam kanıt makul sürede bitmezse sınırlı kanıt şimdilik kabul edilir ve *bounded* diye işaretlenir
+  (ilk örnek `ufifo` V3). İlke 7: kart testlerini sahip yapar; her IP, kartta denemeyi sağlayan bir IP
+  arayüzüyle gelir (UART'taki gibi); GPIO için 2.5b adımı eklendi. Quartus kurulana kadar V8 yalnızca
+  Libero ile yapılır. Kararlar D6–D8 olarak 5. bölüme eklendi.
+
 ## early-alpha 0.1.108 — addrdecode'un VHDL-93 çevirisi (yol haritası 3.1)
 
 - `hdl/vhdl/interconnect/addrdecode.vhd`: `hdl/v2005/interconnect/addrdecode.v`'nin 1:1 VHDL-93
