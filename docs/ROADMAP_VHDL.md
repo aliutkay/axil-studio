@@ -16,8 +16,13 @@
 - Talk to the owner in **Turkish**. Write code, comments and the documents under `docs/` in **English**
   (written originally in English, not translated). `CHANGELOG.md` entries are **Turkish**.
 - Every commit:
-  1. runs `python scripts/bump_version.py` (raises `APP_VERSION` by 0.0.1);
-  2. adds a section `## early-alpha 0.1.xx — <title>` to `CHANGELOG.md`, above the previous section;
+  1. raises `APP_VERSION` by 0.0.1 **only** when it touches application paths (`axil_studio/`, `studio.py`,
+     `ips/`, `hdl/`, `generators/`, `interfaces/`, `requirements.txt`) and excluding any `*.md` file anywhere;
+     non-application paths (`docs/`, `tests/`, `.github/`, `.githooks/`, `scripts/`, `examples/`, `*.md`)
+     do not bump. `.githooks/pre-commit` runs `python scripts/bump_version.py --hook` automatically
+     (manual `python scripts/bump_version.py` still always bumps);
+  2. adds a section above the previous section in `CHANGELOG.md`: `## early-alpha 0.1.xx — <title>` when
+     `APP_VERSION` changed, or `## (sürüm değişmedi) — <title>` when it did not;
   3. passes the tests it touches (`python -m pytest tests/<file>.py -q`); run the full suite
      (`python -m pytest -q`, about 10 minutes) before pushing.
 - Branches: work on a feature branch. Push to `main` **only** when the owner says so ("maine gönder").

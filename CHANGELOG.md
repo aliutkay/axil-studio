@@ -5,11 +5,27 @@ Geliştirme aşamaları: **early-alpha → alpha → beta → release**. AXIL St
 
 **Sürüm kuralı**
 - Uygulamanın tek bir sürümü vardır (0.1.19'dan itibaren araçların ayrı sürümü yok).
-- Her commit sürümü 0.0.1 artırır; `.githooks/pre-commit` bunu kendiliğinden yapar
+- Sürüm yalnızca uygulama yollarını değiştiren commit'lerde (`axil_studio/`, `studio.py`, `ips/`, `hdl/`,
+  `generators/`, `interfaces/`, `requirements.txt`) 0.0.1 artırılır; `docs/`, `tests/`, `.github/`,
+  `.githooks/`, `scripts/`, `examples/` ve konumu ne olursa olsun `*.md` dosyaları sürümü artırmaz
+  (ör. `ips/uart/docs/README.md`). `.githooks/pre-commit` bunu kendiliğinden yapar
   (`git config core.hooksPath .githooks` ile etkinleştir).
 - `0.0.x`: düzeltme ve küçük değişiklik · `0.x.0`: yeni özellik · aşama değişimi (alpha, beta …) ayrıca duyurulur.
-- Her sürüm için bu dosyaya bir bölüm eklenir ve `early-alpha-<hub sürümü>` etiketi atılır.
+- Sürüm artan her commit için bu dosyaya `## early-alpha <sürüm> — <başlık>` bölümü eklenir ve
+  `early-alpha-<hub sürümü>` etiketi atılır; sürümün değişmediği commit'ler için `## (sürüm değişmedi) — <başlık>`
+  bölümü eklenir.
 - early-alpha boyunca eski dosya biçimleriyle geriye dönük uyumluluk yoktur; alpha'dan itibaren sağlanır.
+
+## (sürüm değişmedi) — Sürüm artırma kuralı: yalnızca uygulama değişikliklerinde
+
+- `scripts/bump_version.py` (`--hook`) güncellendi: yalnızca uygulama yollarından (`axil_studio/`, `studio.py`,
+  `ips/`, `hdl/`, `generators/`, `interfaces/`, `requirements.txt`) en az biri stage edildiyse `APP_VERSION`
+  0.0.1 artırılır; `docs/`, `tests/`, `.github/`, `.githooks/`, `scripts/`, `examples/` ve her yerdeki `*.md`
+  dosyaları hariç tutulur. `APP_VERSION` elle stage edildiyse yine dokunmaz; `--hook` olmadan her zaman artırır.
+- `.githooks/pre-commit` yorumu güncellendi ve Windows'ta bozuk Store `python3` saplaması yerine çalışan
+  Python yorumlayıcısını seçmesi sağlandı.
+- Sürüm kuralı `README.md`, `CHANGELOG.md` ve `docs/ROADMAP_VHDL.md` içinde güncellendi;
+  `tests/test_bump_version.py` eklendi.
 
 ## (sürüm değişmedi) — VHDL-93 kodlama kuralları
 

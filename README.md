@@ -627,15 +627,17 @@ Geliştirme aşaması: **early-alpha** (sonra alpha → beta → release). Uygul
 (`axil_studio/__init__.py` → `APP_VERSION`); hub'da, pencere başlıklarında ve **Yardım → Hakkında**'da gösterilir.
 Araçların ayrı sürümü yoktur. Kaydedilen proje dosyasına `generator` olarak yazan programın adı ve sürümü eklenir.
 
-**Her commit sürümü 0.0.1 artırır**. Bunu `.githooks/pre-commit` kendiliğinden yapar; depoyu klonladıktan sonra bir
-kez etkinleştir:
+**Yalnızca uygulamayı değiştiren commit'ler sürümü 0.0.1 artırır**. `.githooks/pre-commit` bunu kendiliğinden yapar;
+depoyu klonladıktan sonra bir kez etkinleştir:
 
 ```
 git config core.hooksPath .githooks
 ```
 
-Sürüm elle değiştirilmiş bir commit'te (ör. yeni özellik için 0.2.0) hook dokunmaz. Elle artırmak için:
-`python scripts/bump_version.py`.
+Uygulama yolları (`axil_studio/`, `studio.py`, `ips/`, `hdl/`, `generators/`, `interfaces/`, `requirements.txt`)
+değişirse sürüm artar; `docs/`, `tests/`, `.github/`, `.githooks/`, `scripts/`, `examples/` ve konumu ne olursa olsun
+`*.md` dosyaları (ör. `ips/uart/docs/README.md`) sürümü artırmaz. Sürüm elle değiştirilmiş bir commit'te (ör. yeni
+özellik için 0.2.0) hook dokunmaz. Elle artırmak için (her zaman artırır): `python scripts/bump_version.py`.
 
 ## Arayüz dili ve çeviriler
 
@@ -734,7 +736,7 @@ commit'in yanında görünür.
 | `ips/` | AXIL Studio ile gelen IP paketleri (`uart`, `axilgpio`): her biri `axil-ip.json`, kütüphane, `hdl/`, `generator/`, `interface/`, `docs/`, `examples/`, `tests/`; bkz. `ips/README.md` |
 | `generators/` | Uygulamanın kendi HDL üreticisi (`hexbus_axil_top`) ve SDK'sı (`sdk/axil_gen.py`); bkz. `generators/README.md` |
 | `examples/` | Örnek GPIO projesi ve config dosyaları; `cmd_seq/`: cmd_seq register haritası kütüphanesi ve komut sıralayıcılı örnek proje |
-| `.githooks/` | Commit başına sürüm artıran git hook'u (bkz. Sürümler) |
+| `.githooks/` | Uygulama değişikliklerinde sürümü 0.0.1 artıran git hook'u (bkz. Sürümler) |
 | `axil_studio/i18n/` | Çeviri altyapısı ve dil katalogları (`tr.json`) |
 | `axil_studio/assets/` | Uygulama simgesi (`axil_studio.svg`; kurulum paketleri için `.png` ve `.ico`) |
 | `tests/` | pytest testleri: `part1` (girdi → HDL spec), `part2` (HDL spec → Verilog), `data` (örnek girdiler ve beklenen HDL spec'ler), `golden` (beklenen Verilog) |

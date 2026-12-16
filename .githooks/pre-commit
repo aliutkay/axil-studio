@@ -1,8 +1,16 @@
 #!/bin/sh
-# Every commit raises AXIL Studio's version by 0.0.1 (see scripts/bump_version.py).
+# Application commits raise APP_VERSION by 0.0.1; docs, tests, .github/,
+# .githooks/, scripts/, examples/, and *.md files do not (see scripts/bump_version.py).
 # Enable once per clone:  git config core.hooksPath .githooks
 ROOT="$(git rev-parse --show-toplevel)"
-PY="$(command -v python3 || command -v python)"
+PY=""
+for cand in python3 python; do
+    p="$(command -v "$cand" 2>/dev/null || true)"
+    if [ -n "$p" ] && "$p" --version >/dev/null 2>&1; then
+        PY="$p"
+        break
+    fi
+done
 if [ -z "$PY" ]; then
     echo "pre-commit: Python bulunamadı, sürüm artırılmadı" >&2
     exit 0
