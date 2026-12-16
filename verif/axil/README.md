@@ -74,12 +74,22 @@ buffers and an input across words, a read-buffered 64-bit input) is proven; ten 
 are all caught, also by the Icarus testbench (`wide_regs`). In the project register map, the C header, the
 workbook and the Debug Bridge a wide register is shown as its words `<REG>_0` ... (`word_regs`).
 
+Step 3.3b, fifth batch (SystemRDL `swwe` / `swwel`): the bus writes the field only while the enable is 1
+(`swwe`) / 0 (`swwel`); the enable is an input (`true`: `i_<f>_swwe` / `i_<f>_swwel`) or another 1-bit RW,
+RO, W1S, W1T or RS field (`FIELD` or `REG.FIELD`, its value before the write). On RW, W1S, W1T, RS, W1C and W0C
+fields, also through an alias; a blocked write is no write: the field keeps its value or takes the IP's write
+(hwset / hwclr / we), and gives no `swmod`. The reference model gates each field's own write branch (the
+generator uses a mask of blocked bits per register). The map `swe` is proven; nine mutations (`SWE_MUTATIONS`)
+are all caught; the Icarus testbench (`swe_fields`) catches eight: a blocked write in the same clock as the
+IP's hwset is left to the proof.
+
 | Register map | Contents | Parameter sets | Result |
 |---|---|---|---|
 | `allkinds` | every field kind and both strobes, all kinds in one register, an unused offset | 4 | 4 / 4 proven |
 | `single` | one 32-bit RW register (REG_AW = 1) | 4 | 4 / 4 proven |
 | `readonly` | CONST, RO, RO sync with a read strobe | 4 | 4 / 4 proven |
 | `sparse` | full-width W1C / PULSE / RW at offsets 0x00, 0x24, 0x3C (REG_AW = 4) | 4 | 4 / 4 proven |
+| `swe` | swwe / swwel: inputs and field enables, RW (also with hwset and through an alias), W1S / W1T / RS, W1C / W0C, swmod | 4 | 4 / 4 proven |
 | `wide` | wide registers: 64 / 128 bits, fields across words, write buffer, read buffer | 4 | 4 / 4 proven |
 | `cnt` | counters: up, up / down, down only, steps > 1, saturation, thresholds, wrap with overflow / underflow, RW and RC, 32 bits | 4 | 4 / 4 proven |
 | `hwb` | we / hwset / hwclr on RW, W1S, W1T, RS fields, swmod / swacc, hw = rw flags, edge interrupts, enable / mask, an alias writing those fields | 4 | 4 / 4 proven |

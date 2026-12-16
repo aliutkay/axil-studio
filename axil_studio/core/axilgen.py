@@ -71,6 +71,9 @@ COUNTER_KINDS = ("RW", "RC")                            # counter: the bus write
 COUNTER_FLAGS = ("counter", "incrsaturate", "decrsaturate", "overflow", "underflow")
 COUNTER_INTS = ("incrvalue", "decrvalue")
 COUNTER_THRESHOLDS = ("incrthreshold", "decrthreshold")
+# SystemRDL swwe / swwel (3.3b batch E): fields whose bus write an enable can block
+SWWE_KINDS = ("RW",) + STORED_KINDS + ("W1C", "W0C")
+SWWE_REF_KINDS = ("RW", "RO") + STORED_KINDS           # kinds of a 1-bit field used as the enable
 # Kinds whose read changes the field (the Debug Bridge must not poll them)
 READ_SIDE_EFFECT_KINDS = ("RC", "RS")
 # Write actions of an alias register's field on the primary register's field (SystemRDL alias):
@@ -129,6 +132,15 @@ class SpecError(ValueError):
     pass
 
 
+def swwe_in(v):
+    """swwe / swwel as a file holds it (true: an input port, or a field name) -> "true" / name / ""."""
+    return "true" if v is True else "" if v in (None, False, "") else str(v)
+
+
+def swwe_out(v):
+    return True if v == "true" else v
+
+
 def parse_int(text):
     text = str(text).strip().replace("_", "")
     if not text:
@@ -169,6 +181,11 @@ class FieldSpec:
     decrthreshold: Optional[int] = None   # o_<f>_decrthreshold: value <= this
     overflow: bool = False  # o_<f>_overflow: one clock after the counter wrapped up
     underflow: bool = False # o_<f>_underflow: one clock after the counter wrapped down
+    # SystemRDL swwe / swwel (3.3b batch E): the bus writes the field only while the enable is 1 (swwe)
+    # / 0 (swwel); "true": an input i_<f>_swwe / i_<f>_swwel, else FIELD or REG.FIELD (a 1-bit field);
+    # a blocked write leaves the field as the IP's writes make it (no swmod)
+    swwe: str = ""
+    swwel: str = ""
 
     @property
     def counts_up(self):
@@ -220,6 +237,9 @@ class FieldSpec:
         for k in COUNTER_THRESHOLDS:
             if getattr(self, k) is not None:
                 d[k] = getattr(self, k)
+        for k in ("swwe", "swwel"):
+            if getattr(self, k):
+                d[k] = swwe_out(getattr(self, k))
         return d
 
     @staticmethod
@@ -234,7 +254,8 @@ class FieldSpec:
                          *(str(d.get(k, "")) for k in ("hw", "intr_type", "enable", "mask")),
                          **{k: bool(d.get(k, False)) for k in COUNTER_FLAGS},
                          **{k: parse_int(d.get(k, 0)) for k in COUNTER_INTS},
-                         **{k: (parse_int(d[k]) if d.get(k) is not None else None) for k in COUNTER_THRESHOLDS})
+                         **{k: (parse_int(d[k]) if d.get(k) is not None else None) for k in COUNTER_THRESHOLDS},
+                         swwe=swwe_in(d.get("swwe")), swwel=swwe_in(d.get("swwel")))
 
 
 @dataclass
@@ -557,6 +578,19 @@ class ModuleSpec:
         if f.intr_type not in INTR_TYPES or (f.intr_type and (r.alias or f.kind not in FLAG_KINDS)):
             errs.append(tr("{0}: an interrupt type (posedge, negedge, bothedge) can only be used on W1C, W0C and RC bit fields").format(where))
         errs.extend(self._counter_errors(r, f, where))
+        if f.swwe or f.swwel:
+            if f.swwe and f.swwel:
+                errs.append(tr("{0}: use swwe or swwel, not both").format(where))
+            if r.alias or r.words > 1 or f.counter or f.kind not in SWWE_KINDS:
+                errs.append(tr("{0}: swwe / swwel can only be used on RW, W1S, W1T, RS, W1C and W0C bit fields (not a counter)").format(where))
+            ref = f.swwe or f.swwel
+            if ref != "true":
+                hit = self.ref_field(r, ref)
+                if hit is None:
+                    errs.append(tr("{0}: swwe / swwel '{1}' is not a bit field").format(where, ref))
+                elif hit[0].alias or hit[0].words > 1 or hit[1].width != 1 or hit[1].kind not in SWWE_REF_KINDS \
+                        or hit[1].counter or hit[1] is f:
+                    errs.append(tr("{0}: swwe / swwel '{1}' must be another 1-bit RW, RO, W1S, W1T or RS bit field").format(where, ref))
         if f.irq_enable or f.irq_mask:
             if f.irq_enable and f.irq_mask:
                 errs.append(tr("{0}: use enable or mask, not both").format(where))
@@ -665,6 +699,10 @@ def field_ports(reg, f):
             ports.append((f"i_{base}_hwset", 1, "hardware set"))
         if f.hwclr:
             ports.append((f"i_{base}_hwclr", 1, "hardware clear"))
+    if f.swwe == "true":
+        ports.append((f"i_{base}_swwe", 1, "bus write enable"))
+    if f.swwel == "true":
+        ports.append((f"i_{base}_swwel", 1, "bus write enable, active low"))
     if f.swmod:
         ports.append((f"o_{base}_swmod", 1, "swmod strobe"))
     if f.swacc:
@@ -858,6 +896,48 @@ def gen_verilog(spec: ModuleSpec, template=EASYAXIL):
     # ---------------------------------------------------------------- register logic
     read_val, irq_terms, irq_flags, L = {}, [], [], []
     a = L.append
+
+    def cur(r, f):
+        """Value of 1-bit field f of register r (a swwe / swwel enable)."""
+        b = fbase(r, f)
+        if f.kind == "RW":
+            return f"r_{n(r)}[{f.lsb}]"
+        if f.kind in STORED_KINDS:
+            return f"s_{n(r)}[{f.lsb}]"
+        return f"s2_{b}" if f.sync else f"i_{b}"
+
+    def sw_en(r, f):
+        """Expression that is 1 while the bus may write field f (None: always)."""
+        ref = f.swwe or f.swwel
+        if not ref:
+            return None
+        if ref == "true":
+            e = f"i_{fbase(r, f)}_{'swwe' if f.swwe else 'swwel'}"
+        else:
+            e = cur(*spec.ref_field(r, ref))
+        return e if f.swwe else f"!{e}"
+
+    gated = [r for r in regs if any(f.swwe or f.swwel for f in r.fields)]
+
+    def g(r, new, old):
+        """new where the bus may write, old on the bits of fields whose write is blocked."""
+        return new if r not in gated else f"(({new} & ~swb_{n(r)}) | ({old} & swb_{n(r)}))"
+
+    def gm(r):
+        return f" & ~swb_{n(r)}" if r in gated else ""
+
+    if gated:
+        a("\t// Bus write enables (SystemRDL swwe / swwel): swb_<reg> is 1 on the bits of the fields whose")
+        a("\t// bus write is blocked now; those bits keep their value (or take the IP's write)")
+        for r in gated:
+            src = {}
+            for f in r.fields:
+                if f.swwe or f.swwel:
+                    e = sw_en(r, f)
+                    blk = e[1:] if f.swwel else f"!{e}"      # 1 while the write is blocked
+                    src[f.name] = f"({blk})" if f.width == 1 else f"{{{f.width}{{{blk}}}}}"
+            a(f"\twire\t[31:0]\tswb_{n(r)} = " + _concat_kind(r, src) + ";")
+        a("")
     if rw:
         a("\t// RW fields: one word per register, written with apply_wstrb()")
         a("\t// apply_wstrb(old_data, new_data, write_strobes)")
@@ -876,11 +956,11 @@ def gen_verilog(spec: ModuleSpec, template=EASYAXIL):
             a("\tbegin")
             a(f"\t\tcase({sel('awskd_addr')})")
             for r in rw_plain:
-                a(f"\t\t{idx(r)}:\tr_{n(r)} <= wskd_r_{n(r)} & {_hex(32, r.mask_of('RW'))};")
+                a(f"\t\t{idx(r)}:\tr_{n(r)} <= {g(r, f'wskd_r_{n(r)}', f'r_{n(r)}')} & {_hex(32, r.mask_of('RW'))};")
             for r in rw_plain:
                 m = r.mask_of("RW")
                 for al in alias_writes(r, m):
-                    a(f"\t\t{idx(al)}:\tr_{n(r)} <= {alias_expr(f'r_{n(r)}', al, m)} & {_hex(32, m)};\t// alias {al.name}")
+                    a(f"\t\t{idx(al)}:\tr_{n(r)} <= {g(r, alias_expr(f'r_{n(r)}', al, m), f'r_{n(r)}')} & {_hex(32, m)};\t// alias {al.name}")
             a("\t\tendcase")
             a("\tend")
         a("")
@@ -890,9 +970,9 @@ def gen_verilog(spec: ModuleSpec, template=EASYAXIL):
         for r in rw_hw:
             m = r.mask_of("RW")
             x = f"r_{n(r)}"
-            e = f"\t\t{wsel(r)} ? wskd_r_{n(r)}"
+            e = f"\t\t{wsel(r)} ? {g(r, f'wskd_r_{n(r)}', hw_expr(r, x, ('RW',)))}"
             for al in alias_writes(r, m):
-                e += f"\n\t\t: {wsel(al)} ? {alias_hw_expr(x, al, m, r, ('RW',))}"
+                e += f"\n\t\t: {wsel(al)} ? {g(r, alias_hw_expr(x, al, m, r, ('RW',)), hw_expr(r, x, ('RW',)))}"
             a(f"\tassign\tr_next_{n(r)} =")
             a(e + f"\n\t\t: {hw_expr(r, x, ('RW',))};")
         for r in rw_hw:
@@ -952,7 +1032,7 @@ def gen_verilog(spec: ModuleSpec, template=EASYAXIL):
             a("\tif (i_reset)")
             a(f"\t\tf_{n(r)} <= 0;")
             a(f"\telse if (axil_write_ready && {sel('awskd_addr')} == {idx(r)})")
-            a(f"\t\tf_{n(r)} <= (f_{n(r)} & ~(apply_wstrb(0, wskd_data, wskd_strb) & {_hex(32, r.mask_of('W1C'))}))")
+            a(f"\t\tf_{n(r)} <= (f_{n(r)} & ~(apply_wstrb(0, wskd_data, wskd_strb) & {_hex(32, r.mask_of('W1C'))}{gm(r)}))")
             a(f"\t\t\t\t| w1c_set_{n(r)};")
             a("\telse")
             a(f"\t\tf_{n(r)} <= f_{n(r)} | w1c_set_{n(r)};")
@@ -964,9 +1044,9 @@ def gen_verilog(spec: ModuleSpec, template=EASYAXIL):
         for r in stored:
             m = r.mask_of(*STORED_KINDS)
             x = f"s_{n(r)}"
-            e = f"\t\t{wsel(r)} ? {write_expr(x, r.mask_of('RS'), r.mask_of('W1S'), 0, r.mask_of('W1T'))}"
+            e = f"\t\t{wsel(r)} ? {g(r, write_expr(x, r.mask_of('RS'), r.mask_of('W1S'), 0, r.mask_of('W1T')), hw_expr(r, x, STORED_KINDS))}"
             for al in alias_writes(r, m):
-                e += f"\n\t\t: {wsel(al)} ? {alias_hw_expr(x, al, m, r, STORED_KINDS)}"
+                e += f"\n\t\t: {wsel(al)} ? {g(r, alias_hw_expr(x, al, m, r, STORED_KINDS), hw_expr(r, x, STORED_KINDS))}"
             a(f"\tassign\ts_next_{n(r)} =")
             a(e + f"\n\t\t: {hw_expr(r, x, STORED_KINDS)};")
         for r in stored:
@@ -993,7 +1073,7 @@ def gen_verilog(spec: ModuleSpec, template=EASYAXIL):
         for r in sticky:
             clr = []
             if r.mask_of("W0C"):
-                clr.append(f"({wsel(r)} ? (apply_wstrb(0, ~wskd_data, wskd_strb) & {_hex(32, r.mask_of('W0C'))}) : 32'h0)")
+                clr.append(f"({wsel(r)} ? (apply_wstrb(0, ~wskd_data, wskd_strb) & {_hex(32, r.mask_of('W0C'))}{gm(r)}) : 32'h0)")
             if r.mask_of("RC"):
                 clr.append(f"({rsel(r)} ? {_hex(32, r.mask_of('RC'))} : 32'h0)")
             a("\talways @(posedge S_AXI_ACLK)")
@@ -1086,13 +1166,14 @@ def gen_verilog(spec: ModuleSpec, template=EASYAXIL):
         """Condition of a swmod / swacc strobe: a write of the field (its register or an alias writing
         it, a byte of the field strobed), a read changing it (swmod) or any read (swacc)."""
         c = []
+        en = f" && {sw_en(r, f)}" if sw_en(r, f) else ""     # a blocked write is no write
         if f.kind not in ("RO", "RC"):      # a write of a field the bus can write
-            c.append(f"({wsel(r)} && {lanes(f)})")
+            c.append(f"({wsel(r)} && {lanes(f)}{en})")
         for al in aliases:
             if spec.primary(al) is r:
-                af = next((g for g in al.fields if g.name.upper() == f.name.upper()), None)
+                af = next((x for x in al.fields if x.name.upper() == f.name.upper()), None)
                 if af is not None and af.kind != "RO":
-                    c.append(f"({wsel(al)} && {lanes(f)})")
+                    c.append(f"({wsel(al)} && {lanes(f)}{en})")
         if k == "swacc" or f.kind in READ_SIDE_EFFECT_KINDS:
             c.append(rsel(r))
         if k == "swacc":
@@ -1380,6 +1461,8 @@ def gen_markdown(spec: ModuleSpec):
             props += [f.intr_type] if f.intr_type else []
             props += [f"enable = {f.irq_enable}"] if f.irq_enable else []
             props += [f"mask = {f.irq_mask}"] if f.irq_mask else []
+            props += [k if getattr(f, k) == "true" else f"{k} = {getattr(f, k)}"
+                      for k in ("swwe", "swwel") if getattr(f, k)]
             if f.counter:
                 props += ["counter"] + ([f"incrvalue = {f.incr_step}"] if f.counts_up else []) + \
                     ([f"decrvalue = {f.decrvalue}"] if f.counts_down else []) + \
@@ -1602,6 +1685,7 @@ def gen_testbench(spec: ModuleSpec, seed=1):
     base_addr = base & ~(spec.span - 1) & 0xFFFFFFFF
     state = {}              # per-register model: values of the fields with storage (key: primary register)
     inputs = {}             # current value driven on each RO input
+    swin = {}               # current value driven on each swwe / swwel input
 
     def target(r, f):
         """(register, field) holding the value of field f of register r (an alias: its primary's)."""
@@ -1622,13 +1706,26 @@ def gen_testbench(spec: ModuleSpec, seed=1):
                 v |= (inputs.get((t.name, tf.name), 0) << f.lsb) & f.mask
         return v
 
+    def sw_allowed(r, f):
+        """The bus may write field f of register r now (swwe / swwel, from the values before the write)."""
+        ref = f.swwe or f.swwel
+        if not ref:
+            return True
+        if ref == "true":
+            v = swin.get(f"i_{fbase(r, f)}_{'swwe' if f.swwe else 'swwel'}", 0)
+        else:
+            er, ef = spec.ref_field(r, ref)
+            v = state.get((er.name, ef.name), inputs.get((er.name, ef.name), 0))
+        return bool(v) == bool(f.swwe)
+
     def written(r, data, strb):
         """Model of a bus write to r."""
         lanes = sum(0xFF << (8 * i) for i in range(4) if strb >> i & 1)
+        allowed = {f.name: sw_allowed(*target(r, f)) for f in r.fields}
         for f in r.fields:
             t, tf = target(r, f)
             key = (t.name, tf.name)
-            if key not in state:
+            if key not in state or not allowed[f.name]:
                 continue
             cur, m = state[key] << f.lsb, f.mask
             ones = data & lanes & m
@@ -1690,6 +1787,12 @@ def gen_testbench(spec: ModuleSpec, seed=1):
             if f.kind in ("W1C",) + STICKY_KINDS:
                 state[(r.name, f.name)] = 0
 
+    en_ports = [n for d, w, n, c in ports if n.endswith("_swwe")]
+    if en_ports:                       # bus writes allowed (swwe inputs 1; swwel inputs stay 0)
+        for p in en_ports:
+            swin[p] = 1
+            a(f"        {p} = 1;")
+        a("        @(posedge clk);")
     a("        // 1) Reset values")
     for r in regs:
         rd(r, f"{r.name} reset")
@@ -1790,12 +1893,13 @@ def gen_testbench(spec: ModuleSpec, seed=1):
             b = fbase(r, f)
             if f.swmod:
                 a(f"        cnt_o_{b}_swmod = 0;")
+                once = int(f.kind == "RC" or sw_allowed(r, f))    # a blocked write gives none
                 if f.kind == "RC":
                     rd(r, f"{r.name}.{f.name} swmod read")
                 else:
                     wr(r, _rw_bits(r, state, spec))
                 a("        repeat (2) @(posedge clk);")
-                a(f"        check(\"o_{b}_swmod\", cnt_o_{b}_swmod, 1);")
+                a(f"        check(\"o_{b}_swmod\", cnt_o_{b}_swmod, {once});")
                 lanes = sum(1 << i for i in range(f.lsb // 8, f.msb // 8 + 1))
                 if f.kind != "RC" and lanes != 0xF:       # a write of the other bytes only
                     a(f"        cnt_o_{b}_swmod = 0;")
@@ -1812,6 +1916,42 @@ def gen_testbench(spec: ModuleSpec, seed=1):
                 rd(r, f"{r.name}.{f.name} swacc read")
                 a("        repeat (2) @(posedge clk);")
                 a(f"        check(\"o_{b}_swacc\", cnt_o_{b}_swacc, 1);")
+        # bus write enables (swwe / swwel): a write while blocked, then while allowed
+        for f in sorted(r.fields, key=lambda f: f.lsb):
+            if not (f.swwe or f.swwel) or r.alias:
+                continue
+            b, key, ones = fbase(r, f), (r.name, f.name), (1 << f.width) - 1
+            if f.kind in ("W1C", "W0C") and f.intr_type:
+                continue
+            for on in (False, True):
+                word = "allowed" if on else "blocked"
+                if not _tb_set_sw(a, spec, r, f, on, state, inputs, swin, wr):
+                    continue
+                if f.swmod:
+                    a(f"        cnt_o_{b}_swmod = 0;")
+                if f.kind in ("W1C", "W0C"):
+                    a(f"        i_{b} = {_hex(f.width, ones)}; @(posedge clk); i_{b} = 0; @(posedge clk);")
+                    state[key] = ones
+                    keep = _rw_bits(r, state, spec) & ~f.mask
+                    wr(r, keep | (ones << f.lsb if f.kind == "W1C" else 0))
+                    rd(r, f"{r.name}.{f.name} clear {word}")
+                else:
+                    v = ones if f.kind in ("W1S", "W1T") else ~state[key] & ones
+                    wr(r, (_rw_bits(r, state, spec) & ~f.mask) | (v << f.lsb))
+                    rd(r, f"{r.name}.{f.name} write {word}")
+                    a(f"        check(\"o_{b} write {word}\", o_{b}, 32'h{state[key]:X});")
+                if f.swmod:
+                    a("        repeat (2) @(posedge clk);")
+                    a(f"        check(\"o_{b}_swmod write {word}\", cnt_o_{b}_swmod, {int(on)});")
+                for al in spec.regs:           # a write through an alias is blocked / allowed too
+                    af = next((x for x in al.fields if x.name.upper() == f.name.upper()), None) \
+                        if al.alias and spec.primary(al) is r else None
+                    if af is None or af.kind == "RO":
+                        continue
+                    v = ~state[key] & ones if af.kind == "RW" else ones
+                    wr(al, (_rw_bits(al, state, spec) & ~af.mask) | (v << af.lsb))
+                    rd(r, f"{r.name}.{f.name} write {word} through {al.name}")
+                    a(f"        check(\"o_{b} {word} through {al.name}\", o_{b}, 32'h{state[key]:X});")
         # counters
         for f in sorted(r.fields, key=lambda f: f.lsb):
             if f.counter and not r.alias:
@@ -2020,6 +2160,30 @@ def _tb_wide(a, r, base_addr, rnd):
                 a(f"        axi_read({addr(k)}, v); check(\"{r.name} word {k} latched before the write\", v, 32'h{word(st['rb'], k):08X});")
             read_all("after the write")
     a("")
+
+
+def _tb_set_sw(a, spec, r, f, on, state, inputs, swin, wr):
+    """Drive or write the swwe / swwel enable of field f so that the bus may (on) or may not write
+    it; False when a write cannot give the enable field that value (a W1S field cannot be cleared)."""
+    ref = f.swwe or f.swwel
+    want = int(on) if f.swwe else int(not on)
+    if ref == "true":
+        p = f"i_{fbase(r, f)}_{'swwe' if f.swwe else 'swwel'}"
+        swin[p] = want
+        a(f"        {p} = {want}; @(posedge clk);")
+        return True
+    er, ef = spec.ref_field(r, ref)
+    if ef.kind == "RO":
+        inputs[(er.name, ef.name)] = want
+        a(f"        i_{fbase(er, ef)} = {want}; repeat ({3 if ef.sync else 1}) @(posedge clk);")
+        return True
+    if state[(er.name, ef.name)] == want:
+        return True
+    if ef.kind == "W1S" and not want:
+        return False
+    keep = _rw_bits(er, state, spec) & ~ef.mask
+    wr(er, keep | ((1 if ef.kind == "W1T" else want) << ef.lsb))      # W1T: a 1 inverts it
+    return True
 
 
 def _tb_counter(a, r, f, state, rd, wr, keep):

@@ -22,7 +22,8 @@ IP wrapper (<module>.hdlspec.json, "axil-ip-hdlspec"):
                             hw ("rw": flag value output), intr_type (posedge / negedge / bothedge),
                             enable / mask (FIELD or REG.FIELD gating the flag's interrupt),
                             counter with incrvalue, decrvalue, incrsaturate, decrsaturate,
-                            incrthreshold, decrthreshold, overflow, underflow (RW / RC)
+                            incrthreshold, decrthreshold, overflow, underflow (RW / RC),
+                            swwe / swwel (true: an input, or FIELD / REG.FIELD)
 
 Interconnect (<module>.hdlspec.json, "axil-xbar-hdlspec"):
     module                  Verilog module name
@@ -70,7 +71,8 @@ def ip_hdlspec(spec: "G.ModuleSpec"):
                    **{k: getattr(f, a) for k, a in FIELD_TEXTS if getattr(f, a)},
                    **{k: True for k in G.COUNTER_FLAGS if getattr(f, k)},
                    **{k: getattr(f, k) for k in G.COUNTER_INTS if getattr(f, k)},
-                   **{k: getattr(f, k) for k in G.COUNTER_THRESHOLDS if getattr(f, k) is not None}}
+                   **{k: getattr(f, k) for k in G.COUNTER_THRESHOLDS if getattr(f, k) is not None},
+                   **{k: G.swwe_out(getattr(f, k)) for k in ("swwe", "swwel") if getattr(f, k)}}
                   for f in sorted(r.fields, key=lambda f: f.lsb)]
         regs.append({"name": r.name, "offset": f"0x{r.offset:02X}", "wr_strobe": bool(r.wr_strobe),
                      "rd_strobe": bool(r.rd_strobe), "fields": fields})
@@ -156,7 +158,8 @@ def _ip_spec(d):
                               **{k: bool(f.get(k, False)) for k in G.COUNTER_FLAGS},
                               **{k: parse_int(f.get(k, 0)) for k in G.COUNTER_INTS},
                               **{k: (parse_int(f[k]) if f.get(k) is not None else None)
-                                 for k in G.COUNTER_THRESHOLDS})
+                                 for k in G.COUNTER_THRESHOLDS},
+                              swwe=G.swwe_in(f.get("swwe")), swwel=G.swwe_in(f.get("swwel")))
                   for f in r.get("fields", [])]
         regs.append(G.RegSpec(str(r["name"]), parse_int(r["offset"]), "", bool(r.get("wr_strobe", False)),
                               bool(r.get("rd_strobe", False)), fields, alias=str(r.get("alias", "")),

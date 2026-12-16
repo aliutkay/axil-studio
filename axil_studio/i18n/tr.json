@@ -1903,8 +1903,12 @@
  "{0}: regwidth must be one of {1}": "{0}: regwidth şunlardan biri olmalı: {1}",
  "{0}: swacc cannot be used on PULSE and CONST bit fields": "{0}: swacc PULSE ve CONST alanlarında kullanılamaz",
  "{0}: swmod can only be used on bit fields the bus writes or a read changes": "{0}: swmod sadece bus'ın yazdığı veya okumanın değiştirdiği alanlarda kullanılabilir",
+ "{0}: swwe / swwel '{1}' is not a bit field": "{0}: swwe / swwel '{1}' bir alan değil",
+ "{0}: swwe / swwel '{1}' must be another 1-bit RW, RO, W1S, W1T or RS bit field": "{0}: swwe / swwel '{1}' başka bir 1 bitlik RW, RO, W1S, W1T veya RS alan olmalı",
+ "{0}: swwe / swwel can only be used on RW, W1S, W1T, RS, W1C and W0C bit fields (not a counter)": "{0}: swwe / swwel yalnızca RW, W1S, W1T, RS, W1C ve W0C alanlarında kullanılabilir (sayaçta değil)",
  "{0}: the name of its word {1} ({0}_{1}) is already a register": "{0}: {1}. kelimesinin adı ({0}_{1}) zaten bir register",
  "{0}: use enable or mask, not both": "{0}: enable veya mask kullan, ikisini birden değil",
+ "{0}: use swwe or swwel, not both": "{0}: swwe veya swwel kullanın, ikisini birden değil",
  "{0}: {1} has no bit field of this name": "{0}: {1} register'ında bu adda alan yok",
  "{0}: {1} must be between 0 and {2}": "{0}: {1} 0 ile {2} arasında olmalı",
  "{0}: {1} needs counter": "{0}: {1} için counter gerekir"

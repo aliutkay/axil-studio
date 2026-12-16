@@ -18,6 +18,18 @@ Geliştirme aşamaları: **early-alpha → alpha → beta → release**. AXIL St
 
 
 
+## early-alpha 0.1.114 — axilgen: yazma izinleri swwe / swwel (3.3b, E grubu)
+
+- SystemRDL `swwe` / `swwel`: bus alanı yalnızca izin 1 (`swwe`) / 0 (`swwel`) iken yazar. İzin bir giriş
+  (`i_<alan>_swwe` / `i_<alan>_swwel`) ya da başka bir 1 bitlik RW, RO, W1S, W1T veya RS alan olabilir
+  (`ALAN` veya `REG.ALAN`, yazmadan önceki değeri).
+- RW, W1S, W1T, RS, W1C ve W0C alanlarında, alias üzerinden yazmada da geçerli. Engellenen yazma yazma
+  sayılmaz: alan değerini korur ya da çekirdeğin yazmasını (hwset / hwclr / we) alır, `swmod` vermez.
+- V5: `swe` haritası 4 / 4 parametre setinde kanıtlandı; 9 mutasyonun hepsi yakalandı, önceki kanıtlar ve
+  mutasyonlar yeniden geçti. Icarus testbench (`swe_fields`, 93 kontrol) 9 mutasyonun 8'ini yakalıyor;
+  çekirdeğin hwset'iyle aynı clock'taki engellenmiş yazma yalnızca kanıtta.
+- Mevcut haritaların çıktısı birebir aynı (62 golden dosyası).
+
 ## early-alpha 0.1.113 — axilgen: geniş register'lar, okuma / yazma tamponları (3.3b, D grubu)
 
 - SystemRDL geniş register: `regwidth` 64 veya 128 (bus 32 bit). Register, ofsetinden başlayarak her adreste

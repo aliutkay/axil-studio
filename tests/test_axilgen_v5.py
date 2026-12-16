@@ -196,3 +196,30 @@ def test_wide_mutation_is_caught(mid, old, new, skid, why):
     assert text.count(old) == 1, f"mutation anchor not found once: {old!r}"
     r = V.check(spec, skid, 0, 0, text=text.replace(old, new), timeout=900)
     assert r["status"] == "FAIL", f"{mid} ({why}) was not caught: {r['status']}\n" + r["log"][-2000:]
+
+
+# SystemRDL swwe / swwel of 3.3b batch E (spec "swe")
+SWE_MUTATIONS = [
+    ("swwel_polarity", "{8{!i_ctrl_speed_swwe}}, {4{r_ctrl[0]}}", "{8{!i_ctrl_speed_swwe}}, {4{!r_ctrl[0]}}", 0,
+     "swwel: the write is allowed while the enable is 0"),
+    ("swwe_input_ignored", "{8{!i_ctrl_speed_swwe}}", "8'h0", 1, "swwe input"),
+    ("wrong_enable_field", "{4{!s_ctrl[1]}}", "{4{!s_ctrl[0]}}", 0, "swwe = CTRL.UNLK"),
+    ("blocked_drops_hw_write",
+     "((wskd_r_ctrl & ~swb_ctrl) | (((r_ctrl & ~32'hF00000) | ((i_ctrl_lim_hwset ? 32'hF00000 : r_ctrl) & 32'hF00000)) & swb_ctrl))",
+     "((wskd_r_ctrl & ~swb_ctrl) | (r_ctrl & swb_ctrl))", 1, "a blocked write is no write: the IP's hwset applies"),
+    ("alias_write_not_gated", "& ~32'hFFF0)) & ~swb_ctrl) | (", "& ~32'hFFF0)) & ~32'h0) | (", 0,
+     "a write through an alias is blocked too"),
+    ("w1c_clear_not_gated", "& 32'h300F & ~swb_flags))", "& 32'h300F))", 1, "W1C clearing write blocked"),
+    ("w0c_clear_not_gated", "& 32'h300 & ~swb_flags)", "& 32'h300)", 0, "W0C clearing write blocked"),
+    ("stored_not_gated", "& ~swb_sto) | (s_sto & swb_sto))", ") | (s_sto & 32'h0))", 1, "W1S / W1T / RS writes blocked"),
+    ("swmod_on_blocked_write", "wskd_strb[0] && i_flags_f1_swwe);", "wskd_strb[0]);", 0, "no swmod for a blocked write"),
+]
+
+
+@pytest.mark.parametrize("mid,old,new,skid,why", SWE_MUTATIONS, ids=[m[0] for m in SWE_MUTATIONS])
+def test_swe_mutation_is_caught(mid, old, new, skid, why):
+    spec = V.SPECS["swe"]
+    text = G.gen_verilog(spec)
+    assert text.count(old) == 1, f"mutation anchor not found once: {old!r}"
+    r = V.check(spec, skid, 0, 0, text=text.replace(old, new), timeout=900)
+    assert r["status"] == "FAIL", f"{mid} ({why}) was not caught: {r['status']}\n" + r["log"][-2000:]

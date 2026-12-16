@@ -1,0 +1,178 @@
+{
+  "format": "axil-ip-hdlspec",
+  "version": 1,
+  "module": "swe_fields",
+  "hdl_designer_wrapper": true,
+  "registers": [
+    {
+      "name": "CTRL",
+      "offset": "0x00",
+      "wr_strobe": false,
+      "rd_strobe": false,
+      "fields": [
+        {
+          "name": "LOCK",
+          "lsb": 0,
+          "width": 1,
+          "kind": "RW",
+          "reset": "0x0",
+          "irq": false,
+          "sync": false
+        },
+        {
+          "name": "UNLK",
+          "lsb": 1,
+          "width": 1,
+          "kind": "W1S",
+          "reset": "0x0",
+          "irq": false,
+          "sync": false
+        },
+        {
+          "name": "MODE",
+          "lsb": 4,
+          "width": 4,
+          "kind": "RW",
+          "reset": "0x3",
+          "irq": false,
+          "sync": false,
+          "swmod": true,
+          "swwel": "LOCK"
+        },
+        {
+          "name": "SPEED",
+          "lsb": 8,
+          "width": 8,
+          "kind": "RW",
+          "reset": "0x40",
+          "irq": false,
+          "sync": false,
+          "swwe": true
+        },
+        {
+          "name": "KEY",
+          "lsb": 16,
+          "width": 1,
+          "kind": "RO",
+          "reset": "0x0",
+          "irq": false,
+          "sync": false
+        },
+        {
+          "name": "LIM",
+          "lsb": 20,
+          "width": 4,
+          "kind": "RW",
+          "reset": "0x9",
+          "irq": false,
+          "sync": false,
+          "hwset": true,
+          "swwe": "KEY"
+        }
+      ]
+    },
+    {
+      "name": "STO",
+      "offset": "0x04",
+      "wr_strobe": false,
+      "rd_strobe": false,
+      "fields": [
+        {
+          "name": "S",
+          "lsb": 0,
+          "width": 4,
+          "kind": "W1S",
+          "reset": "0x0",
+          "irq": false,
+          "sync": false,
+          "swwe": "CTRL.UNLK"
+        },
+        {
+          "name": "T",
+          "lsb": 4,
+          "width": 4,
+          "kind": "W1T",
+          "reset": "0x0",
+          "irq": false,
+          "sync": false,
+          "swwel": true
+        },
+        {
+          "name": "Q",
+          "lsb": 8,
+          "width": 8,
+          "kind": "RS",
+          "reset": "0x11",
+          "irq": false,
+          "sync": false,
+          "swwe": true
+        }
+      ]
+    },
+    {
+      "name": "FLAGS",
+      "offset": "0x08",
+      "wr_strobe": false,
+      "rd_strobe": false,
+      "fields": [
+        {
+          "name": "F1",
+          "lsb": 0,
+          "width": 4,
+          "kind": "W1C",
+          "reset": "0x0",
+          "irq": false,
+          "sync": false,
+          "swmod": true,
+          "swwe": true
+        },
+        {
+          "name": "F0",
+          "lsb": 8,
+          "width": 2,
+          "kind": "W0C",
+          "reset": "0x0",
+          "irq": false,
+          "sync": false,
+          "swwel": "CTRL.LOCK"
+        },
+        {
+          "name": "F2",
+          "lsb": 12,
+          "width": 2,
+          "kind": "W1C",
+          "reset": "0x0",
+          "irq": false,
+          "sync": false
+        }
+      ]
+    },
+    {
+      "name": "CTRL_AL",
+      "offset": "0x0C",
+      "wr_strobe": false,
+      "rd_strobe": false,
+      "fields": [
+        {
+          "name": "MODE",
+          "lsb": 4,
+          "width": 4,
+          "kind": "RW",
+          "reset": "0x0",
+          "irq": false,
+          "sync": false
+        },
+        {
+          "name": "SPEED",
+          "lsb": 8,
+          "width": 8,
+          "kind": "RW",
+          "reset": "0x0",
+          "irq": false,
+          "sync": false
+        }
+      ],
+      "alias": "CTRL"
+    }
+  ]
+}

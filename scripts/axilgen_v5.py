@@ -90,6 +90,19 @@ SPECS = {
         R("CTRLA", 0x24, alias="CTRL", fields=[F("TOG", 8, 4, "RW"), F("SETB", 1, 4, "W1C"), F("SEM", 16, 1, "W1S"),
                                                F("DATA", 24, 8, "W1T")]),
     ]),
+    # SystemRDL swwe / swwel (3.3b batch E): input enables and field enables (RW, RO, W1S), on RW (with and
+    # without hwset, through an alias), W1S / W1T / RS, W1C and W0C fields, with swmod
+    "swe": ModuleSpec("v5_swe", "", [
+        R("CTRL", 0x00, fields=[F("LOCK", 0, 1, "RW"), F("UNLK", 1, 1, "W1S"), F("MODE", 4, 4, "RW", 3, swwel="LOCK",
+                                                                               swmod=True),
+                                F("SPEED", 8, 8, "RW", 0x40, swwe="true"), F("KEY", 16, 1, "RO"),
+                                F("LIM", 20, 4, "RW", 9, swwe="KEY", hwset=True)]),
+        R("STO", 0x04, fields=[F("S", 0, 4, "W1S", swwe="CTRL.UNLK"), F("T", 4, 4, "W1T", swwel="true"),
+                               F("Q", 8, 8, "RS", 0x11, swwe="true")]),
+        R("FLAGS", 0x08, fields=[F("F1", 0, 4, "W1C", swwe="true", swmod=True), F("F0", 8, 2, "W0C", swwel="CTRL.LOCK"),
+                                 F("F2", 12, 2, "W1C")]),
+        R("CTRL_AL", 0x0C, alias="CTRL", fields=[F("MODE", 4, 4, "RW"), F("SPEED", 8, 8, "RW")]),
+    ]),
     # SystemRDL wide registers (3.3b batch D): 64 bits unbuffered with a field across the words,
     # 64 bits with a write buffer, 128 bits with read and write buffers and an input across words,
     # a 64-bit read-buffered register of inputs (a timestamp), next to 32-bit registers
@@ -336,7 +349,23 @@ def harness(spec: ModuleSpec):
         return f"f_wstrb[{lo}]" if lo == hi else f"(|f_wstrb[{hi}:{lo}])"
 
     def has_hw(r, kinds):
-        return any(f.kind in kinds and (f.hwset or f.hwclr or f.we) for f in r.fields)
+        return any(f.kind in kinds and (f.hwset or f.hwclr or f.we or f.swwe or f.swwel) for f in r.fields)
+
+    def m_en(r, f):
+        """1 while the bus may write field f (swwe / swwel), "" when it has no enable."""
+        ref = f.swwe or f.swwel
+        if not ref:
+            return ""
+        if ref == "true":
+            e = f"i_{G.fbase(r, f)}_{'swwe' if f.swwe else 'swwel'}"
+        else:
+            er, ef = spec.ref_field(r, ref)
+            e = {"RW": f"m_rw_{er.name.lower()}[{ef.lsb}]", "RO": f"i_{G.fbase(er, ef)}"}.get(
+                ef.kind, f"m_st_{er.name.lower()}[{ef.lsb}]")
+        return f"({e})" if f.swwe else f"(!{e})"
+
+    def sw_hit(h, r, f):
+        return f"({h} && {m_en(r, f)})" if m_en(r, f) else h
 
     def field_next(r, f, x):
         """Next value of field f (its bits, in a 32-bit word) of a register with fields the IP
@@ -352,13 +381,13 @@ def harness(spec: ModuleSpec):
             hw = f"({b}_hwset ? 32'h{M:08X} : {hw})"
         if f.we:
             hw = f"({b}_we ? ({_ext(f.width, b)} << {f.lsb}) : {hw})"
-        e = f"{hits(r)} ? {own}"
+        e = f"{sw_hit(hits(r), r, f)} ? {own}"
         for al in regs:
             if al.alias and spec.primary(al) is r:
                 af = next((g for g in al.fields if g.name.upper() == f.name.upper()), None)
                 if af is not None and af.kind != "RO":
                     w = {"RW": act(x, val=M), "W1S": act(x, st=M), "W1C": act(x, cl=M), "W1T": act(x, tg=M)}[af.kind]
-                    e += f" : {hits(al)} ? {w}"
+                    e += f" : {sw_hit(hits(al), r, f)} ? {w}"
         return f"(({e} : {hw}) & 32'h{M:08X})"
 
     def flag_src(r, f):
@@ -387,6 +416,9 @@ def harness(spec: ModuleSpec):
         rdhit = f"(f_rc && f_ridx == {aw}'d{r.index})"
         rw_m, pu_m, w1_m = r.mask_of("RW"), r.mask_of("PULSE"), r.mask_of("W1C")
         st_m, sk_m = r.mask_of(*G.STORED_KINDS), r.mask_of(*G.STICKY_KINDS)
+        # flags whose clearing write is blocked (swwe / swwel)
+        blk = " | ".join(f"({{32{{!{m_en(r, f)}}}}} & 32'h{f.mask:08X})" for f in r.fields if m_en(r, f))
+        nb = f" & ~({blk})" if blk else ""
         if rw_m:
             rst = r.reset_value & rw_m
             a(f"\treg\t[31:0]\tm_rw_{n};")
@@ -419,7 +451,7 @@ def harness(spec: ModuleSpec):
             a(f"\treg\t[31:0]\tm_sk_{n};")
             a("\talways @(posedge S_AXI_ACLK)")
             a(f"\tif (!S_AXI_ARESETN) m_sk_{n} <= 0;")
-            a(f"\telse m_sk_{n} <= (m_sk_{n} & ~(({hit} ? (f_wbytes & ~f_wdata & 32'h{w0:08X}) : 32'h0)"
+            a(f"\telse m_sk_{n} <= (m_sk_{n} & ~(({hit} ? (f_wbytes & ~f_wdata & 32'h{w0:08X}{nb}) : 32'h0)"
               f" | ({rdhit} ? 32'h{rc:08X} : 32'h0))) | " + " | ".join(sets) + ";")
             invariants.append(f"m_sk_{n} == k_{n}")
         if pu_m:
@@ -437,7 +469,7 @@ def harness(spec: ModuleSpec):
             a(f"\treg\t[31:0]\tm_w1_{n};")
             a("\talways @(posedge S_AXI_ACLK)")
             a(f"\tif (!S_AXI_ARESETN) m_w1_{n} <= 0;")
-            a(f"\telse if {hit} m_w1_{n} <= (m_w1_{n} & ~({_strobed('f_wdata', 'f_wstrb')} & 32'h{w1_m:08X}))"
+            a(f"\telse if {hit} m_w1_{n} <= (m_w1_{n} & ~({_strobed('f_wdata', 'f_wstrb')} & 32'h{w1_m:08X}{nb}))"
               f" | m_set_{n};")
             a(f"\telse m_w1_{n} <= m_w1_{n} | m_set_{n};")
             invariants.append(f"m_w1_{n} == f_{n}")
@@ -524,13 +556,13 @@ def harness(spec: ModuleSpec):
                 if not on:
                     continue
                 c = []
-                if f.kind not in ("RO", "RC"):      # a write of a field the bus can write
-                    c.append(f"({hit} && {lanes(f)})")
+                if f.kind not in ("RO", "RC"):      # a write of a field the bus can write (a blocked one is none)
+                    c.append(f"({sw_hit(hit, r, f)} && {lanes(f)})")
                 for al in regs:
                     if al.alias and spec.primary(al) is r:
                         af = next((g for g in al.fields if g.name.upper() == f.name.upper()), None)
                         if af is not None and (af.kind != "RO"):
-                            c.append(f"({hits(al)} && {lanes(f)})")
+                            c.append(f"({sw_hit(hits(al), r, f)} && {lanes(f)})")
                         if af is not None and k == "swacc":
                             c.append(f"(f_rc && f_ridx == {aw}'d{al.index})")
                 if k == "swacc" or f.kind in ("RC", "RS"):
