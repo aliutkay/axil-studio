@@ -60,13 +60,13 @@ def items(v, where):
     return v
 
 
-def bits(lsb, width, where):
-    """A bit field inside a 32-bit register."""
+def bits(lsb, width, where, regwidth=32):
+    """A bit field inside a register of regwidth bits (32, or a SystemRDL wide register)."""
     lsb, width = (int(v) if isinstance(v, str) and v.strip().isdigit() else v for v in (lsb, width))
-    number(lsb, where + ".lsb", 0, 31)
-    number(width, where + ".width", 1, 32)
-    if lsb + width > 32:
-        fail(where, tr("bits {0}…{1} do not fit in 32 bits").format(lsb, lsb + width - 1))
+    number(lsb, where + ".lsb", 0, regwidth - 1)
+    number(width, where + ".width", 1, regwidth)
+    if lsb + width > regwidth:
+        fail(where, tr("bits {0}…{1} do not fit in {2} bits").format(lsb, lsb + width - 1, regwidth))
 
 
 def check_field(f, where):
@@ -113,8 +113,8 @@ def check_regspec(d, where):
         for j, f in enumerate(r.fields):
             fw = f"{w}.fields[{j}]"
             text(f.name, fw + ".name", False)
-            bits(f.lsb, f.width, fw)
-            number(f.reset, fw + ".reset", 0, U32)
+            bits(f.lsb, f.width, fw, r.regwidth)
+            number(f.reset, fw + ".reset", 0, (1 << r.regwidth) - 1)
             text(f.kind, fw + ".kind")
             text(f.desc, fw + ".desc")
     return spec

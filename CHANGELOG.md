@@ -18,6 +18,21 @@ Geliştirme aşamaları: **early-alpha → alpha → beta → release**. AXIL St
 
 
 
+## early-alpha 0.1.113 — axilgen: geniş register'lar, okuma / yazma tamponları (3.3b, D grubu)
+
+- SystemRDL geniş register: `regwidth` 64 veya 128 (bus 32 bit). Register, ofsetinden başlayarak her adreste
+  bir 32 bit kelime kaplar (en düşük kelime önce); alanlar kelime sınırını geçebilir. Tampon yoksa her
+  kelime ayrı yazılıp okunur.
+- `buffer_writes`: alt kelimelere yazılanlar bekletilir; en üst kelimenin yazılması register'ı o clock'ta
+  tek seferde günceller (son güncellemeden beri yazılan byte'lar). `buffer_reads`: en düşük kelimenin
+  okunması diğer kelimeleri tutar, onlar tutulan değeri okur (tutarlı 64 / 128 bit okuma).
+- Şimdilik geniş register yalnızca özelliksiz RW, RO ve CONST alanları tutar.
+- Proje register haritasında, C başlığında, Excel'de ve Debug Bridge'de geniş register `<REG>_0`, `<REG>_1` ...
+  kelimeleri olarak görünür; kelime sınırını geçen alan `<ALAN>_<k>` parçalarına bölünür.
+- V5: `wide` haritası 4 / 4 parametre setinde kanıtlandı; 10 mutasyonun hepsi V5'te ve Icarus testbench'te
+  (`wide_regs`, 159 kontrol) yakalandı; önceki kanıtlar ve mutasyonlar yeniden geçti (157).
+- Mevcut haritaların çıktısı birebir aynı (57 golden dosyası).
+
 ## early-alpha 0.1.112 — axilgen: sayaçlar (3.3b, C grubu)
 
 - SystemRDL `counter`: RW alanda bus sayacı yazar, RC alanda okuma sayacı siler; aynı clock'ta bus

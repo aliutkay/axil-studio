@@ -90,6 +90,20 @@ SPECS = {
         R("CTRLA", 0x24, alias="CTRL", fields=[F("TOG", 8, 4, "RW"), F("SETB", 1, 4, "W1C"), F("SEM", 16, 1, "W1S"),
                                                F("DATA", 24, 8, "W1T")]),
     ]),
+    # SystemRDL wide registers (3.3b batch D): 64 bits unbuffered with a field across the words,
+    # 64 bits with a write buffer, 128 bits with read and write buffers and an input across words,
+    # a 64-bit read-buffered register of inputs (a timestamp), next to 32-bit registers
+    "wide": ModuleSpec("v5_wide", "", [
+        R("CTRL", 0x00, fields=[F("EN", 0, 1, "RW", 1), F("ST", 8, 8, "RO")]),
+        R("PLAIN", 0x08, regwidth=64, fields=[F("LOW", 0, 12, "RW", 0x123), F("MID", 24, 16, "RW", 0xBEEF),
+                                              F("ID", 40, 8, "CONST", 0x5A), F("HI", 56, 8, "RW")]),
+        R("WBUF", 0x10, regwidth=64, buffer_writes=True,
+          fields=[F("A", 0, 20, "RW", 0x12345), F("B", 28, 36, "RW", 0x9_8765_4321)]),
+        R("BIG", 0x20, regwidth=128, buffer_writes=True, buffer_reads=True,
+          fields=[F("X", 0, 40, "RW", 1), F("SAMPLE", 40, 48, "RO"), F("Y", 96, 32, "RW", 0xCAFE0000)]),
+        R("STAMP", 0x30, regwidth=64, buffer_reads=True, fields=[F("T", 0, 64, "RO")]),
+        R("LAST", 0x38, fields=[F("V", 0, 32, "RW", 7)]),
+    ]),
     # SystemRDL counters (3.3b batch C): up, up / down, down only, steps > 1, saturation, thresholds,
     # overflow / underflow, RW (the bus writes it) and RC (a read clears it), 32 bits wide, a counter
     # next to an RW field the IP writes and an RW field, swmod / swacc of a counter
@@ -151,6 +165,70 @@ def _strobed(data, strb):
 def _merge(old, data, strb):
     return "{ " + ", ".join(f"({strb}[{k}] ? {data}[{8*k+7}:{8*k}] : {old}[{8*k+7}:{8*k}])"
                             for k in (3, 2, 1, 0)) + " }"
+
+
+def wide_model(a, r, aw, outs, invariants, model_rd):
+    """Model of a SystemRDL wide register, kept apart from the generator's form: the value byte by
+    byte; buffer_writes: the bytes written to the words below the top one wait with a valid bit each
+    and replace the register's bytes when the top word is written; buffer_reads: a read of word 0
+    returns the value and latches the words above it, which then read the latched bytes."""
+    n, N, W = r.name.lower(), r.regwidth, r.words
+    m = r.mask_of("RW")
+    hit = lambda k: f"(f_wc && f_widx == {aw}'d{r.index + k})"
+    byte = lambda x, i: f"{x}[{8 * i + 7}:{8 * i}]"
+    if m:
+        a(f"\treg\t[{N - 1}:0]\tm_wd_{n};")
+    if m and r.buffer_writes:
+        nb = 4 * (W - 1)
+        a(f"\treg\t[{N - 33}:0]\tm_wp_{n};\t// bytes waiting for the commit")
+        a(f"\treg\t[{nb - 1}:0]\tm_wv_{n};\t// which of them were written")
+        a("\talways @(posedge S_AXI_ACLK)")
+        a(f"\tif (!S_AXI_ARESETN) begin m_wp_{n} <= 0; m_wv_{n} <= 0; end")
+        a("\telse begin")
+        for k in range(W - 1):
+            for j in range(4):
+                i = 4 * k + j
+                a(f"\t\tif ({hit(k)} && f_wstrb[{j}]) begin {byte('m_wp_' + n, i)} <= {byte('f_wdata', j)};"
+                  f" m_wv_{n}[{i}] <= 1'b1; end")
+        a(f"\t\tif ({hit(W - 1)}) m_wv_{n} <= 0;")
+        a("\tend")
+        top = [f"(f_wstrb[{j}] ? {byte('f_wdata', j)} : {byte('m_wd_' + n, nb + j)})" for j in (3, 2, 1, 0)]
+        low = [f"(m_wv_{n}[{i}] ? {byte('m_wp_' + n, i)} : {byte('m_wd_' + n, i)})" for i in range(nb - 1, -1, -1)]
+        a("\talways @(posedge S_AXI_ACLK)")
+        a(f"\tif (!S_AXI_ARESETN) m_wd_{n} <= {N}'h{r.reset_value & m:X};")
+        a(f"\telse if ({hit(W - 1)}) m_wd_{n} <= {{ " + ", ".join(top + low) + f" }} & {N}'h{m:X};")
+        invariants += [f"m_wp_{n} == wb_{n}", f"m_wv_{n} == wbe_{n}"]
+    elif m:
+        a("\talways @(posedge S_AXI_ACLK)")
+        a(f"\tif (!S_AXI_ARESETN) m_wd_{n} <= {N}'h{r.reset_value & m:X};")
+        a("\telse begin")
+        for k in range(W):
+            for j in range(4):
+                i = 4 * k + j
+                mb = (m >> (8 * i)) & 0xFF
+                if mb:
+                    a(f"\t\tif ({hit(k)} && f_wstrb[{j}]) {byte('m_wd_' + n, i)} <= {byte('f_wdata', j)} & 8'h{mb:02X};")
+        a("\tend")
+    if m:
+        invariants += [f"m_wd_{n} == r_{n}", f"(m_wd_{n} & ~{N}'h{m:X}) == 0"]
+    parts = []
+    for f in r.fields:
+        b = G.fbase(r, f)
+        e = {"RW": f"m_wd_{n}[{f.msb}:{f.lsb}]", "RO": f"i_{b}",
+             "CONST": f"{f.width}'h{f.reset & ((1 << f.width) - 1):X}"}[f.kind]
+        if f.kind == "RW":
+            outs.append((f"o_{b}", e))
+        parts.append(f"({{ {N - f.width}'h0, {e} }} << {f.lsb})" if f.width < N else e)
+    a(f"\twire\t[{N - 1}:0]\tm_live_{n} = " + " | ".join(parts) + ";")
+    if r.buffer_reads:
+        a(f"\treg\t[{N - 1}:32]\tm_rb_{n};")
+        a("\talways @(posedge S_AXI_ACLK)")
+        a(f"\tif (!S_AXI_ARESETN) m_rb_{n} <= 0;")
+        a(f"\telse if (f_rc && f_ridx == {aw}'d{r.index}) m_rb_{n} <= m_live_{n}[{N - 1}:32];")
+        invariants.append(f"m_rb_{n} == rb_{n}")
+    for k in range(W):
+        src = f"m_rb_{n}" if r.buffer_reads and k else f"m_live_{n}"
+        model_rd[(r.name, k)] = f"{src}[{32 * k + 31}:{32 * k}]"
 
 
 def harness(spec: ModuleSpec):
@@ -298,8 +376,11 @@ def harness(spec: ModuleSpec):
                 a(f"\treg\t[{f.width-1}:0]\tm_e_{b};")
                 a(f"\talways @(posedge S_AXI_ACLK) if (!S_AXI_ARESETN) m_e_{b} <= 0; else m_e_{b} <= i_{b};")
                 invariants.append(f"m_e_{b} == e_{b}")
+    for r in regs:                     # wide registers (regwidth > 32): byte by byte, word by word
+        if r.words > 1:
+            wide_model(a, r, aw, outs, invariants, model_rd)
     for r in regs:
-        if r.alias:
+        if r.alias or r.words > 1:
             continue
         n = r.name.lower()
         hit = hits(r)
@@ -495,7 +576,8 @@ def harness(spec: ModuleSpec):
     a("\tif (f_rc)")
     a(f"\t\tcase (f_ridx)")
     for r in regs:
-        a(f"\t\t{aw}'d{r.index}:\tm_rdata <= {model_rd[r.name]};")
+        for k in range(r.words):
+            a(f"\t\t{aw}'d{r.index + k}:\tm_rdata <= {model_rd[(r.name, k)] if r.words > 1 else model_rd[r.name]};")
     a("\t\tdefault:\tm_rdata <= 32'h0;")
     a("\t\tendcase")
     a("")
@@ -520,8 +602,9 @@ def harness(spec: ModuleSpec):
     a("\t// cover: a write and a read of every register")
     a("\talways @(posedge S_AXI_ACLK) if (S_AXI_ARESETN) begin")
     for r in regs:
-        a(f"\t\tcover(f_wc && f_widx == {aw}'d{r.index});")
-        a(f"\t\tcover(f_rc && f_ridx == {aw}'d{r.index});")
+        for k in range(r.words):
+            a(f"\t\tcover(f_wc && f_widx == {aw}'d{r.index + k});")
+            a(f"\t\tcover(f_rc && f_ridx == {aw}'d{r.index + k});")
     a("\tend")
     a("`endif")
     return "\n".join(L) + "\n"

@@ -163,3 +163,36 @@ def test_cnt_mutation_is_caught(mid, old, new, skid, why):
     assert text.count(old) == 1, f"mutation anchor not found once: {old!r}"
     r = V.check(spec, skid, 0, 0, text=text.replace(old, new), timeout=600)
     assert r["status"] == "FAIL", f"{mid} ({why}) was not caught: {r['status']}\n" + r["log"][-2000:]
+
+
+# SystemRDL wide registers and read / write buffers of 3.3b batch D (spec "wide")
+WIDE_MUTATIONS = [
+    ("commit_on_low_word", "else if (axil_write_ready && awskd_addr[REG_AW-1:0] == 4'd5)\n\t\tr_wbuf",
+     "else if (axil_write_ready && awskd_addr[REG_AW-1:0] == 4'd4)\n\t\tr_wbuf", 0, "the top word commits"),
+    ("commit_ignores_bytes", "(wb_wbuf & wbm_wbuf) | (r_wbuf[31:0] & ~wbm_wbuf)", "wb_wbuf", 1,
+     "only the bytes written since the last commit change"),
+    ("held_word_read_back", "v_wbuf = { r_wbuf[63:28], 8'h0, r_wbuf[19:0] };",
+     "v_wbuf = { r_wbuf[63:28], 8'h0, wb_wbuf[19:0] };", 0, "a held write is not read back before the commit"),
+    ("buffer_bytes_not_added", "wbe_big[7:4] <= wbe_big[7:4] | wskd_strb;", "wbe_big[7:4] <= wskd_strb;", 1,
+     "bytes of several writes add up"),
+    ("top_word_no_strobes", "apply_wstrb(r_big[127:96], wskd_data, wskd_strb)", "wskd_data", 0,
+     "byte strobes of the top word"),
+    ("word_to_wrong_half", "4'd3:\tr_plain[63:32] <= apply_wstrb(r_plain[63:32], wskd_data, wskd_strb) & 32'hFF0000FF;",
+     "4'd3:\tr_plain[31:0] <= apply_wstrb(r_plain[31:0], wskd_data, wskd_strb) & 32'hFF000FFF;", 1,
+     "each word writes its own bits"),
+    ("upper_word_read_live", "4'd13:\taxil_read_data\t<= rb_stamp[31:0];", "4'd13:\taxil_read_data\t<= v_stamp[63:32];", 0,
+     "with buffer_reads the upper words read the latched value"),
+    ("latch_on_wrong_word", "== 4'd8)\n\t\trb_big", "== 4'd9)\n\t\trb_big", 1, "a read of the lowest word latches"),
+    ("latch_shifted", "rb_big <= v_big[127:32];", "rb_big <= v_big[95:0];", 0, "latched words keep their place"),
+    ("field_across_words", "assign\to_wbuf_b = r_wbuf[63:28];", "assign\to_wbuf_b = { r_wbuf[63:32], 4'h0 };", 1,
+     "a field across two words"),
+]
+
+
+@pytest.mark.parametrize("mid,old,new,skid,why", WIDE_MUTATIONS, ids=[m[0] for m in WIDE_MUTATIONS])
+def test_wide_mutation_is_caught(mid, old, new, skid, why):
+    spec = V.SPECS["wide"]
+    text = G.gen_verilog(spec)
+    assert text.count(old) == 1, f"mutation anchor not found once: {old!r}"
+    r = V.check(spec, skid, 0, 0, text=text.replace(old, new), timeout=900)
+    assert r["status"] == "FAIL", f"{mid} ({why}) was not caught: {r['status']}\n" + r["log"][-2000:]

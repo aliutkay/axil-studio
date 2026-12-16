@@ -61,12 +61,26 @@ saturation, thresholds, wrap, RC, a 32-bit counter, a counter beside an RW field
 eleven mutations (`CNT_MUTATIONS`) are all caught, the Icarus testbench (`cnt_fields`) catches nine: a bus
 write in the same clock as counting (the count and the overflow strobe) is left to the proof.
 
+Step 3.3b, fourth batch (SystemRDL wide registers): `regwidth` 64 or 128 with the bus access width 32;
+the register takes one word per address from its offset up (lowest word first) and its fields may cross the
+words. Without buffers every word is written and read on its own. `buffer_writes`: the words below the top
+one are held with the bytes written; writing the top (highest address) word commits the register in that
+clock, only the bytes written since the last commit change. `buffer_reads`: reading the lowest word returns
+it as it is and latches the words above, which then read the latched value (SystemRDL / PeakRDL default
+triggers). A wide register holds RW, RO and CONST fields without other properties for now. The reference
+model keeps the value byte by byte with a valid bit per held byte (the generator uses a mask of words). The
+map `wide` (64 bits unbuffered with a field across the words, 64 bits with a write buffer, 128 bits with both
+buffers and an input across words, a read-buffered 64-bit input) is proven; ten mutations (`WIDE_MUTATIONS`)
+are all caught, also by the Icarus testbench (`wide_regs`). In the project register map, the C header, the
+workbook and the Debug Bridge a wide register is shown as its words `<REG>_0` ... (`word_regs`).
+
 | Register map | Contents | Parameter sets | Result |
 |---|---|---|---|
 | `allkinds` | every field kind and both strobes, all kinds in one register, an unused offset | 4 | 4 / 4 proven |
 | `single` | one 32-bit RW register (REG_AW = 1) | 4 | 4 / 4 proven |
 | `readonly` | CONST, RO, RO sync with a read strobe | 4 | 4 / 4 proven |
 | `sparse` | full-width W1C / PULSE / RW at offsets 0x00, 0x24, 0x3C (REG_AW = 4) | 4 | 4 / 4 proven |
+| `wide` | wide registers: 64 / 128 bits, fields across words, write buffer, read buffer | 4 | 4 / 4 proven |
 | `cnt` | counters: up, up / down, down only, steps > 1, saturation, thresholds, wrap with overflow / underflow, RW and RC, 32 bits | 4 | 4 / 4 proven |
 | `hwb` | we / hwset / hwclr on RW, W1S, W1T, RS fields, swmod / swacc, hw = rw flags, edge interrupts, enable / mask, an alias writing those fields | 4 | 4 / 4 proven |
 | `rdl` | W1S / W1T / RS and RW in one register, W0C / RC / W1C flags with irq, PULSE + RO on the same bits, SET / CLEAR / TOGGLE / read-only aliases of an RW register, an alias writing W1S / W1T / RS fields | 4 | 4 / 4 proven |

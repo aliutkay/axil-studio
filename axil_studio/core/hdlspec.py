@@ -14,7 +14,8 @@ IP wrapper (<module>.hdlspec.json, "axil-ip-hdlspec"):
     module                  Verilog module name (ports are named after registers and fields)
     hdl_designer_wrapper    also <module>_pk.v (SLAVE_AXI_REQ/RSP)
     registers[]             name, offset, wr_strobe, rd_strobe, alias (only on an alias register:
-                            the primary register's name),
+                            the primary register's name), regwidth (only on a wide register: 64 or
+                            128), buffer_writes / buffer_reads (only when used),
       fields[]              name, lsb, width, kind (RW RO PULSE W1C CONST W1S W1T W0C RC RS),
                             reset (RW / CONST / W1S / W1T / RS), irq (W1C / W0C / RC), sync (RO);
                             only when used: hwset, hwclr, we (RW / W1S / W1T / RS), swmod, swacc,
@@ -75,6 +76,11 @@ def ip_hdlspec(spec: "G.ModuleSpec"):
                      "rd_strobe": bool(r.rd_strobe), "fields": fields})
         if r.alias:
             regs[-1]["alias"] = r.alias
+        if r.regwidth != 32:
+            regs[-1]["regwidth"] = r.regwidth
+        for k in ("buffer_writes", "buffer_reads"):
+            if getattr(r, k):
+                regs[-1][k] = True
     return {"format": IP_FORMAT, "version": FORMAT_VERSION, "module": spec.module,
             "hdl_designer_wrapper": bool(spec.packed), "registers": regs}
 
@@ -153,7 +159,10 @@ def _ip_spec(d):
                                  for k in G.COUNTER_THRESHOLDS})
                   for f in r.get("fields", [])]
         regs.append(G.RegSpec(str(r["name"]), parse_int(r["offset"]), "", bool(r.get("wr_strobe", False)),
-                              bool(r.get("rd_strobe", False)), fields, alias=str(r.get("alias", ""))))
+                              bool(r.get("rd_strobe", False)), fields, alias=str(r.get("alias", "")),
+                              regwidth=int(r.get("regwidth", 32)),
+                              buffer_writes=bool(r.get("buffer_writes", False)),
+                              buffer_reads=bool(r.get("buffer_reads", False))))
     return G.ModuleSpec(str(d.get("module", "")), "", regs, bool(d.get("hdl_designer_wrapper", True)), "")
 
 
