@@ -16,6 +16,24 @@ Geliştirme aşamaları: **early-alpha → alpha → beta → release**. AXIL St
   bölümü eklenir.
 - early-alpha boyunca eski dosya biçimleriyle geriye dönük uyumluluk yoktur; alpha'dan itibaren sağlanır.
 
+## early-alpha 0.1.104 — UART VHDL simülasyon çatısı (cocotb ve VHDL-93 testbench)
+
+- Yol haritası adım 0.4 (`docs/ROADMAP_VHDL.md`, karar D2 — çifte doğrulama) kapsamında UART VHDL-93
+  RTL (`ips/uart/vhdl/*.vhd`) için aynı senaryoyu (`tb_formats_loopback`: `5E1`, `6O2`, `7N1`, `8N2`,
+  `8E1`, `7O1` biçimlerinde kesintisiz 100 bayt TX→RX geri döngü) bağımsız olarak doğrulayan iki
+  simülasyon düzeneği eklendi:
+  - `ips/uart/sim/cocotb/cocotb_formats_loopback.py`: `ips/uart/interface/uart_phy.py` Python
+    modelini yeniden kullanan GHDL üzeri cocotb testbench'i.
+  - `ips/uart/sim/vhdl/tb_formats_loopback.vhd`: katı `--std=93 -Wall` ve ASCII kurallarına uyan
+    öz-denetimli (PASS/FAIL) sade VHDL-93 testbench'i.
+- `tests/test_uart_sim.py` eklendi: her iki testbench'i `axiluart_phy` VHDL üzerinde çalıştırır;
+  GHDL veya cocotb kurulu olmayan ortamlarda (ör. Windows) temiz biçimde atlar.
+- `docs/ROADMAP_VHDL.md` 5. bölümdeki D2 kararı (`both`, çifte doğrulama) işlendi; 7. bölüm durum
+  tablosundaki `0.3 – 0.5` satırı ayrı `0.3` / `0.4` / `0.5` satırlarına bölünerek `0.4` durumu
+  `done` yapıldı.
+- `ips/uart/docs/README.md` dosya tablosu ve *Simulation* bölümü VHDL-93 çifte doğrulama notuyla
+  güncellendi.
+
 ## (sürüm değişmedi) — VHDL statik kural denetimi (yol haritası adım 0.5)
 
 - Yeni `tests/test_vhdl_rules.py` (V4): `ips/`, `hdl/vhdl/` ve `docs/reset_templates/reset_bridge.vhd`

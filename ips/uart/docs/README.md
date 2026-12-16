@@ -24,6 +24,8 @@ Paths are relative to the package folder. The RTL is Verilog-2005, without `loca
 | `hdl/txuart_v2.v` | Module `txuart_v2`: ZipCPU txuart with corrected parity polarity (`hdl/patches/txuart_v2.patch`) |
 | `hdl/axiluart_phy_pk.v` | HDL Designer wrapper with packed `SLAVE_AXI_REQ/RSP` ports |
 | `vhdl/*.vhd` | The same RTL in VHDL-93 (see *VHDL-93*), `vhdl/equiv.py` its equivalence proof |
+| `sim/cocotb/cocotb_formats_loopback.py` | cocotb on GHDL testbench (6-format loopback, reuses `interface/uart_phy.py`) |
+| `sim/vhdl/tb_formats_loopback.vhd` | Plain VHDL-93 self-checking testbench for the same 6-format loopback scenario |
 | `tests/tb/tb_axiluart_phy.v` | Self-checking testbench (Icarus Verilog) |
 | `tests/tb/tb_formats_loopback.v` | Gapless 100-byte TX→RX bursts in 5E1, 6O2, 7N1, 8N2, 8E1, 7O1 |
 | `tests/tb/tb_tx_parity.v` | Decodes the TX waveform and checks the parity bit against the standard |
@@ -80,12 +82,19 @@ only with HALF. The value read after reset can therefore always be written back 
 | LIN / tri-state buffer single-wire | `0xCE` (DE_MODE 0 if no enable pin) | tail ≥ 1 bit |
 
 ## Simulation
+Verilog (Icarus Verilog):
 ```
 # in ips/uart; V = <AXIL Studio>/hdl/v2005
 iverilog -g2012 -o sim tests/tb/tb_axiluart_phy.v hdl/{axiluart_phy,axiluart_v2,txuart_v2,uart_phy_adapter}.v \
     $V/wbuart32/{rxuart,ufifo}.v $V/common/skidbuffer.v
 vvp sim
 ```
+
+VHDL-93 dual verification (GHDL + cocotb): `tests/test_uart_sim.py` runs both
+`sim/vhdl/tb_formats_loopback.vhd` (strict `--std=93` self-checking testbench) and
+`sim/cocotb/cocotb_formats_loopback.py` (cocotb on GHDL reusing `interface/uart_phy.py`)
+against `vhdl/*.vhd`. Both check the same gapless 100-byte loopback scenario across
+`5E1`, `6O2`, `7N1`, `8N2`, `8E1`, and `7O1`.
 
 ## VHDL-93
 `vhdl/` holds the same hardware in VHDL-93, translated by hand from the Verilog above (same entity,

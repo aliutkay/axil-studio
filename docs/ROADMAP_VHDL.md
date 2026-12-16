@@ -273,7 +273,7 @@ the generic editor records. Do this after Phase 1, when the generic editor exist
 | ID | Question | Recommendation |
 |---|---|---|
 | D1 | Where are the reset bridges instantiated? | At system level, one per clock domain (RST-02): the export ships `reset_bridge.vhd` and the example tops instantiate it. IPs with one clock domain contain no bridge. |
-| D2 | Simulation harness | cocotb on GHDL (step 0.4). |
+| D2 | Simulation harness | **Decided: both** cocotb on GHDL and plain VHDL-93 self-checking testbenches (owner chose both for double verification, step 0.4). |
 | D3 | What happens to the Verilog after a block is converted? | Keep it in an archive folder as the V1 reference until Phase 4, then delete it from the IP packages. |
 | D4 | VHDL file location in IP packages | `ips/<id>/hdl/` holds the VHDL (the folder the package manifest names); the 1:1 reference goes to `ips/<id>/hdl/ref/` and is not exported. |
 | D5 | How far does the V2 matrix go for slow modules? | Every option combination at small sizes, plus the largest size for a few seeded sets. |
@@ -300,7 +300,7 @@ the generic editor records. Do this after Phase 1, when the generic editor exist
 | 0.1 | written, awaiting owner review | `docs/VHDL_CODING_RULES.md` |
 | 0.2 | done | `hdl/vhdl/common/reset_bridge.vhd` |
 | 0.3 | not started | |
-| 0.4 | not started | |
+| 0.4 | done | `ips/uart/sim/{cocotb,vhdl}`, `tests/test_uart_sim.py` |
 | 0.5 | done | `tests/test_vhdl_rules.py` |
 | 1.1 | 268 / 288 proven | `ips/uart/vhdl/sweep.log` |
 | 1.2 – 1.6 | not started | |
