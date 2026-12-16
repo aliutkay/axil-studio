@@ -13,9 +13,10 @@ not part of it; neither is an address the code does not contain.
 IP wrapper (<module>.hdlspec.json, "axil-ip-hdlspec"):
     module                  Verilog module name (ports are named after registers and fields)
     hdl_designer_wrapper    also <module>_pk.v (SLAVE_AXI_REQ/RSP)
-    registers[]             name, offset, wr_strobe, rd_strobe,
-      fields[]              name, lsb, width, kind (RW RO PULSE W1C CONST), reset (RW / CONST),
-                            irq (W1C), sync (RO)
+    registers[]             name, offset, wr_strobe, rd_strobe, alias (only on an alias register:
+                            the primary register's name),
+      fields[]              name, lsb, width, kind (RW RO PULSE W1C CONST W1S W1T W0C RC RS),
+                            reset (RW / CONST / W1S / W1T / RS), irq (W1C / W0C / RC), sync (RO)
 
 Interconnect (<module>.hdlspec.json, "axil-xbar-hdlspec"):
     module                  Verilog module name
@@ -57,6 +58,8 @@ def ip_hdlspec(spec: "G.ModuleSpec"):
                   for f in sorted(r.fields, key=lambda f: f.lsb)]
         regs.append({"name": r.name, "offset": f"0x{r.offset:02X}", "wr_strobe": bool(r.wr_strobe),
                      "rd_strobe": bool(r.rd_strobe), "fields": fields})
+        if r.alias:
+            regs[-1]["alias"] = r.alias
     return {"format": IP_FORMAT, "version": FORMAT_VERSION, "module": spec.module,
             "hdl_designer_wrapper": bool(spec.packed), "registers": regs}
 
@@ -129,7 +132,7 @@ def _ip_spec(d):
                               bool(f.get("sync", False)))
                   for f in r.get("fields", [])]
         regs.append(G.RegSpec(str(r["name"]), parse_int(r["offset"]), "", bool(r.get("wr_strobe", False)),
-                              bool(r.get("rd_strobe", False)), fields))
+                              bool(r.get("rd_strobe", False)), fields, alias=str(r.get("alias", ""))))
     return G.ModuleSpec(str(d.get("module", "")), "", regs, bool(d.get("hdl_designer_wrapper", True)), "")
 
 

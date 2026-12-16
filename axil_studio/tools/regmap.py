@@ -651,7 +651,7 @@ class PortImportDialog(QDialog):
                 wi.setForeground(QColor(t["danger"]))
             self.table.setItem(row, self.C_WIDTH, wi)
             cb = QComboBox()
-            for k in G.KINDS:
+            for k in G.EDITOR_KINDS:
                 cb.addItem(k, k)
             cb.setCurrentIndex(max(0, cb.findData(self._kind(p))))
             cb.setToolTip(tr("Core {0} → default {1}").format(DIR_TEXT[p.direction], KIND_OF_DIR[p.direction]))
@@ -1005,7 +1005,7 @@ class RegMapEditorPage(ToolPage):
         fbar.setSpacing(4)
         fbar.addStretch(1)
         self.legend = []
-        for k in G.KINDS:
+        for k in G.EDITOR_KINDS:
             dot = ui.label("", "muted")
             dot.setToolTip(f"{KIND_SHORT[k]}: {G.KIND_HELP[k]}")
             dot.setProperty("kind", k)
@@ -1817,8 +1817,8 @@ class RegMapEditorPage(ToolPage):
         if not idx:
             return
         cur_kind = self.spec.unplaced[idx[0]].kind
-        cur_idx = G.KINDS.index(cur_kind) if cur_kind in G.KINDS else 0
-        kind, ok = QInputDialog.getItem(self, tr("Bit field type"), tr("Type:"), list(G.KINDS),
+        cur_idx = G.EDITOR_KINDS.index(cur_kind) if cur_kind in G.EDITOR_KINDS else 0
+        kind, ok = QInputDialog.getItem(self, tr("Bit field type"), tr("Type:"), list(G.EDITOR_KINDS),
                                         cur_idx, False)
         if ok:
             for i in idx:

@@ -847,7 +847,7 @@ class DebugBridgePage(ToolPage):
         self._update_panel_btn()
         self.value_ed.setEnabled(bool(reg and reg.writable))
         self.reset_btn.setEnabled(bool(reg and reg.writable))
-        self.watch_btn.setEnabled(bool(reg and reg.readable))
+        self.watch_btn.setEnabled(bool(reg and reg.readable and not reg.read_changes))
         self.cfg_btn.setEnabled(bool(reg and reg.writable))
         self.cfg_btn.setText(tr("Update config row") if self.cfg_edit is not None else tr("Add to config"))
         self._update_watch_controls()
@@ -2291,6 +2291,8 @@ class DebugBridgePage(ToolPage):
         for key in keys:
             if key and key not in have:
                 ip, reg = self._resolve(key)
+                if reg is not None and reg.read_changes:      # a read clears / sets it: not watched
+                    continue
                 cached = self.reads.get(ip.address(reg)) if reg else None
                 self.watch.append({"key": key, "value": cached[0] if cached else None, "changed": None,
                                    "read": cached[1] if cached else None, "count": 0, "flash": False,
@@ -2359,7 +2361,8 @@ class DebugBridgePage(ToolPage):
         targets = []
         for w in rows:
             ip, reg = self._resolve(w["key"])
-            a = ip.address(reg) if ip and reg and reg.readable else None
+            # a register a read changes (rclr / rset) is not polled: it is read only on request
+            a = ip.address(reg) if ip and reg and reg.readable and not reg.read_changes else None
             # a register inside a window another interface holds is skipped, the others go on
             targets.append(None if a is None or self.arbiter.blocker(self, [a]) else a)
         if not any(a is not None for a in targets):
@@ -2676,22 +2679,25 @@ class DebugBridgePage(ToolPage):
     # ================================================================ read all
     def read_all(self):
         """Read every readable register of the selected block (one job; the ones in a window another
-        interface holds are skipped)."""
+        interface holds are skipped, and so are the ones a read changes: those are read one by one)."""
         ip = self._block_ip()
         if ip is None or not self.link.connected or self._exclusive is not None:
             return
-        regs = [r for r in ip.registers if r.readable]
+        regs = [r for r in ip.registers if r.readable and not r.read_changes]
+        changing = sum(1 for r in ip.registers if r.readable and r.read_changes)
         addrs = [ip.address(r) for r in regs]
         free = [a for a in addrs if not self.arbiter.blocker(self, [a])]
         if not free:
-            self._locked_out(addrs)
+            if addrs:
+                self._locked_out(addrs)
             return
         skipped = len(addrs) - len(free)
 
         def ok(values):
             self.record_many(list(zip(free, values)), (), tr("read all"))
             self.status(tr("{0}: {1} registers read").format(ip.name, len(free)) +
-                        (tr(" · {0} locked, skipped").format(skipped) if skipped else ""))
+                        (tr(" · {0} locked, skipped").format(skipped) if skipped else "") +
+                        (tr(" · {0} cleared or set by a read, skipped").format(changing) if changing else ""))
         self.bus.run(self._as(tr("Read all"), lambda: [self.link.read(a) for a in free]), ok,
                      lambda e: self.error(tr("Read error"), e))
 

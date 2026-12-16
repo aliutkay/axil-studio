@@ -18,6 +18,25 @@ Geliştirme aşamaları: **early-alpha → alpha → beta → release**. AXIL St
 
 
 
+## early-alpha 0.1.110 — axilgen: SystemRDL erişim türleri ve alias register'lar (3.3b, A grubu)
+
+- Yeni alan türleri: `W1S` (woset, 1 yazılan bit set), `W1T` (wot, 1 yazılan bit terslenir), `RS`
+  (rset, okununca tüm bitler 1), `W0C` (wzc, olay bayrağı 0 yazınca silinir), `RC` (rclr, olay bayrağı
+  okununca silinir). W0C / RC irq verebilir; W1S / W1T / RS reset değeri alır ve çekirdeğe çıkış verir.
+- Alias register (SystemRDL `alias`): başka bir register'ın alanlarına ikinci adres; okuma birincil
+  register'ı döndürür, yazma alias'taki türe göre (RW / W1S / W1C / W1T) birincil değeri değiştirir.
+  GPIO SET / CLEAR / TOGGLE bunun için.
+- PULSE alanı bir RO alanıyla aynı bitleri paylaşabilir: yazma darbe verir, okuma çekirdeğin değerini
+  döndürür (UART RXREG / TXREG).
+- V5: `rdl` haritası 4 / 4 parametre setinde kanıtlandı, 10 yeni mutasyonun hepsi yakalandı; mevcut 16
+  kanıt ve 11 mutasyon yeniden geçti. Icarus testbench üreteci yeni türleri ve alias'ları sınıyor
+  (`rdl_kinds`, 89 kontrol), aynı 10 mutasyonu o da yakalıyor. Mevcut haritaların Verilog ve testbench
+  çıktısı birebir aynı kaldı.
+- Debug Bridge okununca değişen (RC / RS) register'ları "Hepsini oku"da ve canlı izlemede okumaz; tek
+  tek okunabilirler.
+- hdlspec `alias` anahtarını taşır; Excel / Markdown çıktıları yeni türleri yazar. Register editörü şimdilik
+  eski beş türü sunar (yeni ekranlar önce gösterilecek); dosyada yeni tür varsa korunur.
+
 ## (sürüm değişmedi) — Yol haritası: SystemRDL adlarıyla register özellikleri, saat köprüsü, değişim biçimleri
 
 - 3.3b yeniden yazıldı (D10): özellikler önce `axilgen`'in Verilog çıktısına eklenip 3.3a'nın V5'iyle

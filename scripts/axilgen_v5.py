@@ -72,6 +72,24 @@ SPECS = {
         R("ID", 0x00, fields=[F("ID", 0, 32, "CONST", 0x0123ABCD)]),
         R("PINS", 0x04, fields=[F("PINS", 0, 32, "RO")]),
         R("SYN", 0x08, rd_strobe=True, fields=[F("SYN", 0, 16, "RO", sync=True)])]),
+    # the SystemRDL kinds (3.3b): woset / wot / rset fields, wzc / rclr event flags, alias registers
+    # (GPIO-style SET / CLEAR / TOGGLE / read-only view of an output register, and an alias writing
+    # the woset / wot / rset fields), a pulse field sharing bits with a read-only field
+    "rdl": ModuleSpec("v5_rdl", "", [
+        R("CTRL", 0x00, fields=[F("EN", 0, 1, "RW", 1), F("SETB", 1, 4, "W1S", 3), F("TOG", 8, 4, "W1T", 5),
+                                F("SEM", 16, 1, "RS"), F("DATA", 24, 8, "RW", 0x80)]),
+        R("EVT", 0x08, fields=[F("A", 0, 4, "W0C", irq=True), F("B", 8, 1, "RC", irq=True),
+                               F("C", 12, 2, "RC"), F("D", 16, 1, "W1C", irq=True), F("E", 20, 3, "W0C")]),
+        R("FIFO", 0x0C, wr_strobe=True, rd_strobe=True,
+          fields=[F("PUSH", 0, 8, "PULSE"), F("LEVEL", 0, 8, "RO"), F("FLAGS", 8, 2, "RO"), F("CLR", 9, 1, "PULSE")]),
+        R("OUTP", 0x10, fields=[F("VAL", 0, 16, "RW", 0x00F0)]),
+        R("SETR", 0x14, wr_strobe=True, alias="OUTP", fields=[F("VAL", 0, 16, "W1S")]),
+        R("CLRR", 0x18, alias="OUTP", fields=[F("VAL", 0, 16, "W1C")]),
+        R("TGLR", 0x1C, alias="OUTP", fields=[F("VAL", 0, 16, "W1T")]),
+        R("VIEW", 0x20, rd_strobe=True, alias="OUTP", fields=[F("VAL", 0, 16, "RO")]),
+        R("CTRLA", 0x24, alias="CTRL", fields=[F("TOG", 8, 4, "RW"), F("SETB", 1, 4, "W1C"), F("SEM", 16, 1, "W1S"),
+                                               F("DATA", 24, 8, "W1T")]),
+    ]),
     # a sparse map with a high offset (REG_AW = 4) and full-width W1C / PULSE registers
     "sparse": ModuleSpec("v5_sparse", "", [
         R("FLAGS", 0x00, fields=[F("FLAGS", 0, 32, "W1C", irq=True)]),
@@ -172,18 +190,71 @@ def harness(spec: ModuleSpec):
     outs = []         # (port, expression) compared every clock
     irq = []
     invariants = []   # model state == generated register (induction help)
+    part = {}         # (register, field) -> read expression (an alias reads its primary's)
+    a("\t// bytes written (from WSTRB)")
+    a("\twire\t[31:0]\tf_wbytes = { {8{f_wstrb[3]}}, {8{f_wstrb[2]}}, {8{f_wstrb[1]}}, {8{f_wstrb[0]}} };")
+    hits = lambda r: f"(f_wc && f_widx == {aw}'d{r.index})"
+
+    def act(x, val=0, st=0, cl=0, tg=0):
+        """x after a write: value on val bits (written bytes), set / clear / invert where a 1 is
+        written on st / cl / tg bits."""
+        e = x
+        if val:
+            e = f"(({e} & ~(f_wbytes & 32'h{val:08X})) | (f_wdata & f_wbytes & 32'h{val:08X}))"
+        if st:
+            e = f"({e} | (f_wdata & f_wbytes & 32'h{st:08X}))"
+        if cl:
+            e = f"({e} & ~(f_wdata & f_wbytes & 32'h{cl:08X}))"
+        if tg:
+            e = f"({e} ^ (f_wdata & f_wbytes & 32'h{tg:08X}))"
+        return e
+
+    def writers(r, x, own):
+        """Verilog chain: the write to r itself (own), then the alias registers writing r."""
+        e = f"{hits(r)} ? {own}"
+        for al in regs:
+            if al.alias and spec.primary(al) is r:
+                m = sum(f.mask for f in r.fields if f.kind in ("RW",) + G.STORED_KINDS)
+                w = act(x, al.alias_mask("RW") & m, al.alias_mask("W1S") & m,
+                        al.alias_mask("W1C") & m, al.alias_mask("W1T") & m)
+                e += f" : {hits(al)} ? {w}"
+        return e + f" : {x}"
+
     for r in regs:
+        if r.alias:
+            continue
         n = r.name.lower()
-        hit = f"(f_wc && f_widx == {aw}'d{r.index})"
+        hit = hits(r)
         rdhit = f"(f_rc && f_ridx == {aw}'d{r.index})"
         rw_m, pu_m, w1_m = r.mask_of("RW"), r.mask_of("PULSE"), r.mask_of("W1C")
+        st_m, sk_m = r.mask_of(*G.STORED_KINDS), r.mask_of(*G.STICKY_KINDS)
         if rw_m:
             rst = r.reset_value & rw_m
             a(f"\treg\t[31:0]\tm_rw_{n};")
             a("\talways @(posedge S_AXI_ACLK)")
             a(f"\tif (!S_AXI_ARESETN) m_rw_{n} <= 32'h{rst:08X};")
-            a(f"\telse if {hit} m_rw_{n} <= {_merge('m_rw_' + n, 'f_wdata', 'f_wstrb')} & 32'h{rw_m:08X};")
+            a(f"\telse m_rw_{n} <= ({writers(r, 'm_rw_' + n, act('m_rw_' + n, rw_m))}) & 32'h{rw_m:08X};")
             invariants.append(f"m_rw_{n} == r_{n}")
+        if st_m:
+            rst = r.reset_value & st_m
+            rs_m = r.mask_of("RS")
+            own = act(f"m_st_{n}", rs_m, r.mask_of("W1S"), 0, r.mask_of("W1T"))
+            a(f"\treg\t[31:0]\tm_st_{n};")
+            a(f"\twire\t[31:0]\tm_stw_{n} = {writers(r, 'm_st_' + n, own)};")
+            a("\talways @(posedge S_AXI_ACLK)")
+            a(f"\tif (!S_AXI_ARESETN) m_st_{n} <= 32'h{rst:08X};")
+            a(f"\telse m_st_{n} <= (m_stw_{n} | ({rdhit} ? 32'h{rs_m:08X} : 32'h0)) & 32'h{st_m:08X};")
+            invariants.append(f"m_st_{n} == s_{n}")
+        if sk_m:
+            sets = [f"({_ext(f.width, 'i_' + G.fbase(r, f))} << {f.lsb})"
+                    for f in sorted(r.fields, key=lambda f: f.lsb) if f.kind in G.STICKY_KINDS]
+            w0, rc = r.mask_of("W0C"), r.mask_of("RC")
+            a(f"\treg\t[31:0]\tm_sk_{n};")
+            a("\talways @(posedge S_AXI_ACLK)")
+            a(f"\tif (!S_AXI_ARESETN) m_sk_{n} <= 0;")
+            a(f"\telse m_sk_{n} <= (m_sk_{n} & ~(({hit} ? (f_wbytes & ~f_wdata & 32'h{w0:08X}) : 32'h0)"
+              f" | ({rdhit} ? 32'h{rc:08X} : 32'h0))) | " + " | ".join(sets) + ";")
+            invariants.append(f"m_sk_{n} == k_{n}")
         if pu_m:
             a(f"\treg\t[31:0]\tm_pu_{n};")
             a("\talways @(posedge S_AXI_ACLK)")
@@ -214,7 +285,14 @@ def harness(spec: ModuleSpec):
         parts = []
         for f in sorted(r.fields, key=lambda f: f.lsb):
             b = G.fbase(r, f)
-            if f.kind == "RW":
+            if f.kind in G.STORED_KINDS:
+                outs.append((f"o_{b}", f"m_st_{n}{_bits(f)}"))
+                parts.append((f, f"m_st_{n}{_bits(f)}"))
+            elif f.kind in G.STICKY_KINDS:
+                parts.append((f, f"m_sk_{n}{_bits(f)}"))
+                if f.irq:
+                    irq.append(f"(|m_sk_{n}{_bits(f)})")
+            elif f.kind == "RW":
                 outs.append((f"o_{b}", f"m_rw_{n}{_bits(f)}"))
                 parts.append((f, f"m_rw_{n}{_bits(f)}"))
             elif f.kind == "PULSE":
@@ -235,6 +313,22 @@ def harness(spec: ModuleSpec):
                 parts.append((f, f"{f.width}'h{f.reset & ((1 << f.width) - 1):X}"))
         model_rd[r.name] = " | ".join(f"({_ext(f.width, e)} << {f.lsb})" for f, e in parts) \
             if parts else "32'h0"
+        for f, e in parts:
+            part[(r.name.upper(), f.name.upper())] = e
+    for al in regs:                    # an alias reads the primary's fields
+        if al.alias:
+            p = spec.primary(al).name.upper()
+            ps = [(f, part[(p, f.name.upper())]) for f in al.fields if (p, f.name.upper()) in part]
+            model_rd[al.name] = " | ".join(f"({_ext(f.width, e)} << {f.lsb})" for f, e in ps) if ps else "32'h0"
+            for k, on in (("wr", al.wr_strobe), ("rd", al.rd_strobe)):
+                if on:
+                    n = al.name.lower()
+                    a(f"\treg\tm_{k}_{n};")
+                    a("\talways @(posedge S_AXI_ACLK)")
+                    a(f"\tif (!S_AXI_ARESETN) m_{k}_{n} <= 0;")
+                    hit = f"(f_{'w' if k == 'wr' else 'r'}c && f_{'w' if k == 'wr' else 'r'}idx == {aw}'d{al.index})"
+                    a(f"\telse m_{k}_{n} <= {hit};")
+                    outs.append((f"o_{n}_{k}", f"m_{k}_{n}"))
     if irq:
         outs.append(("o_irq", " | ".join(irq)))
     a("")

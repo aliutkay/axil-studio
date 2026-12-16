@@ -68,11 +68,13 @@ def hex32(value):
     return f"0x{value & 0xFFFFFFFF:08X}"
 
 
-FIELD_KINDS = ("", "RW", "RO", "PULSE", "W1C", "CONST")
+FIELD_KINDS = ("", "RW", "RO", "PULSE", "W1C", "CONST", "W1S", "W1T", "W0C", "RC", "RS")
 
 # Which value-meaning columns apply to a field kind ("" = plain register access)
-KIND_READS = {"": True, "RW": True, "RO": True, "PULSE": False, "W1C": True, "CONST": True}
-KIND_WRITES = {"": True, "RW": True, "RO": False, "PULSE": True, "W1C": True, "CONST": False}
+KIND_READS = {"": True, "RW": True, "RO": True, "PULSE": False, "W1C": True, "CONST": True,
+              "W1S": True, "W1T": True, "W0C": True, "RC": True, "RS": True}
+KIND_WRITES = {"": True, "RW": True, "RO": False, "PULSE": True, "W1C": True, "CONST": False,
+               "W1S": True, "W1T": True, "W0C": True, "RC": False, "RS": True}
 
 
 def single_line(text):
@@ -169,6 +171,11 @@ class Register:
     @property
     def readable(self):
         return self.access in ("RW", "RO")
+
+    @property
+    def read_changes(self):
+        """Reading the register changes it (a field cleared or set by the read: SystemRDL rclr / rset)."""
+        return any(f.kind in ("RC", "RS") for f in self.fields)
 
     @property
     def writable(self):

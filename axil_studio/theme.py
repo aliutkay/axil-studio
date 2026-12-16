@@ -69,7 +69,8 @@ DARK = {   # black / graphite, not navy; the corporate blue stays on buttons and
 }
 # Field-kind colours are their own signal colours (not the corporate palette, which is for
 # menus and buttons): blue control, green status, amber pulse, red event flag, grey constant.
-KIND_LIGHT = {"RW": "#3B82F6", "RO": "#22A55B", "PULSE": "#D99A00", "W1C": "#E5484D", "CONST": "#8B95A1"}
+KIND_LIGHT = {"RW": "#3B82F6", "RO": "#22A55B", "PULSE": "#D99A00", "W1C": "#E5484D", "CONST": "#8B95A1",
+              "W1S": "#3B82F6", "W1T": "#3B82F6", "RS": "#3B82F6", "W0C": "#E5484D", "RC": "#E5484D"}
 KIND_DARK = KIND_LIGHT
 
 

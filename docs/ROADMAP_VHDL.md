@@ -395,6 +395,7 @@ the generic editor records. Do this after Phase 1, when the generic editor exist
 | 3.1 addrdecode | done: V1 8 / 8, V2 48 / 48 proven | `hdl/vhdl/interconnect/addrdecode.vhd`, `tests/test_addrdecode_vhdl.py` |
 | V8 Libero | done for finished blocks (30 / 30 runs, 0 errors, no >1.5x blow-ups; wide `std_logic_vector` generics work in Synplify; Quartus open / not installed). Findings: `VHDL_93` project mode required (`VHDL2008` rejected `uart_phy_adapter.vhd:93` `CD371`; fixed in 1.2 with a typed constant); `axilgpio.v:467` rejects `NIN=32` (`CS101`) while `axilgpio.vhd` passes. | `scripts/libero_report.py`, `tests/test_libero_report.py`, `ips/uart/vhdl/libero*.log`, `ips/axilgpio/vhdl/libero.log`, `hdl/vhdl/interconnect/libero_addrdecode.log` |
 | 3.3a axilgen V5 (Verilog output) | done: 16 / 16 proven (k-induction), 11 / 11 mutations caught | `scripts/axilgen_v5.py`, `verif/axil/`, `tests/test_axilgen_v5.py` |
+| 3.3b batch A: woset / wot / wzc / rclr / rset, alias, pulse + RO | in Verilog output: map `rdl` 4 / 4 proven, 10 / 10 mutations caught (V5 and Icarus); Debug Bridge skips rclr / rset registers in Read all and live watch; register editor offers them after the owner sees the screens | `axilgen.py`, `tests/data/hdl/rdl_kinds.hdlspec.json` |
 | 3.x | not started | |
 | 4.x | not started | |
 | a429 | not started | |

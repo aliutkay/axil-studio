@@ -41,14 +41,31 @@ from .model import EnumValue, single_line, write_json
 from axil_studio.i18n import tr
 
 SPEC_FORMAT = "axil-regspec"
-KINDS = ("RW", "RO", "PULSE", "W1C", "CONST")
+KINDS = ("RW", "RO", "PULSE", "W1C", "CONST", "W1S", "W1T", "W0C", "RC", "RS")
 KIND_HELP = {
     "RW": tr("Control: written by the bus, output to the IP (o_)"),
     "RO": tr("Status: input from the IP (i_), read by the bus"),
     "PULSE": tr("Writing 1 gives a one-clock pulse (o_), reads 0"),
     "W1C": tr("IP event flag (i_ sets it), held, cleared by writing 1"),
     "CONST": tr("Constant value (ID, version), no port"),
+    "W1S": tr("Control (o_): writing 1 sets a bit, 0 leaves it (SystemRDL woset)"),
+    "W1T": tr("Control (o_): writing 1 inverts a bit, 0 leaves it (SystemRDL wot)"),
+    "W0C": tr("IP event flag (i_ sets it), held, cleared by writing 0 (SystemRDL stickybit, wzc)"),
+    "RC": tr("IP event flag (i_ sets it), held, cleared by reading it (SystemRDL stickybit, rclr)"),
+    "RS": tr("Control (o_): written by the bus, set to all ones by reading it (SystemRDL rset)"),
 }
+# Kinds the register map editor offers (the SystemRDL kinds above are generated and proven, the
+# editor gets them after the owner has approved its new screens; a file may already use them)
+EDITOR_KINDS = ("RW", "RO", "PULSE", "W1C", "CONST")
+# Kinds with a register in the slave that the bus writes and the IP reads (o_), besides RW
+STORED_KINDS = ("W1S", "W1T", "RS")
+# IP event flags (i_ sets them, held until the bus clears them), besides W1C
+STICKY_KINDS = ("W0C", "RC")
+# Kinds whose read changes the field (the Debug Bridge must not poll them)
+READ_SIDE_EFFECT_KINDS = ("RC", "RS")
+# Write actions of an alias register's field on the primary register's field (SystemRDL alias):
+# RW writes the value, W1S / W1C / W1T set / clear / invert where 1 is written, RO only reads
+ALIAS_KINDS = ("RW", "W1S", "W1C", "W1T", "RO")
 
 VERILOG_KEYWORDS = set("""
 always and assign automatic begin buf bufif0 bufif1 case casex casez cell cmos config deassign
@@ -162,6 +179,9 @@ class RegSpec:
     wr_strobe: bool = False
     rd_strobe: bool = False
     fields: List[FieldSpec] = field(default_factory=list)
+    alias: str = ""         # SystemRDL alias: name of the primary register whose fields this one
+                            # reads and writes; its fields have the names and bits of the primary's
+                            # fields and an ALIAS_KINDS kind (the write action); no storage of its own
 
     @property
     def index(self):
@@ -183,17 +203,31 @@ class RegSpec:
     @property
     def reset_value(self):
         v = 0
+        if self.alias:
+            return v
         for f in self.fields:
-            if f.kind in ("RW", "CONST"):
+            if f.kind in ("RW", "CONST") + STORED_KINDS:
                 v |= (f.reset << f.lsb) & f.mask
         return v
 
     def mask_of(self, *kinds):
+        """Bits of the fields of these kinds (0 for an alias register: its kinds are write actions
+        on the primary's fields, see alias_mask)."""
         m = 0
+        if self.alias:
+            return m
         for f in self.fields:
             if f.kind in kinds:
                 m |= f.mask
         return m
+
+    def alias_mask(self, *kinds):
+        """Bits of an alias register's fields with these write actions."""
+        return sum(f.mask for f in self.fields if f.kind in kinds) if self.alias else 0
+
+    def read_side_effect(self):
+        """Reading the register changes something (Debug Bridge: never polled)."""
+        return self.rd_strobe or bool(self.mask_of(*READ_SIDE_EFFECT_KINDS))
 
     def to_dict(self):
         d = {"name": self.name, "offset": f"0x{self.offset:02X}", "desc": self.desc,
@@ -202,13 +236,15 @@ class RegSpec:
             d["wr_strobe"] = True
         if self.rd_strobe:
             d["rd_strobe"] = True
+        if self.alias:
+            d["alias"] = self.alias
         return d
 
     @staticmethod
     def from_dict(d):
         return RegSpec(d["name"], parse_int(d["offset"]), d.get("desc", ""),
                        bool(d.get("wr_strobe", False)), bool(d.get("rd_strobe", False)),
-                       [FieldSpec.from_dict(f) for f in d.get("fields", [])])
+                       [FieldSpec.from_dict(f) for f in d.get("fields", [])], str(d.get("alias", "")))
 
 
 @dataclass
@@ -315,27 +351,38 @@ class ModuleSpec:
             seen_offs[r.offset] = r.name
             if not r.fields:
                 errs.append(tr("{0}: at least one bit field is needed").format(r.name))
+            if r.alias:
+                errs.extend(self._alias_errors(r))
             used, seen_f = 0, set()
+            pulse_bits, read_bits = 0, 0   # a PULSE field may share bits with one RO field
             for f in r.fields:
                 where = f"{r.name}.{f.name}"
                 check_name(f.name, tr("Bit field"))
                 if f.name.upper() in seen_f:
                     errs.append(tr("{0}: bit field name used twice: {1}").format(r.name, f.name))
                 seen_f.add(f.name.upper())
-                if f.kind not in KINDS:
+                if f.kind not in (ALIAS_KINDS if r.alias else KINDS):
                     errs.append(tr("{0}: unknown type {1}").format(where, f.kind))
                 if not (0 <= f.lsb <= 31 and f.width >= 1 and f.msb <= 31):
                     errs.append(tr("{0}: bit field must stay within 32 bits ({1})").format(where, f.bits))
                     continue
-                if used & f.mask:
+                shared = not r.alias and ((f.kind == "PULSE" and not (pulse_bits & f.mask)
+                                           and (read_bits & f.mask) == (used & f.mask))
+                                          or (f.kind == "RO" and not (read_bits & f.mask)
+                                              and (pulse_bits & f.mask) == (used & f.mask)))
+                if used & f.mask and not shared:
                     errs.append(tr("{0}: overlaps another bit field").format(where))
                 used |= f.mask
+                if f.kind == "PULSE":
+                    pulse_bits |= f.mask
+                elif f.kind == "RO":
+                    read_bits |= f.mask
                 if f.reset >> f.width:
                     errs.append(tr("{0}: reset / constant value does not fit in {1} bits").format(where, f.width))
-                if f.reset and f.kind not in ("RW", "CONST"):
-                    errs.append(tr("{0}: a reset value is only used by RW and CONST").format(where))
-                if f.irq and f.kind != "W1C":
-                    errs.append(tr("{0}: IRQ can only be used on W1C bit fields").format(where))
+                if f.reset and (r.alias or f.kind not in ("RW", "CONST") + STORED_KINDS):
+                    errs.append(tr("{0}: a reset value is only used by RW, W1S, W1T, RS and CONST").format(where))
+                if f.irq and (r.alias or f.kind not in ("W1C",) + STICKY_KINDS):
+                    errs.append(tr("{0}: IRQ can only be used on W1C, W0C and RC bit fields").format(where))
                 if f.sync and f.kind != "RO":
                     errs.append(tr("{0}: a synchronizer can only be used on RO bit fields").format(where))
                 seen_v = set()
@@ -345,7 +392,7 @@ class ModuleSpec:
                     if e.value in seen_v:
                         errs.append(tr("{0}: value 0x{1:X} appears twice in the value table").format(where, e.value))
                     seen_v.add(e.value)
-                if f.kind in KINDS:
+                if f.kind in KINDS and not r.alias:
                     for p in port_names(r, f):
                         if p in ports:
                             errs.append(tr("{0}: port name '{1}' clashes with {2}").format(where, p, ports[p]))
@@ -360,6 +407,30 @@ class ModuleSpec:
                 errs.append(tr("{0}: a read strobe is meaningless on a register with nothing to read").format(r.name))
         return errs
 
+    def _alias_errors(self, r):
+        """An alias register: its primary exists and is no alias; every field names a primary
+        field with the same bits; a write action needs a field the bus can write (RW, W1S, W1T, RS)."""
+        errs = []
+        prim = next((p for p in self.registers if p.name.upper() == r.alias.upper()), None)
+        if prim is None or prim is r:
+            return [tr("{0}: alias of an unknown register '{1}'").format(r.name, r.alias)]
+        if prim.alias:
+            return [tr("{0}: alias of an alias register ({1})").format(r.name, prim.name)]
+        for f in r.fields:
+            pf = next((p for p in prim.fields if p.name.upper() == f.name.upper()), None)
+            where = f"{r.name}.{f.name}"
+            if pf is None:
+                errs.append(tr("{0}: {1} has no bit field of this name").format(where, prim.name))
+            elif (pf.lsb, pf.width) != (f.lsb, f.width):
+                errs.append(tr("{0}: bits {1} differ from {2}.{3} {4}").format(where, f.bits, prim.name, pf.name, pf.bits))
+            elif f.kind != "RO" and pf.kind not in ("RW",) + STORED_KINDS:
+                errs.append(tr("{0}: an alias can only write a field of type RW, W1S, W1T or RS").format(where))
+        return errs
+
+    def primary(self, r):
+        """The primary register of an alias register."""
+        return next(p for p in self.registers if p.name.upper() == r.alias.upper())
+
 
 def fbase(reg, f):
     """Signal stem: a field named like its register maps to the bare register name."""
@@ -369,9 +440,12 @@ def fbase(reg, f):
 
 
 def port_names(reg, f):
+    if reg.alias:
+        return []
     base = fbase(reg, f)
     return {"RW": [f"o_{base}"], "PULSE": [f"o_{base}"], "RO": [f"i_{base}"],
-            "W1C": [f"i_{base}"], "CONST": []}[f.kind]
+            "W1C": [f"i_{base}"], "CONST": [], "W1S": [f"o_{base}"], "W1T": [f"o_{base}"],
+            "RS": [f"o_{base}"], "W0C": [f"i_{base}"], "RC": [f"i_{base}"]}[f.kind]
 
 
 def _vw(width):
@@ -439,7 +513,8 @@ def gen_verilog(spec: ModuleSpec, template=EASYAXIL):
          "//",
          "// Register map"]
     for r in regs:
-        strobes = (" wr_strobe" if r.wr_strobe else "") + (" rd_strobe" if r.rd_strobe else "")
+        strobes = (" wr_strobe" if r.wr_strobe else "") + (" rd_strobe" if r.rd_strobe else "") + \
+                  (f" alias of {r.alias}" if r.alias else "")
         H.append(f"//   0x{r.offset:02X}  {r.name:<16} {r.access}{strobes}")
         for f in sorted(r.fields, key=lambda f: -f.lsb):
             extra = (" irq" if f.irq else "") + (" sync" if f.sync else "")
@@ -473,6 +548,9 @@ def gen_verilog(spec: ModuleSpec, template=EASYAXIL):
     rw = [r for r in regs if r.mask_of("RW")]
     pulse = [r for r in regs if r.mask_of("PULSE")]
     w1c = [r for r in regs if r.mask_of("W1C")]
+    stored = [r for r in regs if r.mask_of(*STORED_KINDS)]
+    sticky = [r for r in regs if r.mask_of(*STICKY_KINDS)]
+    aliases = [r for r in regs if r.alias]
     n = lambda r: r.name.lower()
     D = [f"\tlocalparam\tREG_AW = {aw};\t// word address bits decoded", ""]
     if rw:
@@ -483,6 +561,37 @@ def gen_verilog(spec: ModuleSpec, template=EASYAXIL):
     if w1c:
         D.append("\treg\t[31:0]\t" + ", ".join(f"f_{n(r)}" for r in w1c) + ";\t// W1C flags")
         D.append("\twire\t[31:0]\t" + ", ".join(f"w1c_set_{n(r)}" for r in w1c) + ";")
+    if stored:
+        D.append("\treg\t[31:0]\t" + ", ".join(f"s_{n(r)}" for r in stored) + ";\t// W1S / W1T / RS fields")
+        D.append("\twire\t[31:0]\t" + ", ".join(f"s_next_{n(r)}" for r in stored) + ";")
+    if sticky:
+        D.append("\treg\t[31:0]\t" + ", ".join(f"k_{n(r)}" for r in sticky) + ";\t// W0C / RC flags")
+        D.append("\twire\t[31:0]\t" + ", ".join(f"k_set_{n(r)}" for r in sticky) + ";")
+
+    wsel = lambda r: f"(axil_write_ready && {sel('awskd_addr')} == {idx(r)})"
+    rsel = lambda r: f"(axil_read_ready && {sel('arskd_addr')} == {idx(r)})"
+    strobed = "apply_wstrb(0, wskd_data, wskd_strb)"
+
+    def write_expr(x, mrw=0, m1s=0, m1c=0, m1t=0):
+        """x after a write: value with byte strobes on mrw, set / clear / invert where 1 is written."""
+        e = x
+        if mrw:
+            e = f"((apply_wstrb({x}, wskd_data, wskd_strb) & {_hex(32, mrw)}) | ({x} & ~{_hex(32, mrw)}))"
+        if m1s:
+            e = f"({e} | ({strobed} & {_hex(32, m1s)}))"
+        if m1c:
+            e = f"({e} & ~({strobed} & {_hex(32, m1c)}))"
+        if m1t:
+            e = f"({e} ^ ({strobed} & {_hex(32, m1t)}))"
+        return e
+
+    def alias_expr(x, al, mask):
+        """x after a write through alias register al, on the primary's bits in mask."""
+        return write_expr(x, al.alias_mask("RW") & mask, al.alias_mask("W1S") & mask,
+                          al.alias_mask("W1C") & mask, al.alias_mask("W1T") & mask)
+
+    def alias_writes(prim, mask):
+        return [al for al in aliases if spec.primary(al) is prim and al.alias_mask("RW", "W1S", "W1C", "W1T") & mask]
     t = _template_replace(t, "\treg\t[31:0]\tr0, r1, r2, r3;\n\twire\t[31:0]\twskd_r0, wskd_r1, wskd_r2, wskd_r3;\n",
                           "\n".join(D) + "\n", "r0..r3 declarations")
 
@@ -507,6 +616,10 @@ def gen_verilog(spec: ModuleSpec, template=EASYAXIL):
         a(f"\t\tcase({sel('awskd_addr')})")
         for r in rw:
             a(f"\t\t{idx(r)}:\tr_{n(r)} <= wskd_r_{n(r)} & {_hex(32, r.mask_of('RW'))};")
+        for r in rw:
+            m = r.mask_of("RW")
+            for al in alias_writes(r, m):
+                a(f"\t\t{idx(al)}:\tr_{n(r)} <= {alias_expr(f'r_{n(r)}', al, m)} & {_hex(32, m)};\t// alias {al.name}")
         a("\t\tendcase")
         a("\tend")
         a("")
@@ -546,7 +659,52 @@ def gen_verilog(spec: ModuleSpec, template=EASYAXIL):
             a("\telse")
             a(f"\t\tf_{n(r)} <= f_{n(r)} | w1c_set_{n(r)};")
             a("")
-    syncs = [(r, f) for r in regs for f in r.fields if f.kind == "RO" and f.sync]
+    if stored:
+        a("\t// W1S / W1T / RS fields: written by the bus (RS: value with byte strobes, W1S / W1T: set /")
+        a("\t// invert where 1 is written), also through alias registers; RS: set to all ones by a read")
+        a("\t// (in the same clock as a write, the read wins)")
+        for r in stored:
+            m = r.mask_of(*STORED_KINDS)
+            x = f"s_{n(r)}"
+            e = f"\t\t{wsel(r)} ? {write_expr(x, r.mask_of('RS'), r.mask_of('W1S'), 0, r.mask_of('W1T'))}"
+            for al in alias_writes(r, m):
+                e += f"\n\t\t: {wsel(al)} ? {alias_expr(x, al, m)}"
+            a(f"\tassign\ts_next_{n(r)} =")
+            a(e + f"\n\t\t: {x};")
+        for r in stored:
+            a(f"\tinitial\ts_{n(r)} = {_hex(32, r.reset_value & r.mask_of(*STORED_KINDS))};")
+        for r in stored:
+            m = r.mask_of(*STORED_KINDS)
+            a("\talways @(posedge S_AXI_ACLK)")
+            a("\tif (i_reset)")
+            a(f"\t\ts_{n(r)} <= {_hex(32, r.reset_value & m)};")
+            if r.mask_of("RS"):
+                a(f"\telse if {rsel(r)}")
+                a(f"\t\ts_{n(r)} <= (s_next_{n(r)} | {_hex(32, r.mask_of('RS'))}) & {_hex(32, m)};")
+            a("\telse")
+            a(f"\t\ts_{n(r)} <= s_next_{n(r)} & {_hex(32, m)};")
+            a("")
+    if sticky:
+        a("\t// W0C / RC flags: set by the IP input, cleared by writing 0 (W0C, written bytes only) or by")
+        a("\t// reading the register (RC); set wins")
+        for r in sticky:
+            src = {f.name: f"i_{fbase(r, f)}" for f in r.fields if f.kind in STICKY_KINDS}
+            a(f"\tassign\tk_set_{n(r)} = " + _concat_kind(r, src) + ";")
+        for r in sticky:
+            a(f"\tinitial\tk_{n(r)} = 0;")
+        for r in sticky:
+            clr = []
+            if r.mask_of("W0C"):
+                clr.append(f"({wsel(r)} ? (apply_wstrb(0, ~wskd_data, wskd_strb) & {_hex(32, r.mask_of('W0C'))}) : 32'h0)")
+            if r.mask_of("RC"):
+                clr.append(f"({rsel(r)} ? {_hex(32, r.mask_of('RC'))} : 32'h0)")
+            a("\talways @(posedge S_AXI_ACLK)")
+            a("\tif (i_reset)")
+            a(f"\t\tk_{n(r)} <= 0;")
+            a("\telse")
+            a(f"\t\tk_{n(r)} <= (k_{n(r)} & ~({' | '.join(clr)})) | k_set_{n(r)};")
+            a("")
+    syncs =[(r, f) for r in regs for f in r.fields if f.kind == "RO" and f.sync]
     if syncs:
         a("\t// RO inputs with a 2-FF synchronizer")
         for r, f in syncs:
@@ -574,9 +732,18 @@ def gen_verilog(spec: ModuleSpec, template=EASYAXIL):
         a("")
     outs = []
     for r in regs:
+        if r.alias:
+            continue
         for f in sorted(r.fields, key=lambda f: f.lsb):
             b, sl = fbase(r, f), (f"[{f.msb}:{f.lsb}]" if f.width > 1 else f"[{f.lsb}]")
-            if f.kind == "RW":
+            if f.kind in STORED_KINDS:
+                outs.append(f"\tassign\to_{b} = s_{n(r)}{sl};")
+                read_val[(r.name, f.name)] = f"s_{n(r)}{sl}"
+            elif f.kind in STICKY_KINDS:
+                read_val[(r.name, f.name)] = f"k_{n(r)}{sl}"
+                if f.irq:
+                    irq_terms.append(f"(|k_{n(r)}{sl})")
+            elif f.kind == "RW":
                 outs.append(f"\tassign\to_{b} = r_{n(r)}{sl};")
                 read_val[(r.name, f.name)] = f"r_{n(r)}{sl}"
             elif f.kind == "PULSE":
@@ -590,6 +757,11 @@ def gen_verilog(spec: ModuleSpec, template=EASYAXIL):
                 read_val[(r.name, f.name)] = f"s2_{b}" if f.sync else f"i_{b}"
             elif f.kind == "CONST":
                 read_val[(r.name, f.name)] = _hex(f.width, f.reset)
+    for al in aliases:                 # an alias reads the primary's fields
+        prim = spec.primary(al)
+        for f in al.fields:
+            pf = next(p for p in prim.fields if p.name.upper() == f.name.upper())
+            read_val[(al.name, f.name)] = read_val[(prim.name, pf.name)]
     if outs:
         a("\t// IP-side outputs")
         L.extend(outs)
@@ -641,7 +813,10 @@ def _concat_kind(reg, src):
 def _concat(reg, read_val):
     """32-bit read-back expression with zero filling between fields."""
     parts, pos = [], 32
-    for f in sorted(reg.fields, key=lambda f: -f.lsb):
+    # a PULSE field that shares its bits with an RO field reads as the RO field
+    shared = [f for f in reg.fields if f.kind == "PULSE" and not reg.alias
+              and any(g is not f and g.mask & f.mask for g in reg.fields)]
+    for f in sorted((f for f in reg.fields if f not in shared), key=lambda f: -f.lsb):
         if f.msb + 1 < pos:
             parts.append(f"{pos - f.msb - 1}'h0")
         expr = read_val[(reg.name, f.name)]
@@ -660,7 +835,7 @@ def _user_ports(spec):
             for p in port_names(r, f):
                 d = "output" if p.startswith("o_") else "input"
                 comment = f"{r.name}.{f.name} {f.kind}" + (f" sync" if f.sync else "") + \
-                          (" (set pulse)" if f.kind == "W1C" else "")
+                          (" (set pulse)" if f.kind in ("W1C",) + STICKY_KINDS else "")
                 ports.append((d, f.width, p, comment))
         if r.wr_strobe:
             ports.append(("output", 1, f"o_{r.name.lower()}_wr", f"{r.name} write strobe"))
@@ -704,14 +879,17 @@ def gen_markdown(spec: ModuleSpec):
          "## Registers", "", "| Offset | Register | Access | Reset | Description |",
          "|---|---|---|---|---|"]
     for r in spec.regs:
-        L.append(f"| 0x{r.offset:02X} | {r.name} | {r.access} | 0x{r.reset_value:08X} | {_md(single_line(r.desc))} |")
+        reset = f"= {r.alias}" if r.alias else f"0x{r.reset_value:08X}"
+        L.append(f"| 0x{r.offset:02X} | {r.name} | {r.access} | {reset} | {_md(single_line(r.desc))} |")
     for r in spec.regs:
-        L += ["", f"### 0x{r.offset:02X} {r.name}", "", r.desc or "", "",
-              "| Bits | Field | Kind | Reset | Port | Description |", "|---|---|---|---|---|---|"]
+        L += ["", f"### 0x{r.offset:02X} {r.name}", "", r.desc or "", ""]
+        if r.alias:
+            L += [f"Alias of {r.alias}: reads its fields, a write acts on them as the kinds below say.", ""]
+        L += ["| Bits | Field | Kind | Reset | Port | Description |", "|---|---|---|---|---|---|"]
         for f in sorted(r.fields, key=lambda f: -f.lsb):
             port = ", ".join(port_names(r, f)) or "—"
             kind = f.kind + (" (irq)" if f.irq else "") + (" (sync)" if f.sync else "")
-            reset = f"0x{f.reset:X}" if f.kind in ("RW", "CONST") else "0"
+            reset = "—" if r.alias else f"0x{f.reset:X}" if f.kind in ("RW", "CONST") + STORED_KINDS else "0"
             L.append(f"| {f.bits} | {f.name} | {kind} | {reset} | `{port}` | {_md(f.desc)} |")
         enum_fields = [f for f in sorted(r.fields, key=lambda f: -f.lsb) if f.values]
         for f in enum_fields:
@@ -765,7 +943,7 @@ def spec_from_ipblock(ip):
         fields = []
         for f in r.fields:
             kind = f.kind or _ACCESS_KIND.get(r.access, "RW")
-            reset = f.extract(r.reset) if kind in ("RW", "CONST") else 0
+            reset = f.extract(r.reset) if kind in ("RW", "CONST") + STORED_KINDS else 0
             fields.append(FieldSpec(f.name, f.lsb, f.width, kind, reset, f.desc,
                                     values=[EnumValue(e.value, e.read, e.write) for e in f.values], fmt=f.fmt))
         if not fields:
@@ -895,104 +1073,170 @@ def gen_testbench(spec: ModuleSpec, seed=1):
     a("")
     # full interconnect address: the IP must ignore the upper bits
     base_addr = base & ~(spec.span - 1) & 0xFFFFFFFF
-    state = {}              # per-register model: RW and W1C values
+    state = {}              # per-register model: values of the fields with storage (key: primary register)
     inputs = {}             # current value driven on each RO input
+
+    def target(r, f):
+        """(register, field) holding the value of field f of register r (an alias: its primary's)."""
+        if not r.alias:
+            return r, f
+        p = spec.primary(r)
+        return p, next(g for g in p.fields if g.name.upper() == f.name.upper())
 
     def expect(r):
         v = 0
         for f in r.fields:
-            if f.kind == "RW":
-                v |= (state[(r.name, f.name)] << f.lsb) & f.mask
-            elif f.kind == "W1C":
-                v |= (state[(r.name, f.name)] << f.lsb) & f.mask
-            elif f.kind == "CONST":
-                v |= (f.reset << f.lsb) & f.mask
-            elif f.kind == "RO":
-                v |= (inputs.get((r.name, f.name), 0) << f.lsb) & f.mask
+            t, tf = target(r, f)
+            if (t.name, tf.name) in state:
+                v |= (state[(t.name, tf.name)] << f.lsb) & f.mask
+            elif tf.kind == "CONST":
+                v |= (tf.reset << f.lsb) & f.mask
+            elif tf.kind == "RO":
+                v |= (inputs.get((t.name, tf.name), 0) << f.lsb) & f.mask
         return v
+
+    def written(r, data, strb):
+        """Model of a bus write to r."""
+        lanes = sum(0xFF << (8 * i) for i in range(4) if strb >> i & 1)
+        for f in r.fields:
+            t, tf = target(r, f)
+            key = (t.name, tf.name)
+            if key not in state:
+                continue
+            cur, m = state[key] << f.lsb, f.mask
+            ones = data & lanes & m
+            new = {"RW": (cur & ~(lanes & m)) | ones, "RS": (cur & ~(lanes & m)) | ones,
+                   "W1S": cur | ones, "W1T": cur ^ ones, "W1C": cur & ~ones,
+                   "W0C": cur & ~(~data & lanes & m)}.get(f.kind, cur)
+            state[key] = (new & m) >> f.lsb
+
+    def rd(r, label, exp=None):
+        """Read r and check it (expected: the model), then the read's side effects (RC, RS)."""
+        a(f"        axi_read(32'h{base_addr + r.offset:08X}, v); check(\"{label}\", v, 32'h{expect(r) if exp is None else exp:08X});")
+        if not r.alias:
+            for f in r.fields:
+                if f.kind == "RC":
+                    state[(r.name, f.name)] = 0
+                elif f.kind == "RS":
+                    state[(r.name, f.name)] = (1 << f.width) - 1
+
+    def wr(r, data, strb="F"):
+        a(f"        axi_write(32'h{base_addr + r.offset:08X}, 32'h{data:08X}, 4'h{strb});")
+        written(r, data, int(strb, 16))
 
     for r in regs:
         for f in r.fields:
-            if f.kind in ("RW",):
+            if f.kind in ("RW",) + STORED_KINDS:
                 state[(r.name, f.name)] = f.reset
-            if f.kind == "W1C":
+            if f.kind in ("W1C",) + STICKY_KINDS:
                 state[(r.name, f.name)] = 0
 
     a("        // 1) Reset values")
     for r in regs:
-        a(f"        axi_read(32'h{base_addr + r.offset:08X}, v); check(\"{r.name} reset\", v, 32'h{expect(r):08X});")
+        rd(r, f"{r.name} reset")
     a("")
     for r in regs:
         n = r.name.lower()
-        rw = [f for f in r.fields if f.kind == "RW"]
-        a(f"        // ---- {r.name}")
+        rw = [f for f in r.fields if f.kind == "RW" and not r.alias]
+        a(f"        // ---- {r.name}" + (f" (alias of {r.alias})" if r.alias else ""))
+        if r.alias:
+            prim = spec.primary(r)
+            for f in sorted(r.fields, key=lambda f: f.lsb):
+                if f.kind == "RO":
+                    continue
+                val = rnd.getrandbits(f.width) or 1
+                wr(r, (val << f.lsb) | _rw_bits(r, state, spec))
+                rd(r, f"{r.name}.{f.name} {f.kind}")
+                rd(prim, f"{prim.name} after {r.name}.{f.name}")
+                t, tf = target(r, f)
+                a(f"        check(\"o_{fbase(t, tf)}\", o_{fbase(t, tf)}, 32'h{state[(t.name, tf.name)]:X});")
+            if any(f.kind == "RO" for f in r.fields):
+                rd(r, f"{r.name} view")
         # RO inputs
         for f in r.fields:
-            if f.kind == "RO":
+            if f.kind == "RO" and not r.alias:
                 val = rnd.getrandbits(f.width) or 1
                 inputs[(r.name, f.name)] = val
                 a(f"        i_{fbase(r, f)} = {_hex(f.width, val)};")
         if any(f.kind == "RO" and f.sync for f in r.fields):
             a("        repeat (3) @(posedge clk);")
-        if any(f.kind == "RO" for f in r.fields):
-            a(f"        axi_read(32'h{base_addr + r.offset:08X}, v); check(\"{r.name} RO inputs\", v, 32'h{expect(r):08X});")
+        if any(f.kind == "RO" for f in r.fields) and not r.alias:
+            rd(r, f"{r.name} RO inputs")
         # RW full write
         if rw:
             val = 0
             for f in rw:
                 fv = rnd.getrandbits(f.width) or 1
                 val |= fv << f.lsb
-            a(f"        axi_write(32'h{base_addr + r.offset:08X}, 32'h{val:08X}, 4'hF);")
-            for f in rw:
-                state[(r.name, f.name)] = (val & f.mask) >> f.lsb
-            a(f"        axi_read(32'h{base_addr + r.offset:08X}, v); check(\"{r.name} RW write\", v, 32'h{expect(r):08X});")
+            wr(r, val | _keep_bits(r, state), "F")
+            rd(r, f"{r.name} RW write")
             for f in rw:
                 a(f"        check(\"o_{fbase(r, f)}\", o_{fbase(r, f)}, 32'h{state[(r.name, f.name)]:X});")
             # byte-lane write: only lane 0
             val2 = 0
             for f in rw:
                 val2 |= (rnd.getrandbits(f.width)) << f.lsb
-            a(f"        axi_write(32'h{base_addr + r.offset:08X}, 32'h{val2:08X}, 4'h1);")
-            for f in rw:
-                old = state[(r.name, f.name)] << f.lsb
-                new = (old & ~0xFF) | (val2 & 0xFF)
-                state[(r.name, f.name)] = (new & f.mask) >> f.lsb
-            a(f"        axi_read(32'h{base_addr + r.offset:08X}, v); check(\"{r.name} WSTRB lane 0\", v, 32'h{expect(r):08X});")
+            wr(r, val2 | _keep_bits(r, state), "1")
+            rd(r, f"{r.name} WSTRB lane 0")
+        # W1S / W1T / RS
+        for f in sorted(r.fields, key=lambda f: f.lsb):
+            if f.kind in STORED_KINDS and not r.alias:
+                o = f"o_{fbase(r, f)}"
+                for step in (1, 2):
+                    val = rnd.getrandbits(f.width) or 1
+                    wr(r, (val << f.lsb) | _rw_bits(r, state, spec))
+                    a(f"        check(\"{o} {f.kind} {step}\", {o}, 32'h{state[(r.name, f.name)]:X});")
+                    rd(r, f"{r.name}.{f.name} {f.kind} {step}")
+                if f.kind == "RS":
+                    a(f"        check(\"{o} set by read\", {o}, 32'h{(1 << f.width) - 1:X});")
+                    rd(r, f"{r.name}.{f.name} RS after read")
         # PULSE
         for f in r.fields:
             if f.kind == "PULSE":
                 p = f"o_{fbase(r, f)}"
                 val = (1 << f.width) - 1
                 a(f"        cnt_{p} = 0;")
-                a(f"        axi_write(32'h{base_addr + r.offset:08X}, 32'h{(val << f.lsb) | _rw_bits(r, state):08X}, 4'hF);")
+                wr(r, (val << f.lsb) | _rw_bits(r, state, spec))
                 a("        repeat (3) @(posedge clk);")
                 a(f"        check(\"{p} one pulse\", cnt_{p}, 1);")
                 a(f"        check(\"{p} value\", last_{p}, 32'h{val:X});")
                 a(f"        check(\"{p} idle\", {p}, 0);")
-        # W1C
+        # W1C / W0C / RC
         for f in r.fields:
-            if f.kind == "W1C":
+            if f.kind in ("W1C",) + STICKY_KINDS and not r.alias:
                 s = f"i_{fbase(r, f)}"
                 val = (1 << f.width) - 1
                 a(f"        @(posedge clk) {s} <= {_hex(f.width, val)}; @(posedge clk) {s} <= 0;")
                 state[(r.name, f.name)] = val
-                a(f"        axi_read(32'h{base_addr + r.offset:08X}, v); check(\"{r.name}.{f.name} set\", v, 32'h{expect(r):08X});")
-                if f.irq:
+                if f.kind != "W1C":
+                    a("        @(posedge clk);")
+                    if f.irq:
+                        a(f"        check(\"o_irq set by {f.name}\", o_irq, 1);")
+                rd(r, f"{r.name}.{f.name} set")
+                if f.irq and f.kind == "W1C":
                     a(f"        check(\"o_irq set by {f.name}\", o_irq, 1);")
-                a(f"        axi_write(32'h{base_addr + r.offset:08X}, 32'h{(val << f.lsb) | _rw_bits(r, state):08X}, 4'hF);")
-                state[(r.name, f.name)] = 0
-                a(f"        axi_read(32'h{base_addr + r.offset:08X}, v); check(\"{r.name}.{f.name} W1C\", v, 32'h{expect(r):08X});")
+                if f.kind == "W1C":
+                    wr(r, (val << f.lsb) | _rw_bits(r, state, spec))
+                elif f.kind == "W0C":
+                    wr(r, _rw_bits(r, state, spec) & ~f.mask)
+                rd(r, f"{r.name}.{f.name} {f.kind}")
                 if f.irq:
                     a(f"        check(\"o_irq cleared\", o_irq, 0);")
         # strobes
         if r.wr_strobe:
             a(f"        cnt_o_{n}_wr = 0;")
-            a(f"        axi_write(32'h{base_addr + r.offset:08X}, 32'h{_rw_bits(r, state):08X}, 4'hF);")
+            wr(r, _rw_bits(r, state, spec))
             a("        repeat (2) @(posedge clk);")
             a(f"        check(\"o_{n}_wr strobe\", cnt_o_{n}_wr, 1);")
         if r.rd_strobe:
             a(f"        cnt_o_{n}_rd = 0;")
             a(f"        axi_read(32'h{base_addr + r.offset:08X}, v);")
+            if not r.alias:
+                for f in r.fields:
+                    if f.kind == "RC":
+                        state[(r.name, f.name)] = 0
+                    elif f.kind == "RS":
+                        state[(r.name, f.name)] = (1 << f.width) - 1
             a("        repeat (2) @(posedge clk);")
             a(f"        check(\"o_{n}_rd strobe\", cnt_o_{n}_rd, 1);")
         a("")
@@ -1004,7 +1248,7 @@ def gen_testbench(spec: ModuleSpec, seed=1):
         a(f"        axi_read(32'h{base_addr + hole * 4:08X}, v); check(\"unused offset 0x{hole * 4:02X}\", v, 0);")
     a("        // Final read-back of every register")
     for r in regs:
-        a(f"        axi_read(32'h{base_addr + r.offset:08X}, v); check(\"{r.name} final\", v, 32'h{expect(r):08X});")
+        rd(r, f"{r.name} final")
     a("")
     a("        $display(\"%0d checks, %0d errors: %0s\", checks, errors, errors ? \"FAILED\" : \"PASSED\");")
     a("        $finish;")
@@ -1015,13 +1259,30 @@ def gen_testbench(spec: ModuleSpec, seed=1):
     return "\n".join(L) + "\n"
 
 
-def _rw_bits(reg, state):
-    """Current RW field values, so writes aimed at other fields keep them."""
+def _keep_bits(reg, state):
+    """Data bits outside the RW fields that leave the other fields as they are when written."""
     v = 0
     for f in reg.fields:
-        if f.kind == "RW":
+        if f.kind == "RS":
             v |= (state[(reg.name, f.name)] << f.lsb) & f.mask
+        elif f.kind == "W0C":
+            v |= f.mask
     return v
+
+
+def _rw_bits(reg, state, spec=None):
+    """Data that leaves every field of reg as it is (RW / RS values, 1 on W0C bits), so writes
+    aimed at other fields keep them."""
+    v = 0
+    for f in reg.fields:
+        if reg.alias:
+            if f.kind == "RW":
+                p = spec.primary(reg)
+                pf = next(g for g in p.fields if g.name.upper() == f.name.upper())
+                v |= (state[(p.name, pf.name)] << f.lsb) & f.mask
+        elif f.kind == "RW":
+            v |= (state[(reg.name, f.name)] << f.lsb) & f.mask
+    return v | (0 if reg.alias else _keep_bits(reg, state))
 
 
 # ============================================================================

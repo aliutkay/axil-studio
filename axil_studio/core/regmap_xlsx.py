@@ -32,9 +32,15 @@ KIND_TEXT = {
     "PULSE": (tr("WO (pulse)"), tr("Writing 1 to a bit gives a one-clock pulse. Always reads 0.")),
     "W1C": ("RW1C", tr("Set to 1 by an event and stays 1. Writing 1 clears it, writing 0 has no effect.")),
     "CONST": (tr("RO (constant)"), tr("Constant value. Writing has no effect.")),
+    "W1S": ("RW1S", tr("Writing 1 to a bit sets it, writing 0 has no effect.")),
+    "W1T": ("RW1T", tr("Writing 1 to a bit inverts it, writing 0 has no effect.")),
+    "W0C": ("RW0C", tr("Set to 1 by an event and stays 1. Writing 0 clears it, writing 1 has no effect.")),
+    "RC": ("RC", tr("Set to 1 by an event and stays 1. Reading clears it.")),
+    "RS": ("RWS", tr("The written value is kept; reading sets every bit to 1.")),
 }
 ACCESS_TEXT = {"RW": tr("Read and written."), "RO": tr("Read only."), "WO": tr("Write only; the value read has no meaning.")}
 KIND_FILL = {"RW": "DCE8FD", "RO": "D7F0DD", "PULSE": "FEF0C7", "W1C": "FADBD8", "CONST": "E8E8E8",
+             "W1S": "DCE8FD", "W1T": "DCE8FD", "RS": "DCE8FD", "W0C": "FADBD8", "RC": "FADBD8",
              "": "EDE7F6", "RSVD": "F5F5F5"}
 
 HEAD_FILL = "1F3864"

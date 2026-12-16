@@ -61,3 +61,36 @@ def test_mutation_is_caught(mid, old, new, skid, why):
     assert text.count(old) == 1, f"mutation anchor not found once: {old!r}"
     r = V.check(spec, skid, 0, 0, text=text.replace(old, new), timeout=600)
     assert r["status"] == "FAIL", f"{mid} ({why}) was not caught: {r['status']}\n" + r["log"][-2000:]
+
+
+# SystemRDL kinds of step 3.3b (spec "rdl"): each mutation breaks one rule and must be caught
+RDL_MUTATIONS = [
+    ("alias_woset_overwrites", "4'd5:\tr_outp <= (r_outp | (", "4'd5:\tr_outp <= (32'h0 | (", 0,
+     "alias SETR: writing 1 sets, 0 keeps the bit"),
+    ("alias_woclr_missing", "4'd6:\tr_outp", "4'd15:\tr_outp", 1, "alias CLRR clears the primary's bits"),
+    ("alias_view_wrong", "4'd8:\taxil_read_data\t<= { 16'h0, r_outp[15:0] };",
+     "4'd8:\taxil_read_data\t<= { 16'h0, 16'h0 };", 0, "an alias reads its primary"),
+    ("woset_is_wot", "| (apply_wstrb(0, wskd_data, wskd_strb) & 32'h1E))",
+     "^ (apply_wstrb(0, wskd_data, wskd_strb) & 32'h1E))", 1, "W1S (woset) sets, does not invert"),
+    ("wot_is_woset", "^ (apply_wstrb(0, wskd_data, wskd_strb) & 32'hF00))",
+     "| (apply_wstrb(0, wskd_data, wskd_strb) & 32'hF00))", 0, "W1T (wot) inverts"),
+    ("rset_no_read_set", "s_ctrl <= (s_next_ctrl | 32'h10000)", "s_ctrl <= (s_next_ctrl | 32'h00000)", 1,
+     "RS (rset): a read sets the field"),
+    ("wzc_clears_on_one", "apply_wstrb(0, ~wskd_data, wskd_strb) & 32'h70000F",
+     "apply_wstrb(0, wskd_data, wskd_strb) & 32'h70000F", 0, "W0C (wzc): writing 0 clears"),
+    ("rclr_not_cleared", "32'h3100 : 32'h0))) | k_set_evt;", "32'h3000 : 32'h0))) | k_set_evt;", 1,
+     "RC (rclr): a read clears"),
+    ("sticky_clear_wins", "32'h3100 : 32'h0))) | k_set_evt;", "32'h3100 : 32'h0)));", 0,
+     "W0C / RC: an event in the clearing clock is lost"),
+    ("pulse_shadows_ro", "<= { 22'h0, i_fifo_flags, i_fifo_level };", "<= { 22'h0, i_fifo_flags, 8'h0 };", 0,
+     "PULSE + RO on the same bits: the RO value is read"),
+]
+
+
+@pytest.mark.parametrize("mid,old,new,skid,why", RDL_MUTATIONS, ids=[m[0] for m in RDL_MUTATIONS])
+def test_rdl_mutation_is_caught(mid, old, new, skid, why):
+    spec = V.SPECS["rdl"]
+    text = G.gen_verilog(spec)
+    assert text.count(old) == 1, f"mutation anchor not found once: {old!r}"
+    r = V.check(spec, skid, 0, 0, text=text.replace(old, new), timeout=600)
+    assert r["status"] == "FAIL", f"{mid} ({why}) was not caught: {r['status']}\n" + r["log"][-2000:]

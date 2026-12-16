@@ -13,7 +13,9 @@ from axil_studio.core.model import KIND_READS, KIND_WRITES, EnumValue, parse_int
 from axil_studio.i18n import tr
 
 KIND_SHORT = {"RW": tr("control (o_)"), "RO": tr("status (i_)"), "PULSE": tr("pulse (o_)"),
-              "W1C": tr("event flag (i_)"), "CONST": tr("constant")}
+              "W1C": tr("event flag (i_)"), "CONST": tr("constant"), "W1S": tr("control (o_)"),
+              "W1T": tr("control (o_)"), "RS": tr("control (o_)"), "W0C": tr("event flag (i_)"),
+              "RC": tr("event flag (i_)")}
 
 
 def text_box(text="", lines=3):
@@ -171,7 +173,8 @@ class RegDialog(FormDialog):
     def apply(self):
         if self.doc_only:
             r = self.reg
-            return G.RegSpec(r.name, r.offset, self.desc.toPlainText().strip(), r.wr_strobe, r.rd_strobe, r.fields)
+            return G.RegSpec(r.name, r.offset, self.desc.toPlainText().strip(), r.wr_strobe, r.rd_strobe, r.fields,
+                             alias=r.alias)
         name = self.name.text().strip()
         if not name:
             raise ValueError(tr("Name cannot be empty"))
@@ -371,9 +374,9 @@ class FieldDialog(FormDialog):
         h.addWidget(self.bits_lbl)
         self.form.addRow(tr("Bits"), bits)
         self.kind = QComboBox()
-        for k in G.KINDS:
+        for k in G.EDITOR_KINDS + ((f.kind,) if f.kind in G.KINDS and f.kind not in G.EDITOR_KINDS else ()):
             self.kind.addItem(f"{k}  —  {KIND_SHORT[k]}", k)
-        self.kind.setCurrentIndex(max(0, G.KINDS.index(f.kind) if f.kind in G.KINDS else 0))
+        self.kind.setCurrentIndex(max(0, self.kind.findData(f.kind)))
         self.form.addRow(tr("Type"), self.kind)
         self.kind_help = ui.label("", "muted", wrap=True)
         self.form.addRow("", self.kind_help)

@@ -31,12 +31,23 @@ one synchronizer stage, a read strobe on writes, a wrong CONST, a too narrow add
 interrupt term. Each must make the proof fail. (The interrupt mutation first passed: the harness compared
 `o_irq == a | b`, which Verilog reads as `(o_irq == a) | b`; the comparison is now parenthesised.)
 
+Step 3.3b, first batch (SystemRDL software access types): `W1S` (woset), `W1T` (wot), `W0C` (wzc + stickybit),
+`RC` (rclr + stickybit), `RS` (rset), alias registers (SystemRDL `alias`: another address for a register's
+fields with its own write behaviour, e.g. GPIO SET / CLEAR / TOGGLE of an output register), and a PULSE
+field sharing bits with an RO field (the write gives the pulse, the read returns the core's value). The
+reference model gets them from the spec as for the other kinds; the map `rdl` holds all of them. Ten more
+mutations (`RDL_MUTATIONS`) break one rule each (alias overwrite instead of set, alias clear missing, alias
+reading something else, woset inverting, wot setting, rset not set by a read, wzc clearing on 1, rclr not
+clearing, an event lost in the clearing clock, the pulse field shadowing the RO value); all are caught, and
+the generated Icarus testbench (`tests/data/hdl/rdl_kinds.hdlspec.json`) catches all ten as well.
+
 | Register map | Contents | Parameter sets | Result |
 |---|---|---|---|
 | `allkinds` | every field kind and both strobes, all kinds in one register, an unused offset | 4 | 4 / 4 proven |
 | `single` | one 32-bit RW register (REG_AW = 1) | 4 | 4 / 4 proven |
 | `readonly` | CONST, RO, RO sync with a read strobe | 4 | 4 / 4 proven |
 | `sparse` | full-width W1C / PULSE / RW at offsets 0x00, 0x24, 0x3C (REG_AW = 4) | 4 | 4 / 4 proven |
+| `rdl` | W1S / W1T / RS and RW in one register, W0C / RC / W1C flags with irq, PULSE + RO on the same bits, SET / CLEAR / TOGGLE / read-only aliases of an RW register, an alias writing W1S / W1T / RS fields | 4 | 4 / 4 proven |
 
 Parameter sets: `OPT_SKIDBUFFER` / `OPT_LOWPOWER` 0/0, 0/1, 1/0, 1/1, with 0 to 2 address bits above the
 decoded ones. Every proof takes 3–26 s.
