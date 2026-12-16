@@ -34,6 +34,7 @@ _SPEC.loader.exec_module(bump_version)
     ("CHANGELOG.md", False),
     ("ips/uart/docs/README.md", False),
     ("hdl/v2005/README.md", False),
+    ("ips/uart/vhdl/sweep.log", False),
     ("axil_studio/NOTES.MD", False),
     ("", False),
 ])

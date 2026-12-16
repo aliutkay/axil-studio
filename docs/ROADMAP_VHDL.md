@@ -302,7 +302,7 @@ the generic editor records. Do this after Phase 1, when the generic editor exist
 | 0.3 | done | `scripts/hdlproof.py` |
 | 0.4 | done | `ips/uart/sim/{cocotb,vhdl}`, `tests/test_uart_sim.py` |
 | 0.5 | done | `tests/test_vhdl_rules.py` |
-| 1.1 | 268 / 288 proven | `ips/uart/vhdl/sweep.log` |
+| 1.1 | 272 / 288 proven, 0 failed; 16 LGFLEN=10 sets deferred (long run, low risk); 24 sets with one extra VHDL FF (HAS_TX=0, LGFLEN>=9) reported | `ips/uart/vhdl/sweep.log`, `ips/uart/docs/README.md` |
 | 1.2 – 1.6 | not started | |
 | 2.x | not started | |
 | 3.x | not started | |

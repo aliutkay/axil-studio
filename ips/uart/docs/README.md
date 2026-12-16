@@ -115,7 +115,24 @@ How the translation is checked (`tests/test_uart_vhdl.py`; needs Yosys with the 
 ```
 python3 vhdl/equiv.py                 # all modules
 python3 vhdl/equiv.py axiluart_phy    # one module
+python3 vhdl/equiv.py --sweep vhdl/sweep.log --resume --jobs 2   # parameter sweep, resumable
 ```
+
+### Parameter sweep (`axiluart_phy`, roadmap step 1.1)
+`vhdl/sweep.log` holds one line per set: every FIFO depth `LGFLEN` 2 .. 10 times every pin set
+(`HAS_TX`, `HAS_RX`, `HAS_DE`, `HAS_RE`, `HAS_FLOW`; 32 combinations), with random `INITIAL_SETUP`,
+`DEF_CTRL` and `DEF_TIMING` = 288 sets. Yosys 0.72 + GHDL 7.0.
+
+- **272 / 288 proven, 0 failed.** LGFLEN 2 .. 9 complete (256 sets), LGFLEN = 10: 16 of 32.
+  The other 16 LGFLEN = 10 sets are deferred: about 17 minutes each, same code as the 16 proven
+  ones with other pin sets. Run them later with the command above (`--resume` skips proven sets).
+- LUT difference VHDL vs Verilog: -11.8 % .. +8.3 %, mean -1.3 % (42 sets above +5 %; largest
+  +8.3 %, LGFLEN = 8, HAS_TX = 0). This is the LUT mapper (ABC) getting a different netlist shape;
+  equal FF and CARRY4 counts show the structure is the same.
+- FF difference: 24 sets, all with `HAS_TX = 0` and `LGFLEN` >= 9, have **one more FF in the VHDL**
+  (e.g. 480 -> 481). The logic is still proven equivalent, so the extra flip-flop does not change
+  behaviour; Yosys keeps one redundant flip-flop on the VHDL side. Not yet traced to a signal (open
+  item). Every other set has equal FF counts.
 
 ## Hardware validation
 Without a PC: `examples/selftest/uart_selftest.s` is a loopback self-test for the command sequencer

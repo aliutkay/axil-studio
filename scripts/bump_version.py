@@ -32,7 +32,7 @@ def is_app_path(path):
         norm = norm[2:]
     if not norm:
         return False
-    if norm.lower().endswith(".md"):
+    if norm.lower().endswith((".md", ".log")):
         return False
     if norm.startswith(NON_APP_PREFIXES):
         return False

@@ -7,7 +7,7 @@ Geliştirme aşamaları: **early-alpha → alpha → beta → release**. AXIL St
 - Uygulamanın tek bir sürümü vardır (0.1.19'dan itibaren araçların ayrı sürümü yok).
 - Sürüm yalnızca uygulama yollarını değiştiren commit'lerde (`axil_studio/`, `studio.py`, `ips/`, `hdl/`,
   `generators/`, `interfaces/`, `requirements.txt`) 0.0.1 artırılır; `docs/`, `tests/`, `.github/`,
-  `.githooks/`, `scripts/`, `examples/` ve konumu ne olursa olsun `*.md` dosyaları sürümü artırmaz
+  `.githooks/`, `scripts/`, `examples/` ve konumu ne olursa olsun `*.md` ve `*.log` (kanıt kayıtları) dosyaları sürümü artırmaz
   (ör. `ips/uart/docs/README.md`). `.githooks/pre-commit` bunu kendiliğinden yapar
   (`git config core.hooksPath .githooks` ile etkinleştir).
 - `0.0.x`: düzeltme ve küçük değişiklik · `0.x.0`: yeni özellik · aşama değişimi (alpha, beta …) ayrıca duyurulur.
@@ -15,6 +15,17 @@ Geliştirme aşamaları: **early-alpha → alpha → beta → release**. AXIL St
   `early-alpha-<hub sürümü>` etiketi atılır; sürümün değişmediği commit'ler için `## (sürüm değişmedi) — <başlık>`
   bölümü eklenir.
 - early-alpha boyunca eski dosya biçimleriyle geriye dönük uyumluluk yoktur; alpha'dan itibaren sağlanır.
+
+
+## (sürüm değişmedi) — UART VHDL parametre taraması (yol haritası 1.1)
+
+- `ips/uart/vhdl/sweep.log`: `axiluart_phy` için 288 setin 272'si ispatlandı, başarısız set yok. LGFLEN 2–9
+  eksiksiz (256 set), LGFLEN = 10 için 32 setin 16'sı. Kalan 16 set ertelendi: her biri ~17 dakika, aynı kod
+  farklı pin setleriyle; `--resume` ile sonra tamamlanabilir.
+- LUT farkı VHDL/Verilog: −%11,8 … +%8,3 (ortalama −%1,3), LUT eşleyicisinin (ABC) farklı netlist şekli.
+- `HAS_TX = 0` ve `LGFLEN` ≥ 9 olan 24 sette VHDL'de 1 fazla FF var; mantık eşdeğerliği ispatlı, fazla FF
+  davranışı değiştirmiyor. Hangi sinyal olduğu henüz bulunmadı (açık iş). Ayrıntılar `ips/uart/docs/README.md`.
+- `scripts/bump_version.py`: `*.log` dosyaları (ör. `sweep.log` kanıt kaydı) da `*.md` gibi sürümü artırmaz.
 
 ## (sürüm değişmedi) — UART LUT toleransı: istisna açıkça işaretlendi
 
