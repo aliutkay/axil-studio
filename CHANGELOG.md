@@ -32,6 +32,8 @@ Geliştirme aşamaları: **early-alpha → alpha → beta → release**. AXIL St
   eşleyicileri bu kod için zıt sonuç veriyor (+%21 / −%1), kesin sayılar Libero / Quartus'tan gelecek.
 - `tests/test_uart_vhdl.py`: VHDL netlist testbench testi kaynakları geçici klasöre kopyalıyor (GHDL
   eklentisi tırnaklı yol kabul etmiyor; depo yolu boşluk içerebilir).
+- `tests/test_uart_vhdl.py`: `ghdl -e` artık geçici klasörde çalışıyor (önceden depo köküne çalıştırılabilir
+  `axiluart_phy` ve `e~axiluart_phy.o` bırakıyordu).
 - Libero SoC 2026.1 lisansı kuruldu (`C:\Microchip\License\License.dat`); Synplify Pro ile PolarFire
   sentezi çalışıyor.
 ## early-alpha 0.1.106 — GPIO IP'nin VHDL-93 çevirisi (yol haritası 2.1)

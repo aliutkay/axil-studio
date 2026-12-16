@@ -73,8 +73,9 @@ def test_sources_are_strict_vhdl93(tmp_path):
     r = subprocess.run(["ghdl", "-a", "--std=93", "-Wall", f"--workdir={tmp_path}"] + files,
                        capture_output=True, text=True)
     assert r.returncode == 0 and not r.stderr.strip(), r.stderr
+    # cwd: ghdl -e writes the executable into the current directory
     r = subprocess.run(["ghdl", "-e", "--std=93", f"--workdir={tmp_path}", "axiluart_phy"],
-                       capture_output=True, text=True)
+                       capture_output=True, text=True, cwd=tmp_path)
     assert r.returncode == 0, r.stderr
 
 
