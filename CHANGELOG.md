@@ -18,6 +18,23 @@ Geliştirme aşamaları: **early-alpha → alpha → beta → release**. AXIL St
 
 
 
+## early-alpha 0.1.108 — addrdecode'un VHDL-93 çevirisi (yol haritası 3.1)
+
+- `hdl/vhdl/interconnect/addrdecode.vhd`: `hdl/v2005/interconnect/addrdecode.v`'nin 1:1 VHDL-93
+  çevirisi (aynı entity, generic ve port adları; senkron reset ve başlangıç değerleri reset adımına
+  kadar korunuyor; ZipCPU `FORMAL` bölümü çevrilmedi). `SLAVE_ADDR` / `SLAVE_MASK` 2048 bit,
+  `ACCESS_ALLOWED` 64 bit `std_logic_vector` generic olarak tanımlandı (düşük `NS*AW` / `NS` bitleri
+  kullanılır).
+- `hdl/vhdl/interconnect/equiv_addrdecode.py`: V1 ispatı 8 / 8 set (varsayılan, `NS=1` tekli/maskeli,
+  varsayılan slave 0, kısmi `ACCESS_ALLOWED`, çakışan pencereler, 16 slave / 32-bit MSB maskeli,
+  `OPT_REGISTERED` × `OPT_LOWPOWER`), V2 taraması 48 / 48 set (`sweep_addrdecode.log`); FF sayıları
+  tüm setlerde özdeş, PolarFire ve Cyclone V LUT farkı −%15,4 … +%12,5.
+- `tests/test_addrdecode_vhdl.py` (yeni): V1 denklik + PolarFire / Cyclone V kaynak patlama kontrolü
+  (1,5 kat) ve `ghdl --std=93 -Wall` + `ghdl --synth` generic çözümleme testleri.
+- `tests/test_vhdl_rules.py`: `hdl/vhdl/interconnect/addrdecode.vhd`, reset adımına kadar
+  `PENDING_CONVERSION` listesine eklendi (diğer statik kurallar temiz).
+- `hdl/vhdl/README.md` (yeni) ve `docs/ROADMAP_VHDL.md` 7. bölüm güncellendi.
+
 ## early-alpha 0.1.107 — Kaynak ölçümü hedef ailelere geçti; GPIO 1:1 düz case
 
 - `scripts/hdlproof.py`: kaynak karşılaştırması artık yalnızca hedef aileler için: PolarFire (Yosys

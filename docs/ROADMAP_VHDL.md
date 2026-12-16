@@ -306,6 +306,7 @@ the generic editor records. Do this after Phase 1, when the generic editor exist
 | 1.2 – 1.6 | not started | |
 | 2.1 | done: V1 6 / 6, V2 88 / 88 proven | `ips/axilgpio/vhdl/`, `tests/test_gpio_vhdl.py` |
 | 2.2 – 2.6 | not started | |
+| 3.1 addrdecode | done: V1 8 / 8, V2 48 / 48 proven | `hdl/vhdl/interconnect/addrdecode.vhd`, `tests/test_addrdecode_vhdl.py` |
 | 3.x | not started | |
 | 4.x | not started | |
 | a429 | not started | |
