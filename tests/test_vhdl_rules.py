@@ -35,6 +35,7 @@ PENDING_CONVERSION = {
        for n in ("axiluart_phy", "axiluart_v2", "rxuart", "skidbuffer", "txuart_v2", "uart_phy_adapter", "ufifo")},
     "ips/axilgpio/vhdl/axilgpio.vhd": _GPIO_REASON,
     "hdl/vhdl/interconnect/addrdecode.vhd": _INTERCONNECT_REASON,
+    "hdl/vhdl/interconnect/axilxbar.vhd": _INTERCONNECT_REASON,
 }
 
 
@@ -569,6 +570,8 @@ _WORK_INST_RE = re.compile(r"\bentity\s+work\.([A-Za-z]\w*)\b", re.IGNORECASE)
 DEP_OVERRIDE = {
     # the 1:1 GPIO uses the 1:1 skid buffer until its reset step (roadmap 2.2)
     ("ips/axilgpio/vhdl/axilgpio.vhd", "skidbuffer"): "ips/uart/vhdl/ref/skidbuffer.vhd",
+    # the 1:1 axilxbar uses the 1:1 skid buffer until its reset step (roadmap 3.1)
+    ("hdl/vhdl/interconnect/axilxbar.vhd", "skidbuffer"): "ips/uart/vhdl/ref/skidbuffer.vhd",
 }
 
 

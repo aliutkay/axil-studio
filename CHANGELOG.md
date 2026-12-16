@@ -18,6 +18,14 @@ Geliştirme aşamaları: **early-alpha → alpha → beta → release**. AXIL St
 
 
 
+## early-alpha 0.1.110 — axilxbar VHDL-93 çevirisi (yol haritası 3.1)
+
+- `hdl/vhdl/interconnect/axilxbar.vhd`: `hdl/v2005/interconnect/axilxbar.v` dosyasının 1:1 VHDL-93 çevirisi (`addrdecode.vhd` ve 1:1 `ips/uart/vhdl/ref/skidbuffer.vhd` ile, senkron reset ve başlangıç davranışını korur, `FORMAL` bölümü çevrilmedi). VHDL-93 kısıtı nedeniyle `SLAVE_ADDR` ve `SLAVE_MASK` 2048 bitlik sabit genişlikte generic olarak tutuldu; türetilen parametreler (`LGLINGER`, `LGNM`, `LGNS`, `NMFULL`, `NSFULL`) fonksiyonlarla sabit olarak hesaplanır.
+- `hdl/vhdl/interconnect/equiv_axilxbar.py` ve `hdl/vhdl/interconnect/sweep_axilxbar.log`: V1 denkliği 9 / 9 parametre setinde (`defaults` `NM=4, NS=8, AW=32, DW=32` dahil, 265,1 sn) kanıtlandı; V2 taraması `NM=1..4 x NS=1..4` aralığında 36 / 36 seti kanıtladı (en büyük PolarFire LUT farkı +%4,2, tüm setlerde `FF` sayıları birebir eşit; sayaç/karşılaştırıcı eşlemesi nedeniyle PolarFire `ARI1` ve Cyclone V `MISTRAL_ALUT_ARITH` CARRY sayıları 26 sette farklılık gösterir).
+- `scripts/hdlproof.py`: birden fazla parametreli `chparam` + `rename -top` düzeltmesi ve açık Verilog dizileriyle paketlenmiş VHDL dizilerini `equiv_make` öncesinde eşleştiren salt okunur `_array_aliases` desteği eklendi (`no_match` kullanılmadan tüm iç yazmaçlar ve çıkışlar kanıtlanır).
+- `tests/test_axilxbar_vhdl.py`: V1 (`defaults` `AXIL_LONG_PROOFS=1` ile), PolarFire / Cyclone V için `LUT`, `FF`, `RAM` ve `LUT + CARRY` 1,5x kaynak koruması, katı `ghdl -a --std=93 -Wall` + `ghdl --synth` denetimi ve mutasyon testi (`test_array_alias_still_catches_a_wrong_design`).
+- `tests/test_vhdl_rules.py`, `hdl/vhdl/README.md`, `docs/ROADMAP_VHDL.md`: `axilxbar.vhd` `PENDING_CONVERSION` ve `DEP_OVERRIDE` (`ref/skidbuffer.vhd`) listelerine eklendi, kaynak tablosu ve yol haritası durumu güncellendi.
+
 ## (sürüm değişmedi) — Yol haritası: SystemRDL adlarıyla register özellikleri, saat köprüsü, değişim biçimleri
 
 - 3.3b yeniden yazıldı (D10): özellikler önce `axilgen`'in Verilog çıktısına eklenip 3.3a'nın V5'iyle

@@ -112,7 +112,10 @@ def _generics(params):
 
 
 def _chparams(top, params):
-    return "\n".join(f"chparam -set {k} {v[0]} {top}" for k, v in (params or {}).items())
+    if not params:
+        return ""
+    opts = " ".join(f"-set {k} {v[0]}" for k, v in params.items())
+    return f"chparam {opts} {top}"
 
 
 def _read_verilog_cmd(top, files, params):
@@ -122,6 +125,7 @@ def _read_verilog_cmd(top, files, params):
     if cp:
         parts.append(cp)
     parts.append(f"hierarchy -top {top}")
+    parts.append(f"rename -top {top}")
     return "\n".join(parts)
 
 
@@ -204,6 +208,49 @@ def _esc(name):
     return "\\" + name if not name.startswith("\\") else name
 
 
+def _array_aliases(gj, hj, top):
+    """Create per-element alias wires on gate for unpacked Verilog / packed VHDL arrays.
+
+    Yosys flattens Verilog unpacked arrays (`wgrant[0]`, ...) into individual wires while GHDL
+    flattens VHDL `array (0 to N-1) of std_logic_vector(W-1 downto 0)` into one packed wire
+    with element 0 in the MSBs. Read-only aliases let `equiv_make` pair those internal nets.
+    """
+    with open(gj, encoding="utf-8") as fh:
+        gm = json.load(fh)["modules"][top]["netnames"]
+    with open(hj, encoding="utf-8") as fh:
+        hm = json.load(fh)["modules"][top]["netnames"]
+
+    groups = {}
+    for name, info in gm.items():
+        if name.startswith("$"):
+            continue
+        m = re.fullmatch(r"(.+)\[(\d+)\]", name)
+        if m:
+            groups.setdefault(m.group(1).lower(), []).append((int(m.group(2)), name, len(info["bits"])))
+
+    hm_low = {n.lower(): (n, len(info["bits"])) for n, info in hm.items() if not n.startswith("$")}
+    cmds = []
+    for base_low, elems in sorted(groups.items()):
+        if base_low not in hm_low:
+            continue
+        hname, hwidth = hm_low[base_low]
+        elems.sort()
+        w = elems[0][2]
+        if w <= 0 or any(ew != w for _, _, ew in elems):
+            continue
+        if any(gname.lower() in hm_low for _, gname, _ in elems):
+            continue
+        n_total = elems[-1][0] + 1
+        if hwidth != n_total * w:
+            continue
+        for idx, gname, ew in elems:
+            lo = (n_total - 1 - idx) * w
+            hi = lo + ew - 1
+            cmds.append(f"add -wire {_esc(gname)} {ew}")
+            cmds.append(f"connect -set {_esc(gname)} {_esc(hname)}[{hi}:{lo}]")
+    return "\n".join(cmds)
+
+
 def _synth_stats(top, read_cmd, work, side, tries=4, target="polarfire"):
     txt = os.path.join(work, f"{side}_{target}.txt")
     flow = SYNTH_TARGETS[target]["flow"].format(top=top)
@@ -284,10 +331,13 @@ def check_v1(
                 if not ok:
                     return dict(ok=False, proven=0, unproven=-1, inits=[], gold={}, gate={}, log=log)
 
+            aliases = _array_aliases(gj, hj, top)
             gold_names = {n.lower(): n for n in _names(gj, top)}
             renames = [(n, gold_names[n.lower()]) for n in _names(hj, top)
                        if n.lower() in gold_names and gold_names[n.lower()] != n]
             rename = "\n".join(f"rename {_esc(a)} {_esc(b)}" for a, b in renames)
+            alias_block = f"{aliases}\n" if aliases else ""
+            rename_block = f"{rename}\n" if rename else ""
             status_path = os.path.join(work, "status.txt")
             blacklist = ""
             if no_match:
@@ -299,7 +349,7 @@ def check_v1(
             ok, log = run_yosys(
                 f"read_rtlil {_q(gr)}\nrename {top} gold\n"
                 f"read_rtlil {_q(hr)}\nrename {top} gate\n"
-                f"cd gate\n{rename}\ncd ..\n"
+                f"cd gate\n{alias_block}{rename_block}cd ..\n"
                 f"equiv_make {blacklist}gold gate equiv\nhierarchy -top equiv\n"
                 f"equiv_simple -seq 5\nequiv_induct -seq 5\n"
                 f"tee -o {_q(status_path)} equiv_status\n",
