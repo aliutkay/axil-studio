@@ -139,7 +139,7 @@ Write these into `docs/VHDL_CODING_RULES.md` in step 0.1, with the RST / AXV rul
 | V4 | Coding rules | A static test over every `.vhd`: no `:=` on signals, reset branch tests only the reset, strict VHDL-93 analysis. |
 | V5 | AXI protocol | wb2axip `faxil_slave` bound to the VHDL design (Yosys reads both), `F_OPT_ASYNC_RESET = 1`, `F_OPT_INITIAL = 0`, `async2sync`; run with SymbiYosys (`docs/AXI_VERIFICATION_TEMPLATES.md`, F1–F4). Proof and cover tasks for each parameter set. |
 | V6 | Function | Simulation on GHDL: the scenarios of the existing Verilog testbenches (UART: 40-format loopback, parity, adapter defaults; GPIO; crossbar). |
-| V7 | Resources | Yosys synthesis, LUT / FF / carry / LUTRAM counts, Verilog vs VHDL. For V1 the counts should match closely; for V3 a difference is expected (no initial values, asynchronous reset) and is reported, not hidden. |
+| V7 | Resources | Yosys synthesis for the target families only (Microchip PolarFire with `synth_microchip`, Intel Cyclone V with `synth_intel_alm`; no Xilinx flow), LUT / FF / carry / RAM counts, Verilog vs VHDL. The aim is to stop a resource blow-up in the translation, not a percentage tolerance: tests fail only on a gross increase (1.5x), every difference is reported, not hidden. Code is not reshaped only to improve a Yosys count. Final numbers come from Libero (Synplify Pro) and Quartus (V8). |
 | V8 | Vendor tools and hardware | Libero and Quartus: the export synthesises without errors and with the expected attributes; the board passes the Debug Bridge self-test. |
 
 ---

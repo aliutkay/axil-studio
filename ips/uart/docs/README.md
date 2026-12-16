@@ -107,9 +107,10 @@ generics for the vector parameters. Not translated: the ZipCPU `FORMAL` sections
 How the translation is checked (`tests/test_uart_vhdl.py`; needs Yosys with the GHDL plugin):
 - `vhdl/equiv.py` proves every module equal to its Verilog original, cycle by cycle, with several
   parameter sets (Yosys `equiv_make` / `equiv_simple` / `equiv_induct`, initial values included)
-  and prints the `synth_xilinx` resources of both side by side. FF, CARRY4 and LUTRAM counts are
-  equal; LUT counts differ by a few percent either way, since the LUT mapper does not get the same
-  netlist shape.
+  and prints the resources of both side by side for the target families (PolarFire with Yosys
+  `synth_microchip`, Cyclone V with `synth_intel_alm`). Counts differ by a few cells either way,
+  since the mappers do not get the same netlist shape; the test only stops a gross blow-up (1.5x).
+  Final numbers come from Libero / Quartus (roadmap V8).
 - GHDL analyses the files with `--std=93 -Wall`.
 - The netlist GHDL makes from the VHDL passes the Verilog testbenches of `tests/tb`.
 ```
@@ -126,6 +127,8 @@ python3 vhdl/equiv.py --sweep vhdl/sweep.log --resume --jobs 2   # parameter swe
 - **272 / 288 proven, 0 failed.** LGFLEN 2 .. 9 complete (256 sets), LGFLEN = 10: 16 of 32.
   The other 16 LGFLEN = 10 sets are deferred: about 17 minutes each, same code as the 16 proven
   ones with other pin sets. Run them later with the command above (`--resume` skips proven sets).
+- The resource columns of `sweep.log` were recorded with Yosys `synth_xilinx` (before the switch to
+  the Microchip / Intel flows); they are kept as a record of the run, the proofs are what counts.
 - LUT difference VHDL vs Verilog: -11.8 % .. +8.3 %, mean -1.3 % (42 sets above +5 %; largest
   +8.3 %, LGFLEN = 8, HAS_TX = 0). This is the LUT mapper (ABC) getting a different netlist shape;
   equal FF and CARRY4 counts show the structure is the same.

@@ -99,9 +99,10 @@ def main(tops=None):
             print(f"{top} [{label}]: {'PROVEN' if r['ok'] else 'FAILED'} - {r['proven']} proven, "
                   f"{r['unproven']} unproven" + (f", initial values differ: {r['inits']}" if r["inits"] else ""))
             if r["gold"]:
-                keys = ("LUT", "FF", "CARRY4", "RAM32M", "RAM64M", "MUXF7", "MUXF8")
-                print("    Verilog " + "  ".join(f"{k} {r['gold'].get(k, 0)}" for k in keys))
-                print("    VHDL    " + "  ".join(f"{k} {r['gate'].get(k, 0)}" for k in keys))
+                keys = ("LUT", "FF", "CARRY", "RAM")
+                for t in hdlproof.DEFAULT_TARGETS:
+                    print(f"    {t:9} Verilog " + "  ".join(f"{k} {r['gold_' + t].get(k, 0)}" for k in keys))
+                    print(f"    {t:9} VHDL    " + "  ".join(f"{k} {r['gate_' + t].get(k, 0)}" for k in keys))
             if not r["ok"]:
                 failed.append(f"{top} [{label}]")
                 print(r["log"][-3000:])

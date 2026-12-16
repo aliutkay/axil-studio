@@ -449,19 +449,13 @@ begin
                 if NIN > 0 then
                     sel(2) := arskd_addr(2);
                 end if;
-                -- Same selection as the Verilog casez (0?? / 100 / 101 / 110 / 111),
-                -- written as if + case: a single flat case gives Yosys a mux shape that
-                -- maps to about 25 more LUT5 cells.
-                if sel(2) = '0' then
-                    rd(NOUT-1 downto 0) := r_gpio(NOUT-1 downto 0);
-                else
-                    case sel(1 downto 0) is
-                        when "00"   => rd := ck_gpio;
-                        when "01"   => rd := ck_toggled;
-                        when "10"   => rd := w_mask;
-                        when others => rd := int_toggled;
-                    end case;
-                end if;
+                case sel is
+                    when "100"  => rd := ck_gpio;
+                    when "101"  => rd := ck_toggled;
+                    when "110"  => rd := w_mask;
+                    when "111"  => rd := int_toggled;
+                    when others => rd(NOUT-1 downto 0) := r_gpio(NOUT-1 downto 0);
+                end case;
                 if OPT_LOWPOWER and axil_read_ready = '0' then
                     rd := (others => '0');
                 end if;

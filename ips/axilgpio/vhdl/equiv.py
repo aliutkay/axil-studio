@@ -80,9 +80,10 @@ def main():
     for p in PARAMS:
         r = check(p)
         label = hdlproof.format_label(p) or "defaults"
-        v, h = r["gold"], r["gate"]
-        print(f"{'PROVEN' if r['ok'] else 'FAILED'} {r['proven']}/{r['unproven']} "
-              f"LUT {v.get('LUT')}->{h.get('LUT')} FF {v.get('FF')}->{h.get('FF')} | {label}", flush=True)
+        res = " ".join(f"{t}: LUT {r.get('gold_' + t, {}).get('LUT')}->{r.get('gate_' + t, {}).get('LUT')} "
+                       f"FF {r.get('gold_' + t, {}).get('FF')}->{r.get('gate_' + t, {}).get('FF')}"
+                       for t in hdlproof.DEFAULT_TARGETS)
+        print(f"{'PROVEN' if r['ok'] else 'FAILED'} {r['proven']}/{r['unproven']} {res} | {label}", flush=True)
         if not r["ok"]:
             bad += 1
             print(r["log"][-3000:])

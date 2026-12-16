@@ -2,7 +2,8 @@
 
 1. Formal equivalence (V1): proven cycle by cycle equal to the Verilog original for several parameter
    sets (ips/axilgpio/vhdl/equiv.py over scripts/hdlproof.py), initial values included.
-2. Resources: synth_xilinx gives the same FF / CARRY counts; LUT differences are reported.
+2. Resources (PolarFire via synth_microchip, Cyclone V via synth_intel_alm): the same FF / CARRY /
+   RAM counts are reported; the test only stops a gross blow-up.
 3. Strict VHDL-93: GHDL analyses the file with --std=93 and no warnings.
 """
 
@@ -27,7 +28,8 @@ _spec.loader.exec_module(equiv)
 needs_plugin = pytest.mark.skipif(not hdlproof.have_ghdl_plugin(),
                                   reason="Yosys with the GHDL plugin (yosys -m ghdl) not installed")
 
-LUT_TOLERANCE = 1.05
+# Not a tolerance on small differences, only a stop for a gross increase (see test_uart_vhdl.py)
+BLOWUP = 1.5
 
 
 @needs_plugin
@@ -36,10 +38,11 @@ LUT_TOLERANCE = 1.05
 def test_vhdl_is_equivalent_to_verilog(i):
     r = equiv.check(equiv.PARAMS[i])
     assert r["ok"], f"{r['proven']} proven, {r['unproven']} unproven, initial values {r['inits']}\n" + r["log"][-3000:]
-    v, h = r["gold"], r["gate"]
-    for k in ("FF", "CARRY4", "CARRY8"):
-        assert h.get(k, 0) == v.get(k, 0), (k, v, h)
-    assert h["LUT"] <= v["LUT"] * LUT_TOLERANCE + 4, (v, h)
+    for t in hdlproof.DEFAULT_TARGETS:
+        v, h = r["gold_" + t], r["gate_" + t]
+        assert v and h, (t, "no synthesis report", v, h)
+        for k in ("LUT", "FF", "CARRY", "RAM"):
+            assert h.get(k, 0) <= v.get(k, 0) * BLOWUP + 4, (t, k, "resource blow-up", v, h)
 
 
 @pytest.mark.skipif(not shutil.which("ghdl"), reason="ghdl not installed")

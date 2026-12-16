@@ -155,15 +155,38 @@ def _inits(path, top):
     return out
 
 
-def _stat(log):
+# Resource counts use the project's target families (Microchip and Intel), never Xilinx:
+# PolarFire through Yosys `synth_microchip` (primary) and Cyclone V through `synth_intel_alm`.
+# They are proxies for comparing two descriptions of the same hardware; the final numbers come
+# from Libero / Quartus (roadmap V8). PolarFire flip-flops have no power-up value, so initial
+# values are dropped before `synth_microchip` (it refuses initialised flip-flops).
+SYNTH_TARGETS = {
+    "polarfire": dict(
+        flow="proc\nsetattr -unset init w:*\nsynth_microchip -top {top} -family polarfire -noiopad",
+        LUT=r"CFG\d", FF=r"SLE", CARRY=r"ARI1", RAM=r"RAM\w+|uSRAM\w*|LSRAM\w*"),
+    "cyclonev": dict(
+        flow="synth_intel_alm -top {top} -family cyclonev -noiopad",
+        LUT=r"MISTRAL_ALUT\d|MISTRAL_NOT", FF=r"MISTRAL_FF", CARRY=r"MISTRAL_ALUT_ARITH",
+        RAM=r"MISTRAL_MLAB|MISTRAL_M10K|MISTRAL_M20K"),
+}
+DEFAULT_TARGETS = ("polarfire", "cyclonev")
+# Summary keys that must be equal between two descriptions of the same hardware
+STRUCT_KEYS = ("FF", "CARRY", "RAM")
+
+
+def _stat(log, target="polarfire"):
+    """Cell counts from a Yosys `stat` log (both the old NAME COUNT and the 0.72 COUNT NAME
+    layout) plus the summary keys LUT / FF / CARRY / RAM of `target`."""
     cells = {}
-    cell_pat = r"(LUT\d|FD\w+|CARRY\d|RAM\w+|MUXF\d|SRL\w+)"
-    for name, count in re.findall(rf"^\s+{cell_pat}\s+(\d+)\s*$", log, re.M):
+    for name, count in re.findall(r"^\s+([A-Za-z]\w*)\s+(\d+)\s*$", log, re.M):
         cells[name] = cells.get(name, 0) + int(count)
-    for count, name in re.findall(rf"^\s+(\d+)\s+{cell_pat}\s*$", log, re.M):
+    for count, name in re.findall(r"^\s+(\d+)\s+([A-Za-z]\w*)\s*$", log, re.M):
         cells[name] = cells.get(name, 0) + int(count)
-    cells["LUT"] = sum(v for k, v in cells.items() if re.fullmatch(r"LUT\d", k))
-    cells["FF"] = sum(v for k, v in cells.items() if k.startswith("FD"))
+    cells = {k: v for k, v in cells.items() if k[0].isupper()}  # cell types, not statistics labels
+    spec = SYNTH_TARGETS[target]
+    for key in ("LUT", "FF", "CARRY", "RAM"):
+        cells[key] = sum(v for k, v in list(cells.items())
+                         if k not in ("LUT", "FF", "CARRY", "RAM") and re.fullmatch(spec[key], k))
     return cells
 
 
@@ -181,14 +204,24 @@ def _esc(name):
     return "\\" + name if not name.startswith("\\") else name
 
 
-def _synth_stats(top, read_cmd, work, side, tries=4):
-    txt = os.path.join(work, f"{side}.txt")
-    run_yosys(f"{read_cmd}\nsynth_xilinx -top {top} -flatten -noiopad\ntee -o {_q(txt)} stat\n",
-              work, tries=tries)
+def _synth_stats(top, read_cmd, work, side, tries=4, target="polarfire"):
+    txt = os.path.join(work, f"{side}_{target}.txt")
+    flow = SYNTH_TARGETS[target]["flow"].format(top=top)
+    run_yosys(f"{read_cmd}\n{flow}\ntee -o {_q(txt)} stat\n", work, tries=tries)
     if not os.path.exists(txt):
         return {}
     with open(txt, encoding="utf-8", errors="replace") as fh:
-        return _stat(fh.read())
+        return _stat(fh.read(), target)
+
+
+def _synth_both(res, top, read_gold, read_gate, work, tries, targets=DEFAULT_TARGETS):
+    """Fill res["gold"] / res["gate"] (first target) and res["gold_<t>"] / res["gate_<t>"]."""
+    for i, t in enumerate(targets):
+        g = _synth_stats(top, read_gold, work, "gold", tries=tries, target=t)
+        h = _synth_stats(top, read_gate, work, "gate", tries=tries, target=t)
+        res[f"gold_{t}"], res[f"gate_{t}"] = g, h
+        if i == 0:
+            res["gold"], res["gate"] = g, h
 
 
 def _port_renames(gold_ports, gate_ports):
@@ -338,8 +371,7 @@ def check_v1(
             res = dict(ok=sat_ok, proven=proven, unproven=unproven, inits=[], gold={}, gate={}, log=log)
 
         if synth and res["ok"]:
-            res["gold"] = _synth_stats(top, read_gold, work, "gold", tries=tries)
-            res["gate"] = _synth_stats(top, read_gate, work, "gate", tries=tries)
+            _synth_both(res, top, read_gold, read_gate, work, tries)
         return res
 
 
@@ -486,8 +518,7 @@ def check_v3(
 
         res = dict(ok=sat_ok, proven=proven, unproven=unproven, gold={}, gate={}, log=log)
         if synth and sat_ok:
-            res["gold"] = _synth_stats(top, read_gold, work, "gold", tries=tries)
-            res["gate"] = _synth_stats(top, read_gate, work, "gate", tries=tries)
+            _synth_both(res, top, read_gold, read_gate, work, tries)
         return res
 
 
@@ -561,12 +592,14 @@ def sweep(worker, param_sets, *, label_fn=None, jobs=None, log=None, resume=Fals
         for n, (params, r) in enumerate(results(), 1):
             label = label_fn(params)
             v, h = r.get("gold") or {}, r.get("gate") or {}
-            same = all(v.get(k, 0) == h.get(k, 0) for k in ("FF", "CARRY4", "RAM32M", "RAM64M"))
+            same = all(v.get(k, 0) == h.get(k, 0) for k in STRUCT_KEYS)
+            vc, hc = r.get("gold_cyclonev") or {}, r.get("gate_cyclonev") or {}
             d = (h.get("LUT", 0) - v.get("LUT", 0)) / max(v.get("LUT", 1), 1) * 100
             worst = max(worst, d)
             line = (
                 f"[{n}/{len(sets)}] {'PROVEN' if r['ok'] else 'FAILED'} {r['proven']}/{r['unproven']} "
                 f"LUT {v.get('LUT')}->{h.get('LUT')} ({d:+.1f}%) FF {v.get('FF')}->{h.get('FF')}"
+                f" CV-LUT {vc.get('LUT')}->{hc.get('LUT')}"
                 f"{'' if same else ' RESOURCES DIFFER'} | {label}"
             )
             print(line, flush=True)
@@ -583,7 +616,7 @@ def sweep(worker, param_sets, *, label_fn=None, jobs=None, log=None, resume=Fals
 
     print(
         f"sweep: {len(sets) - len(failed)}/{len(sets)} proven in this run, worst LUT difference {worst:+.1f}%, "
-        f"FF / CARRY / LUTRAM counts differ in {len(differ)}"
+        f"FF / CARRY / RAM counts differ in {len(differ)}"
     )
     for f in differ:
         print("RESOURCES DIFFER:", f)
@@ -646,7 +679,7 @@ def _print_result(mode, top, params, r):
     print(f"{mode} {top} [{label}]: {'PROVEN' if r['ok'] else 'FAILED'} - "
           f"{r['proven']} proven, {r['unproven']} unproven{extra}")
     if r.get("gold"):
-        keys = ("LUT", "FF", "CARRY4", "RAM32M", "RAM64M", "MUXF7", "MUXF8")
+        keys = ("LUT", "FF", "CARRY", "RAM")
         print("    Gold " + "  ".join(f"{k} {r['gold'].get(k, 0)}" for k in keys))
         print("    Gate " + "  ".join(f"{k} {r['gate'].get(k, 0)}" for k in keys))
     if not r["ok"]:

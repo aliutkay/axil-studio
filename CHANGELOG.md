@@ -17,6 +17,23 @@ Geliştirme aşamaları: **early-alpha → alpha → beta → release**. AXIL St
 - early-alpha boyunca eski dosya biçimleriyle geriye dönük uyumluluk yoktur; alpha'dan itibaren sağlanır.
 
 
+
+## early-alpha 0.1.107 — Kaynak ölçümü hedef ailelere geçti; GPIO 1:1 düz case
+
+- `scripts/hdlproof.py`: kaynak karşılaştırması artık yalnızca hedef aileler için: PolarFire (Yosys
+  `synth_microchip`, ana ölçü) ve Cyclone V (`synth_intel_alm`); Xilinx akışı kaldırıldı. PolarFire
+  akışı başlangıç değerli flip-flop kabul etmediği için 1:1 kodda başlangıç değerleri sentezden önce
+  atılıyor. Sonuçlar `gold` / `gate` (PolarFire) ve `gold_<hedef>` / `gate_<hedef>` olarak dönüyor.
+- Testlerde yüzde tolerans yok: amaç çeviride kaynak patlamasını yakalamak. LUT / FF / CARRY / RAM için
+  yalnızca kaba bir koruma (1,5 kat) var, farklar raporlanıyor; `txuart_v2` istisna listesi kalktı.
+  Aynı davranışın kanıtı eşdeğerlik ispatı. `docs/ROADMAP_VHDL.md` V7 buna göre güncellendi.
+- `ips/axilgpio/vhdl/axilgpio.vhd`: okuma çoklayıcısı yeniden Verilog `casez`'in 1:1 karşılığı olan düz
+  `case`. `if` + `case` biçimi yalnızca Yosys Xilinx sayısı için seçilmişti; PolarFire ve Cyclone V
+  eşleyicileri bu kod için zıt sonuç veriyor (+%21 / −%1), kesin sayılar Libero / Quartus'tan gelecek.
+- `tests/test_uart_vhdl.py`: VHDL netlist testbench testi kaynakları geçici klasöre kopyalıyor (GHDL
+  eklentisi tırnaklı yol kabul etmiyor; depo yolu boşluk içerebilir).
+- Libero SoC 2026.1 lisansı kuruldu (`C:\Microchip\License\License.dat`); Synplify Pro ile PolarFire
+  sentezi çalışıyor.
 ## early-alpha 0.1.106 — GPIO IP'nin VHDL-93 çevirisi (yol haritası 2.1)
 
 - `ips/axilgpio/vhdl/axilgpio.vhd`: `hdl/axilgpio.v`'nin 1:1 VHDL-93 çevirisi (aynı entity, generic ve port
