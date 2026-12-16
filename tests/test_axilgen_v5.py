@@ -198,6 +198,42 @@ def test_wide_mutation_is_caught(mid, old, new, skid, why):
     assert r["status"] == "FAIL", f"{mid} ({why}) was not caught: {r['status']}\n" + r["log"][-2000:]
 
 
+# PeakRDL wbuffer_trigger / rbuffer_trigger of 3.3b batch D (spec "trig")
+TRIG_MUTATIONS = [
+    ("commit_on_wrong_field", "else if (r_ctrl[0])\n\t\tr_cfg", "else if (r_ctrl[12])\n\t\tr_cfg", 0,
+     "wbuffer_trigger = CTRL.GO"),
+    ("write_in_trigger_clock_lost", "wbe_cfg[3:0] <= (r_ctrl[0] ? 4'h0 : wbe_cfg[3:0]) | wskd_strb;",
+     "wbe_cfg[3:0] <= r_ctrl[0] ? 4'h0 : (wbe_cfg[3:0] | wskd_strb);", 1,
+     "a write in the trigger clock waits for the next trigger"),
+    ("commit_ignores_bytes", "((wb_pair & wbm_pair) | (r_pair & ~wbm_pair))", "wb_pair", 0,
+     "only the bytes written since the last commit change"),
+    ("held_write_read_back", "v_cfg = { r_cfg[31:20], 4'h0, r_cfg[15:0] };",
+     "v_cfg = { wb_cfg[31:20], 4'h0, r_cfg[15:0] };", 1, "a held write is not read back before the trigger"),
+    ("latch_on_wrong_field", "else if (p_ctrl[4])\n\t\trb_cnt", "else if (r_ctrl[0])\n\t\trb_cnt", 1,
+     "rbuffer_trigger = CTRL.LATCH"),
+    ("latch_on_register_write", "(axil_read_ready && arskd_addr[REG_AW-1:0] == 4'd8))\n\t\trb_data",
+     "(axil_write_ready && awskd_addr[REG_AW-1:0] == 4'd8))\n\t\trb_data", 0,
+     "rbuffer_trigger = KICK: a read of KICK latches"),
+    ("trigger_field_not_synchronized", "else if (s2_ctrl_snap)", "else if (i_ctrl_snap)", 1,
+     "a sync RO trigger field acts through its synchronizer"),
+    ("triggered_word_read_live", "axil_read_data\t<= rb_pair[63:32];", "axil_read_data\t<= v_pair[63:32];", 0,
+     "with a read trigger every word reads the latched value"),
+    ("latch_lowest_word_only", "rb_mixd <= v_mixd;", "rb_mixd <= { rb_mixd[63:32], v_mixd[31:0] };", 1,
+     "the read trigger latches every word"),
+    ("input_triggers_swapped", "else if (i_pair_rbuffer_trigger)", "else if (i_pair_wbuffer_trigger)", 0,
+     "rbuffer_trigger = true: its own input"),
+]
+
+
+@pytest.mark.parametrize("mid,old,new,skid,why", TRIG_MUTATIONS, ids=[m[0] for m in TRIG_MUTATIONS])
+def test_trig_mutation_is_caught(mid, old, new, skid, why):
+    spec = V.SPECS["trig"]
+    text = G.gen_verilog(spec)
+    assert text.count(old) == 1, f"mutation anchor not found once: {old!r}"
+    r = V.check(spec, skid, 0, 0, text=text.replace(old, new), timeout=900)
+    assert r["status"] == "FAIL", f"{mid} ({why}) was not caught: {r['status']}\n" + r["log"][-2000:]
+
+
 # SystemRDL swwe / swwel of 3.3b batch E (spec "swe")
 SWE_MUTATIONS = [
     ("swwel_polarity", "{8{!i_ctrl_speed_swwe}}, {4{r_ctrl[0]}}", "{8{!i_ctrl_speed_swwe}}, {4{!r_ctrl[0]}}", 0,

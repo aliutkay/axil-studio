@@ -82,6 +82,7 @@ ALIAS_KINDS = ("RW", "W1S", "W1C", "W1T", "RO")
 # SystemRDL regwidth (the bus access width is 32) and the kinds a wide register may hold (3.3b batch D)
 REGWIDTHS = (32, 64, 128)
 WIDE_KINDS = ("RW", "RO", "CONST")
+TRIGGER_KINDS = ("RW", "RO", "PULSE")      # a 1-bit field used as a buffer trigger
 
 VERILOG_KEYWORDS = set("""
 always and assign automatic begin buf bufif0 bufif1 case casex casez cell cmos config deassign
@@ -278,6 +279,14 @@ class RegSpec:
     regwidth: int = 32
     buffer_writes: bool = False
     buffer_reads: bool = False
+    # PeakRDL wbuffer_trigger / rbuffer_trigger: "" = the register itself (as above); "true" = an input
+    # i_<reg>_wbuffer_trigger / i_<reg>_rbuffer_trigger; REG = a write of REG's top word / a read of its
+    # lowest word; FIELD or REG.FIELD = a 1-bit field of another register while it is 1. With a trigger
+    # every word goes through the buffer (a 32-bit register too): a write is held until the trigger
+    # commits the bytes written since the last commit; the trigger latches the whole register, which
+    # then reads the latched value. A write in the trigger clock waits for the next trigger.
+    wbuffer_trigger: str = ""
+    rbuffer_trigger: str = ""
 
     @property
     def index(self):
@@ -286,6 +295,11 @@ class RegSpec:
     @property
     def words(self):
         return max(1, self.regwidth // 32)
+
+    @property
+    def wordwise(self):
+        """Generated word by word (a wide or a buffered register, _wide_logic)."""
+        return self.words > 1 or self.buffer_writes or self.buffer_reads
 
     def kinds(self):
         return {f.kind for f in self.fields}
@@ -343,6 +357,9 @@ class RegSpec:
         for k in ("buffer_writes", "buffer_reads"):
             if getattr(self, k):
                 d[k] = True
+        for k in ("wbuffer_trigger", "rbuffer_trigger"):
+            if getattr(self, k):
+                d[k] = swwe_out(getattr(self, k))
         return d
 
     @staticmethod
@@ -353,7 +370,8 @@ class RegSpec:
         return RegSpec(d["name"], parse_int(d["offset"]), d.get("desc", ""),
                        bool(d.get("wr_strobe", False)), bool(d.get("rd_strobe", False)),
                        [FieldSpec.from_dict(f, rw) for f in d.get("fields", [])], str(d.get("alias", "")),
-                       rw, bool(d.get("buffer_writes", False)), bool(d.get("buffer_reads", False)))
+                       rw, bool(d.get("buffer_writes", False)), bool(d.get("buffer_reads", False)),
+                       swwe_in(d.get("wbuffer_trigger")), swwe_in(d.get("rbuffer_trigger")))
 
 
 @dataclass
@@ -510,9 +528,11 @@ class ModuleSpec:
                         if p in ports:
                             errs.append(tr("{0}: port name '{1}' clashes with {2}").format(where, p, ports[p]))
                         ports[p] = where
-            for flag, suffix in ((r.wr_strobe, "wr"), (r.rd_strobe, "rd")):
+            for flag, suffix in ((r.wr_strobe, "wr"), (r.rd_strobe, "rd"),
+                                 (r.wbuffer_trigger == "true", "wbuffer_trigger"),
+                                 (r.rbuffer_trigger == "true", "rbuffer_trigger")):
                 if flag:
-                    p = f"o_{r.name.lower()}_{suffix}"
+                    p = f"{'i' if 'trigger' in suffix else 'o'}_{r.name.lower()}_{suffix}"
                     if p in ports:
                         errs.append(tr("{0}: port name '{1}' clashes").format(r.name, p))
                     ports[p] = r.name
@@ -525,9 +545,21 @@ class ModuleSpec:
         errs = []
         if r.regwidth not in REGWIDTHS:
             return [tr("{0}: regwidth must be one of {1}").format(r.name, ", ".join(map(str, REGWIDTHS)))]
-        if r.regwidth == 32:
-            if r.buffer_writes or r.buffer_reads:
-                errs.append(tr("{0}: buffer_writes / buffer_reads need a wide register (regwidth > 32)").format(r.name))
+        for k, on, flag in (("wbuffer_trigger", r.buffer_writes, "buffer_writes"),
+                            ("rbuffer_trigger", r.buffer_reads, "buffer_reads")):
+            t = getattr(r, k)
+            if t and not on:
+                errs.append(tr("{0}: {1} needs {2}").format(r.name, k, flag))
+            if t and t != "true" and self.trigger_reg(r, t) is None:
+                hit = self.ref_field(r, t)
+                f = hit[1] if hit else None
+                if hit is None or hit[0] is r or hit[0].alias or hit[0].wordwise or f.width != 1 \
+                        or f.kind not in TRIGGER_KINDS or f.counter or f.swwe or f.swwel \
+                        or f.hwset or f.hwclr or f.we:
+                    errs.append(tr("{0}: {1} '{2}' must be another register or a plain 1-bit RW, RO or PULSE field of another register").format(r.name, k, t))
+        if r.regwidth == 32 and ((r.buffer_writes and not r.wbuffer_trigger) or (r.buffer_reads and not r.rbuffer_trigger)):
+            errs.append(tr("{0}: a buffered 32-bit register needs wbuffer_trigger / rbuffer_trigger").format(r.name))
+        if not r.wordwise:
             return errs
         if r.alias or r.wr_strobe or r.rd_strobe:
             errs.append(tr("{0}: a wide register cannot be an alias or have access strobes").format(r.name))
@@ -638,6 +670,12 @@ class ModuleSpec:
                 if af is not None and af.kind != "RO":
                     errs.append(tr("{0}: an alias ({1}) cannot write a counter").format(where, al.name))
         return errs
+
+    def trigger_reg(self, r, text):
+        """The register (not r) a buffer trigger names, or None (a field or an input)."""
+        if "." in text or text == "true":
+            return None
+        return next((p for p in self.registers if p.name.upper() == text.upper() and p is not r and not p.alias), None)
 
     def ref_field(self, r, text):
         """(register, field) named by FIELD (in register r) or REG.FIELD, or None."""
@@ -778,7 +816,8 @@ def gen_verilog(spec: ModuleSpec, template=EASYAXIL):
         strobes = (" wr_strobe" if r.wr_strobe else "") + (" rd_strobe" if r.rd_strobe else "") + \
                   (f" alias of {r.alias}" if r.alias else "") + \
                   (f" regwidth {r.regwidth}" if r.words > 1 else "") + \
-                  (" buffer_writes" if r.buffer_writes else "") + (" buffer_reads" if r.buffer_reads else "")
+                  (" buffer_writes" if r.buffer_writes else "") + (" buffer_reads" if r.buffer_reads else "") + \
+                  "".join(f" {k} = {getattr(r, k)}" for k in ("wbuffer_trigger", "rbuffer_trigger") if getattr(r, k))
         H.append(f"//   0x{r.offset:02X}  {r.name:<16} {r.access}{strobes}")
         for f in sorted(r.fields, key=lambda f: -f.lsb):
             extra = (" irq" if f.irq else "") + (" sync" if f.sync else "")
@@ -809,8 +848,8 @@ def gen_verilog(spec: ModuleSpec, template=EASYAXIL):
     def idx(r, k=0):
         return f"{aw}'d{r.index + k}"
 
-    wide = [r for r in regs if r.words > 1]
-    regs = [r for r in regs if r.words == 1]
+    wide = [r for r in regs if r.wordwise]
+    regs = [r for r in regs if not r.wordwise]
 
     rw = [r for r in regs if r.mask_of("RW")]
     pulse = [r for r in regs if r.mask_of("PULSE")]
@@ -1129,8 +1168,24 @@ def gen_verilog(spec: ModuleSpec, template=EASYAXIL):
             if f.decrthreshold is not None:
                 a(f"\tassign\to_{b}_decrthreshold = (c_{b} <= {_hex(w, f.decrthreshold)});")
             a("")
-    for r in wide:
-        _wide_logic(a, r, idx, sel, read_val)
+    def trig(r, which):
+        """Buffer trigger of r ("w" / "r"): None for the register itself, else its expression."""
+        t = getattr(r, which + "buffer_trigger")
+        if not t:
+            return None
+        if t == "true":
+            return f"i_{n(r)}_{which}buffer_trigger"
+        tg = spec.trigger_reg(r, t)
+        if tg is not None:
+            return (f"(axil_write_ready && {sel('awskd_addr')} == {idx(tg, tg.words - 1)})" if which == "w"
+                    else f"(axil_read_ready && {sel('arskd_addr')} == {idx(tg)})")
+        fr, ff = spec.ref_field(r, t)
+        return f"p_{n(fr)}[{ff.lsb}]" if ff.kind == "PULSE" else cur(fr, ff)
+
+    triggered = [r for r in wide if r.wbuffer_trigger or r.rbuffer_trigger]
+    for r in wide:                      # a triggered one after the signals of its trigger (below)
+        if r not in triggered:
+            _wide_logic(a, r, idx, sel, read_val)
     syncs = [(r, f) for r in regs for f in r.fields if f.kind == "RO" and f.sync]
     if syncs:
         a("\t// RO inputs with a 2-FF synchronizer")
@@ -1242,6 +1297,8 @@ def gen_verilog(spec: ModuleSpec, template=EASYAXIL):
         for f in al.fields:
             pf = next(p for p in prim.fields if p.name.upper() == f.name.upper())
             read_val[(al.name, f.name)] = read_val[(prim.name, pf.name)]
+    for r in triggered:
+        _wide_logic(a, r, idx, sel, read_val, trig(r, "w"), trig(r, "r"))
     if outs:
         a("\t// IP-side outputs")
         L.extend(outs)
@@ -1258,11 +1315,12 @@ def gen_verilog(spec: ModuleSpec, template=EASYAXIL):
     a("\tbegin")
     a(f"\t\tcase({sel('arskd_addr')})")
     for r in spec.regs:
-        if r.words == 1:
+        if not r.wordwise:
             a(f"\t\t{idx(r)}:\taxil_read_data\t<= {_concat(r, read_val)};")
             continue
         for k in range(r.words):
-            v = f"rb_{r.name.lower()}[{32 * k - 1}:{32 * k - 32}]" if r.buffer_reads and k else \
+            v = f"rb_{r.name.lower()}[{32 * k + 31}:{32 * k}]" if r.buffer_reads and r.rbuffer_trigger else \
+                f"rb_{r.name.lower()}[{32 * k - 1}:{32 * k - 32}]" if r.buffer_reads and k else \
                 f"v_{r.name.lower()}[{32 * k + 31}:{32 * k}]"
             a(f"\t\t{idx(r, k)}:\taxil_read_data\t<= {v};")
     a("\t\tdefault:\taxil_read_data\t<= 0;")
@@ -1296,21 +1354,56 @@ def _concat_kind(reg, src):
     return "{ " + ", ".join(parts) + " }"
 
 
-def _wide_logic(a, r, idx, sel, read_val):
-    """A SystemRDL wide register (regwidth > 32): its storage, the write buffer (buffer_writes, the
-    top word commits), the read buffer (buffer_reads, the lowest word latches the others) and its
-    outputs; v_<reg> is its value over all words."""
+def _wide_logic(a, r, idx, sel, read_val, wtrig=None, rtrig=None):
+    """A SystemRDL wide register (regwidth > 32) or a buffered register: its storage, the write buffer
+    (buffer_writes: the top word commits, or wtrig), the read buffer (buffer_reads: the lowest word
+    latches the others, or rtrig latches every word) and its outputs; v_<reg> is its value over all
+    words."""
     n, N, W = r.name.lower(), r.regwidth, r.words
     m, reset = r.mask_of("RW"), r.reset_value & r.mask_of("RW")
     words = f"0x{r.offset:02X} - 0x{r.offset + 4 * W - 4:02X}"
-    a(f"\t// Wide register {r.name} (SystemRDL regwidth = {N}, words {words}, lowest word first)"
-      + (": write buffer, a write of the top word commits the bytes written" if r.buffer_writes else "")
-      + (("; " if r.buffer_writes else ": ") + "read buffer, a read of the lowest word latches the others" if r.buffer_reads else ""))
+    wtxt = f"write buffer, committed by {r.wbuffer_trigger if r.wbuffer_trigger != 'true' else f'i_{n}_wbuffer_trigger'}" \
+        if wtrig else "write buffer, a write of the top word commits the bytes written"
+    rtxt = f"read buffer, latched by {r.rbuffer_trigger if r.rbuffer_trigger != 'true' else f'i_{n}_rbuffer_trigger'}" \
+        if rtrig else "read buffer, a read of the lowest word latches the others"
+    head = f"\t// Wide register {r.name} (SystemRDL regwidth = {N}, words {words}, lowest word first)" if W > 1 \
+        else f"\t// Buffered register {r.name}"
+    a(head + (": " + wtxt if r.buffer_writes else "")
+      + (("; " if r.buffer_writes else ": ") + rtxt if r.buffer_reads else ""))
     wsel = lambda k: f"(axil_write_ready && {sel('awskd_addr')} == {idx(r, k)})"
     if m:
         a(f"\treg\t[{N - 1}:0]\tr_{n};")
         a(f"\tinitial\tr_{n} = {_hex(N, reset)};")
-    if m and r.buffer_writes:
+    if m and r.buffer_writes and wtrig:
+        a(f"\treg\t[{N - 1}:0]\twb_{n};\t// written, waiting for the trigger")
+        a(f"\treg\t[{N // 8 - 1}:0]\twbe_{n};\t// bytes written since the last commit")
+        a(f"\twire\t[{N - 1}:0]\twbm_{n} = {{ " + ", ".join(f"{{8{{wbe_{n}[{i}]}}}}" for i in range(N // 8 - 1, -1, -1)) + " };")
+        a(f"\tinitial\twb_{n} = 0;")
+        a(f"\tinitial\twbe_{n} = 0;")
+        a("\talways @(posedge S_AXI_ACLK)")
+        a("\tif (i_reset)")
+        a("\tbegin")
+        a(f"\t\twb_{n} <= 0;")
+        a(f"\t\twbe_{n} <= 0;")
+        a("\tend else begin")
+        a(f"\t\tif ({wtrig})")
+        a(f"\t\t\twbe_{n} <= 0;")
+        a("\t\tif (axil_write_ready)")
+        a(f"\t\tcase({sel('awskd_addr')})")
+        for k in range(W):
+            lo = 32 * k
+            a(f"\t\t{idx(r, k)}:\tbegin")
+            a(f"\t\t\twb_{n}[{lo + 31}:{lo}] <= apply_wstrb(wb_{n}[{lo + 31}:{lo}], wskd_data, wskd_strb);")
+            a(f"\t\t\twbe_{n}[{4 * k + 3}:{4 * k}] <= ({wtrig} ? 4'h0 : wbe_{n}[{4 * k + 3}:{4 * k}]) | wskd_strb;")
+            a("\t\t\tend")
+        a("\t\tendcase")
+        a("\tend")
+        a("\talways @(posedge S_AXI_ACLK)")
+        a("\tif (i_reset)")
+        a(f"\t\tr_{n} <= {_hex(N, reset)};")
+        a(f"\telse if ({wtrig})")
+        a(f"\t\tr_{n} <= ((wb_{n} & wbm_{n}) | (r_{n} & ~wbm_{n})) & {_hex(N, m)};")
+    elif m and r.buffer_writes:
         hb = N - 32                                   # bits of the words below the top one
         a(f"\treg\t[{hb - 1}:0]\twb_{n};\t// words below the top one, written")
         a(f"\treg\t[{hb // 8 - 1}:0]\twbe_{n};\t// their bytes written since the last commit")
@@ -1356,7 +1449,15 @@ def _wide_logic(a, r, idx, sel, read_val):
         if f.kind == "RW":
             a(f"\tassign\to_{b} = r_{n}{f.bits};")
     a(f"\twire\t[{N - 1}:0]\tv_{n} = {_concat(r, read_val, N)};")
-    if r.buffer_reads:
+    if r.buffer_reads and rtrig:
+        a(f"\treg\t[{N - 1}:0]\trb_{n};\t// every word, latched by the trigger")
+        a(f"\tinitial\trb_{n} = 0;")
+        a("\talways @(posedge S_AXI_ACLK)")
+        a("\tif (i_reset)")
+        a(f"\t\trb_{n} <= 0;")
+        a(f"\telse if ({rtrig})")
+        a(f"\t\trb_{n} <= v_{n};")
+    elif r.buffer_reads:
         a(f"\treg\t[{N - 33}:0]\trb_{n};\t// words above the lowest one, latched by its read")
         a(f"\tinitial\trb_{n} = 0;")
         a("\talways @(posedge S_AXI_ACLK)")
@@ -1399,6 +1500,10 @@ def _user_ports(spec):
             ports.append(("output", 1, f"o_{r.name.lower()}_wr", f"{r.name} write strobe"))
         if r.rd_strobe:
             ports.append(("output", 1, f"o_{r.name.lower()}_rd", f"{r.name} read strobe"))
+        for k in ("wbuffer_trigger", "rbuffer_trigger"):
+            if getattr(r, k) == "true":
+                ports.append(("input", 1, f"i_{r.name.lower()}_{k}",
+                              f"{r.name} {'commits the write buffer' if k[0] == 'w' else 'latches the read buffer'}"))
     if spec.has_irq():
         ports.append(("output", 1, "o_irq", "any enabled W1C flag"))
     return ports
@@ -1444,14 +1549,30 @@ def gen_markdown(spec: ModuleSpec):
         L += ["", f"### 0x{r.offset:02X} {r.name}", "", r.desc or "", ""]
         if r.alias:
             L += [f"Alias of {r.alias}: reads its fields, a write acts on them as the kinds below say.", ""]
-        if r.words > 1:
+        if r.wordwise:
             words = ", ".join(f"0x{r.offset + 4 * k:02X} = [{32 * k + 31}:{32 * k}]" for k in range(r.words))
-            L += [f"Wide register (SystemRDL regwidth = {r.regwidth}), one 32-bit word per address: {words}."
-                  + (" Write buffer (buffer_writes): the words below the top one are held; writing the top"
-                     " word commits the whole register at once (the bytes written since the last commit)."
-                     if r.buffer_writes else "")
-                  + (" Read buffer (buffer_reads): reading the lowest word latches the others; read them after"
-                     " it to get one consistent value." if r.buffer_reads else ""), ""]
+
+            def by(t, which):
+                if t == "true":
+                    return f"the input `i_{r.name.lower()}_{which}buffer_trigger`"
+                if spec.trigger_reg(r, t) is not None:
+                    tg = spec.trigger_reg(r, t)
+                    return f"a write of {tg.name}" + (" (its top word)" if tg.words > 1 else "") if which == "w" \
+                        else f"a read of {tg.name}" + (" (its lowest word)" if tg.words > 1 else "")
+                return f"{t} = 1"
+            wb = (f" Write buffer (buffer_writes, wbuffer_trigger = {r.wbuffer_trigger}): every write is held;"
+                  f" {by(r.wbuffer_trigger, 'w')} commits the bytes written since the last commit (a write in"
+                  " that clock waits for the next one)." if r.wbuffer_trigger else
+                  " Write buffer (buffer_writes): the words below the top one are held; writing the top"
+                  " word commits the whole register at once (the bytes written since the last commit).")
+            rb = (f" Read buffer (buffer_reads, rbuffer_trigger = {r.rbuffer_trigger}): {by(r.rbuffer_trigger, 'r')}"
+                  " latches the whole register; every word reads the latched value (0 after reset)."
+                  if r.rbuffer_trigger else
+                  " Read buffer (buffer_reads): reading the lowest word latches the others; read them after"
+                  " it to get one consistent value.")
+            L += [(f"Wide register (SystemRDL regwidth = {r.regwidth}), one 32-bit word per address: {words}."
+                   if r.words > 1 else "Buffered register.")
+                  + (wb if r.buffer_writes else "") + (rb if r.buffer_reads else ""), ""]
         L += ["| Bits | Field | Kind | Reset | Port | Description |", "|---|---|---|---|---|---|"]
         for f in sorted(r.fields, key=lambda f: -f.lsb):
             port = ", ".join(port_names(r, f)) or "—"
@@ -1606,7 +1727,7 @@ def gen_testbench(spec: ModuleSpec, seed=1):
     """Self-checking testbench (only depends on the register spec)."""
     base = TB_UPPER_BITS
     rnd = random.Random(seed)
-    m, regs = spec.module, [r for r in spec.regs if r.words == 1]     # wide registers: _tb_wide
+    m, regs = spec.module, [r for r in spec.regs if not r.wordwise]   # wide / buffered: _tb_wide
     ports = _user_ports(spec)
     L = []
     a = L.append
@@ -2024,9 +2145,45 @@ def gen_testbench(spec: ModuleSpec, seed=1):
             a("        repeat (2) @(posedge clk);")
             a(f"        check(\"o_{n}_rd strobe\", cnt_o_{n}_rd, 1);")
         a("")
+    def fire(r, which, idle=False):
+        """Drive the buffer trigger of r ("w" / "r") once, updating the model of what it touches;
+        idle: only make a field trigger 0 (the steps before may leave it 1)."""
+        t = getattr(r, which + "buffer_trigger")
+        if idle:
+            if t and t != "true" and spec.trigger_reg(r, t) is None:
+                fr, ff = spec.ref_field(r, t)
+                if ff.kind == "RO" and inputs.get((fr.name, ff.name), 0):
+                    inputs[(fr.name, ff.name)] = 0
+                    a(f"        i_{fbase(fr, ff)} = 0; repeat ({3 if ff.sync else 1}) @(posedge clk);")
+                elif ff.kind == "RW" and state[(fr.name, ff.name)]:
+                    wr(fr, _rw_bits(fr, state, spec) & ~ff.mask)
+            return
+        if t == "true":
+            p = f"i_{r.name.lower()}_{which}buffer_trigger"
+            a(f"        {p} = 1; @(posedge clk); #1 {p} = 0;")
+            return
+        tg = spec.trigger_reg(r, t)
+        if tg is not None:
+            if which == "w":
+                wr(tg, _rw_bits(tg, state, spec), "0")    # no byte written: only the trigger
+            else:
+                rd(tg, f"{tg.name} read (trigger of {r.name})")
+            return
+        fr, ff = spec.ref_field(r, t)
+        if ff.kind == "RO":
+            n = 3 if ff.sync else 1
+            inputs[(fr.name, ff.name)] = 1
+            a(f"        i_{fbase(fr, ff)} = 1; repeat ({n}) @(posedge clk); #1 i_{fbase(fr, ff)} = 0; repeat ({n}) @(posedge clk);")
+            inputs[(fr.name, ff.name)] = 0
+            return
+        keep = _rw_bits(fr, state, spec) & ~ff.mask
+        wr(fr, keep | ff.mask)                           # RW: set, then cleared; PULSE: one pulse
+        if ff.kind == "RW":
+            wr(fr, keep)
+
     for r in spec.regs:
-        if r.words > 1:
-            _tb_wide(a, r, base_addr, rnd)
+        if r.wordwise:
+            _tb_wide(a, r, base_addr, rnd, lambda w, idle=False, r=r: fire(r, w, idle))
     # unused offset
     used = {r.index + k for r in spec.regs for k in range(r.words)}
     hole = next((i for i in range(1 << spec.reg_aw) if i not in used), None)
@@ -2046,11 +2203,13 @@ def gen_testbench(spec: ModuleSpec, seed=1):
     return "\n".join(L) + "\n"
 
 
-def _tb_wide(a, r, base_addr, rnd):
+def _tb_wide(a, r, base_addr, rnd, fire=None):
     """Testbench steps of a wide register (regwidth > 32): every word written and read back, byte
     strobes, the write buffer (nothing changes before the top word is written, then the bytes written
     change at once) and the read buffer (the words above the lowest one keep the value latched by its
-    read while the inputs change)."""
+    read while the inputs change). A register with a buffer trigger: _tb_trig."""
+    if r.wbuffer_trigger or r.rbuffer_trigger:
+        return _tb_trig(a, r, base_addr, rnd, fire)
     N, W, m = r.regwidth, r.words, r.mask_of("RW")
     ones = (1 << N) - 1
     st = {"val": r.reset_value & m, "pend": 0, "pv": 0, "rb": 0}
@@ -2159,6 +2318,129 @@ def _tb_wide(a, r, base_addr, rnd):
             for k in range(1, W):
                 a(f"        axi_read({addr(k)}, v); check(\"{r.name} word {k} latched before the write\", v, 32'h{word(st['rb'], k):08X});")
             read_all("after the write")
+    a("")
+
+
+def _tb_trig(a, r, base_addr, rnd, fire):
+    """Testbench steps of a register with a buffer trigger (wbuffer_trigger / rbuffer_trigger): with a
+    write trigger every word is held until fire("w") commits the bytes written since the last commit;
+    with a read trigger every word reads the value latched by the last fire("r") (0 after reset)."""
+    N, W, m = r.regwidth, r.words, r.mask_of("RW")
+    st = {"val": r.reset_value & m, "pend": 0, "pv": 0, "rb": 0}
+    inputs = {f.name: 0 for f in r.fields if f.kind == "RO"}
+    wt, rt = r.buffer_writes and bool(r.wbuffer_trigger), r.buffer_reads and bool(r.rbuffer_trigger)
+
+    def live():
+        v = st["val"]
+        for f in r.fields:
+            if f.kind == "RO":
+                v |= (inputs[f.name] << f.lsb) & f.mask
+            elif f.kind == "CONST":
+                v |= (f.reset << f.lsb) & f.mask
+        return v
+
+    def word(v, k):
+        return (v >> (32 * k)) & 0xFFFFFFFF
+
+    def addr(k):
+        return f"32'h{base_addr + r.offset + 4 * k:08X}"
+
+    def drive():
+        for f in r.fields:
+            if f.kind == "RO":
+                inputs[f.name] = rnd.getrandbits(f.width)
+                a(f"        i_{fbase(r, f)} = {_hex(f.width, inputs[f.name])};")
+        a("        @(posedge clk);")
+
+    def outs(label):
+        for f in sorted(r.fields, key=lambda f: f.lsb):
+            if f.kind != "RW":
+                continue
+            b, v = fbase(r, f), (st["val"] & f.mask) >> f.lsb
+            for j in range((f.width + 31) // 32):
+                hi = min(f.width, 32 * j + 32) - 1
+                sl = "" if f.width <= 32 else f"[{hi}:{32 * j}]"
+                a(f"        check(\"o_{b}{sl} {label}\", o_{b}{sl}, 32'h{(v >> (32 * j)) & 0xFFFFFFFF:X});")
+
+    def read_all(label):
+        """Read every word, the lowest first (without a read trigger the lowest word may latch)."""
+        for k in range(W):
+            if r.buffer_reads and not rt and k == 0:
+                st["rb"] = live()
+            v = st["rb"] if rt or (r.buffer_reads and k) else live()
+            a(f"        axi_read({addr(k)}, v); check(\"{r.name} word {k} {label}\", v, 32'h{word(v, k):08X});")
+
+    def write(k, data, strb=0xF):
+        a(f"        axi_write({addr(k)}, 32'h{data:08X}, 4'h{strb:X});")
+        lanes = sum(0xFF << (8 * i) for i in range(4) if strb >> i & 1) << (32 * k)
+        d = data << (32 * k)
+        if wt or (r.buffer_writes and k < W - 1):
+            st["pend"] = (st["pend"] & ~lanes) | (d & lanes)
+            st["pv"] |= lanes
+        elif r.buffer_writes:
+            new = (st["val"] & ~st["pv"]) | (st["pend"] & st["pv"])
+            st["val"] = ((new & ~lanes) | (d & lanes)) & m
+            st["pv"] = 0
+        else:
+            st["val"] = ((st["val"] & ~lanes) | (d & lanes)) & m
+
+    def commit(label):
+        fire("w")
+        st["val"] = ((st["val"] & ~st["pv"]) | (st["pend"] & st["pv"])) & m
+        st["pv"] = 0
+        outs(label)
+
+    def latch(label):
+        fire("r")
+        st["rb"] = live()
+        read_all(label)
+
+    a(f"        // ---- {r.name} (regwidth {N}" + (", buffer_writes" if r.buffer_writes else "")
+      + (", buffer_reads" if r.buffer_reads else "")
+      + "".join(f", {k} = {getattr(r, k)}" for k in ("wbuffer_trigger", "rbuffer_trigger") if getattr(r, k)) + ")")
+    for w in "wr":
+        fire(w, True)
+    if rt and r.rbuffer_trigger != "true":            # the steps before may have fired it: latch now
+        latch("start")
+    read_all("reset")
+    outs("reset")
+    if inputs:
+        drive()
+        read_all("inputs")
+        if rt:
+            latch("inputs latched")
+            drive()                                   # new inputs: the latched value stays
+            read_all("inputs changed")
+            latch("inputs latched again")
+    if m:
+        for k in range(W):                            # every word, some bytes
+            write(k, rnd.getrandbits(32), 0xA if k % 2 == 0 else 0x5)   # byte 0 keeps its reset value
+        if wt:
+            outs("held")
+            read_all("held")
+            commit("committed")
+        else:
+            outs("written")
+        read_all("written")
+        if rt:
+            latch("written latched")
+        for k in range(W):                            # every byte
+            write(k, rnd.getrandbits(32))
+        if wt:
+            outs("held again")
+            write(0, rnd.getrandbits(32), 0x2)        # a second write of a held word
+            commit("committed again")
+            write(W - 1, rnd.getrandbits(32), 0x4)    # held, no trigger: unchanged
+            outs("held, no trigger")
+            read_all("held, no trigger")
+            commit("late commit")
+        else:
+            outs("written again")
+        if rt:
+            read_all("before the latch")
+            latch("latched again")
+        else:
+            read_all("written again")
     a("")
 
 

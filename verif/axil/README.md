@@ -83,6 +83,16 @@ generator uses a mask of blocked bits per register). The map `swe` is proven; ni
 are all caught; the Icarus testbench (`swe_fields`) catches eight: a blocked write in the same clock as the
 IP's hwset is left to the proof.
 
+Step 3.3b, fourth batch, completed (PeakRDL `wbuffer_trigger` / `rbuffer_trigger`): a buffer can be triggered
+by an input (`true`: `i_<reg>_wbuffer_trigger` / `i_<reg>_rbuffer_trigger`), by another register (a write of
+its top word commits, a read of its lowest word latches) or by a plain 1-bit RW, RO (also sync) or PULSE field
+of another register (while it is 1). With a trigger every word goes through the buffer, a 32-bit register too:
+writes are held until the trigger commits the bytes written since the last commit (a write in the trigger clock
+waits for the next one); the read trigger latches the whole register and every word reads the latched value.
+The map `trig` is proven; ten mutations (`TRIG_MUTATIONS`) are all caught; the Icarus testbench (`trig_bufs`)
+catches eight: a write in the trigger clock and the synchronizer delay of a sync trigger field are left to the
+proof.
+
 | Register map | Contents | Parameter sets | Result |
 |---|---|---|---|
 | `allkinds` | every field kind and both strobes, all kinds in one register, an unused offset | 4 | 4 / 4 proven |
@@ -91,6 +101,7 @@ IP's hwset is left to the proof.
 | `sparse` | full-width W1C / PULSE / RW at offsets 0x00, 0x24, 0x3C (REG_AW = 4) | 4 | 4 / 4 proven |
 | `swe` | swwe / swwel: inputs and field enables, RW (also with hwset and through an alias), W1S / W1T / RS, W1C / W0C, swmod | 4 | 4 / 4 proven |
 | `wide` | wide registers: 64 / 128 bits, fields across words, write buffer, read buffer | 4 | 4 / 4 proven |
+| `trig` | buffer triggers: RW, PULSE and RO sync fields, inputs, another register, 32 / 64 bits | 4 | 4 / 4 proven |
 | `cnt` | counters: up, up / down, down only, steps > 1, saturation, thresholds, wrap with overflow / underflow, RW and RC, 32 bits | 4 | 4 / 4 proven |
 | `hwb` | we / hwset / hwclr on RW, W1S, W1T, RS fields, swmod / swacc, hw = rw flags, edge interrupts, enable / mask, an alias writing those fields | 4 | 4 / 4 proven |
 | `rdl` | W1S / W1T / RS and RW in one register, W0C / RC / W1C flags with irq, PULSE + RO on the same bits, SET / CLEAR / TOGGLE / read-only aliases of an RW register, an alias writing W1S / W1T / RS fields | 4 | 4 / 4 proven |

@@ -18,6 +18,20 @@ Geliştirme aşamaları: **early-alpha → alpha → beta → release**. AXIL St
 
 
 
+## early-alpha 0.1.115 — axilgen: tetikli okuma / yazma tamponları (3.3b, D grubu tamamlandı)
+
+- PeakRDL `wbuffer_trigger` / `rbuffer_trigger`: tampon bir girişle (`true`: `i_<reg>_wbuffer_trigger` /
+  `i_<reg>_rbuffer_trigger`), başka bir register'la (en üst kelimesine yazma commit eder, en alt kelimesini
+  okuma yakalar) ya da başka bir register'ın özelliksiz 1 bitlik RW, RO (sync de olabilir) veya PULSE alanıyla
+  (1 olduğu sürece) tetiklenebilir.
+- Tetikleyici varsa her kelime tampondan geçer, 32 bitlik register da: yazmalar tetikleyici gelene kadar
+  bekler, tetikleyici son commit'ten beri yazılan byte'ları uygular (tetik clock'undaki yazma bir sonrakini
+  bekler); okuma tetikleyicisi register'ın tamamını yakalar, her kelime yakalanan değeri okur.
+- V5: `trig` haritası 4 / 4 parametre setinde kanıtlandı; 10 mutasyonun hepsi yakalandı. Icarus testbench
+  (`trig_bufs`, 125 kontrol) 10 mutasyonun 8'ini yakalıyor; tetik clock'undaki yazma ve sync tetik alanının
+  gecikmesi yalnızca kanıtta.
+- Mevcut haritaların çıktısı birebir aynı (62 golden dosyası).
+
 ## early-alpha 0.1.114 — axilgen: yazma izinleri swwe / swwel (3.3b, E grubu)
 
 - SystemRDL `swwe` / `swwel`: bus alanı yalnızca izin 1 (`swwe`) / 0 (`swwel`) iken yazar. İzin bir giriş

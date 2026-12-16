@@ -1878,6 +1878,7 @@
  "not found": "bulunamadı",
  "{0}.{1}: a wide register holds only RW, RO and CONST fields without properties": "{0}.{1}: geniş register yalnızca özelliksiz RW, RO ve CONST alanları tutar",
  "{0}: IRQ can only be used on W1C, W0C and RC bit fields": "{0}: IRQ sadece W1C, W0C ve RC alanlarında kullanılabilir",
+ "{0}: a buffered 32-bit register needs wbuffer_trigger / rbuffer_trigger": "{0}: buffer'lı 32 bitlik bir register wbuffer_trigger / rbuffer_trigger ister",
  "{0}: a counter cannot use hwset, hwclr, we, irq, sync, hw or an interrupt type": "{0}: sayaç hwset, hwclr, we, irq, sync, hw veya kesme türü kullanamaz",
  "{0}: a counter cleared by a read starts at 0": "{0}: okununca silinen sayaç 0'dan başlar",
  "{0}: a counter must be an RW or RC bit field": "{0}: sayaç RW veya RC alanı olmalı",
@@ -1891,7 +1892,6 @@
  "{0}: an interrupt type (posedge, negedge, bothedge) can only be used on W1C, W0C and RC bit fields": "{0}: kesme türü (posedge, negedge, bothedge) sadece W1C, W0C ve RC alanlarında kullanılabilir",
  "{0}: bit field must stay within {1} bits ({2})": "{0}: alan {1} bitin içinde kalmalı ({2})",
  "{0}: bits {1} differ from {2}.{3} {4}": "{0}: {1} bitleri {2}.{3} {4} ile aynı değil",
- "{0}: buffer_writes / buffer_reads need a wide register (regwidth > 32)": "{0}: buffer_writes / buffer_reads için geniş register gerekir (regwidth > 32)",
  "{0}: buffer_writes needs an RW field": "{0}: buffer_writes için bir RW alan gerekir",
  "{0}: decrsaturate / decrthreshold / underflow need decrvalue": "{0}: decrsaturate / decrthreshold / underflow için decrvalue gerekir",
  "{0}: enable / mask '{1}' is not a bit field": "{0}: enable / mask '{1}' bir bit alanı değil",
@@ -1909,7 +1909,9 @@
  "{0}: the name of its word {1} ({0}_{1}) is already a register": "{0}: {1}. kelimesinin adı ({0}_{1}) zaten bir register",
  "{0}: use enable or mask, not both": "{0}: enable veya mask kullan, ikisini birden değil",
  "{0}: use swwe or swwel, not both": "{0}: swwe veya swwel kullanın, ikisini birden değil",
+ "{0}: {1} '{2}' must be another register or a plain 1-bit RW, RO or PULSE field of another register": "{0}: {1} '{2}' başka bir register veya başka bir registerın özelliksiz 1 bitlik RW, RO ya da PULSE alanı olmalı",
  "{0}: {1} has no bit field of this name": "{0}: {1} register'ında bu adda alan yok",
  "{0}: {1} must be between 0 and {2}": "{0}: {1} 0 ile {2} arasında olmalı",
- "{0}: {1} needs counter": "{0}: {1} için counter gerekir"
+ "{0}: {1} needs counter": "{0}: {1} için counter gerekir",
+ "{0}: {1} needs {2}": "{0}: {1} için {2} gerekli"
 }

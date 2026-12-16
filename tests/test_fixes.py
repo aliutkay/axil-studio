@@ -1338,3 +1338,55 @@ def test_regmap_locks_structure_of_ip_with_ready_made_hdl(qapp, no_dialogs):
     page.edit_project_ip("GPIO")
     assert not page.fixed_hdl and page.lock_banner.isHidden() and page.add_reg_btn.isEnabled()
     page.close()
+
+
+def _trig_spec(**kw):
+    """CTRL (trigger fields), KICK and a buffered register DATA with the given buffer settings."""
+    F, R = G.FieldSpec, G.RegSpec
+    data = dict(fields=[F("D", 0, 32, "RW")])
+    data.update(kw)
+    return G.ModuleSpec("trig_val", "1.0.0", [
+        R("CTRL", 0x00, fields=[F("GO", 0, 1, "RW"), F("LATCH", 4, 1, "PULSE"), F("SNAP", 8, 1, "RO", sync=True),
+                                F("WIDE", 12, 2, "RW"), F("SET", 16, 1, "W1S"), F("CNT", 20, 1, "RW", counter=True)]),
+        R("KICK", 0x04, fields=[F("K", 0, 8, "RW")]),
+        R("DATA", 0x08, **data),
+    ])
+
+
+@pytest.mark.parametrize("kw", [
+    dict(buffer_writes=True, wbuffer_trigger="CTRL.GO"),
+    dict(buffer_reads=True, rbuffer_trigger="CTRL.LATCH"),
+    dict(buffer_reads=True, rbuffer_trigger="CTRL.SNAP"),
+    dict(buffer_writes=True, wbuffer_trigger="KICK", buffer_reads=True, rbuffer_trigger="kick"),
+    dict(buffer_writes=True, wbuffer_trigger="true", buffer_reads=True, rbuffer_trigger="true"),
+    dict(regwidth=64, buffer_writes=True, buffer_reads=True, rbuffer_trigger="CTRL.GO"),
+])
+def test_buffer_trigger_accepted(kw):
+    """PeakRDL wbuffer_trigger / rbuffer_trigger: a field, a register or an input."""
+    assert _trig_spec(**kw).validate() == []
+
+
+@pytest.mark.parametrize("kw", [
+    dict(wbuffer_trigger="CTRL.GO"),                                  # no buffer_writes
+    dict(buffer_reads=True),                                          # 32 bits without a trigger
+    dict(buffer_writes=True, wbuffer_trigger="CTRL.WIDE"),            # 2 bits
+    dict(buffer_writes=True, wbuffer_trigger="CTRL.SET"),             # W1S
+    dict(buffer_writes=True, wbuffer_trigger="CTRL.CNT"),             # a counter
+    dict(buffer_writes=True, wbuffer_trigger="CTRL.NONE"),            # no such field
+    dict(buffer_writes=True, wbuffer_trigger="DATA"),                 # itself
+    dict(buffer_writes=True, wbuffer_trigger="DATA.D"),               # its own field
+    dict(buffer_writes=True, wbuffer_trigger="NOPE"),                 # no such register
+])
+def test_buffer_trigger_rejected(kw):
+    assert _trig_spec(**kw).validate(), kw
+
+
+def test_buffer_trigger_ports_and_hdlspec_round_trip():
+    from axil_studio.core import hdlspec as HS
+    spec = _trig_spec(buffer_writes=True, wbuffer_trigger="true", buffer_reads=True, rbuffer_trigger="KICK")
+    text = G.gen_verilog(spec)
+    assert "i_data_wbuffer_trigger" in text
+    assert "i_data_rbuffer_trigger" not in text
+    back = HS._ip_spec(HS.ip_hdlspec(spec))
+    r = back.regs[2]
+    assert (r.wbuffer_trigger, r.rbuffer_trigger, r.buffer_writes, r.buffer_reads) == ("true", "KICK", True, True)

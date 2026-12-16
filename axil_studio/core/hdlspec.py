@@ -15,7 +15,8 @@ IP wrapper (<module>.hdlspec.json, "axil-ip-hdlspec"):
     hdl_designer_wrapper    also <module>_pk.v (SLAVE_AXI_REQ/RSP)
     registers[]             name, offset, wr_strobe, rd_strobe, alias (only on an alias register:
                             the primary register's name), regwidth (only on a wide register: 64 or
-                            128), buffer_writes / buffer_reads (only when used),
+                            128), buffer_writes / buffer_reads, wbuffer_trigger / rbuffer_trigger
+                            (true: an input, REG or FIELD / REG.FIELD; only when used),
       fields[]              name, lsb, width, kind (RW RO PULSE W1C CONST W1S W1T W0C RC RS),
                             reset (RW / CONST / W1S / W1T / RS), irq (W1C / W0C / RC), sync (RO);
                             only when used: hwset, hwclr, we (RW / W1S / W1T / RS), swmod, swacc,
@@ -83,6 +84,9 @@ def ip_hdlspec(spec: "G.ModuleSpec"):
         for k in ("buffer_writes", "buffer_reads"):
             if getattr(r, k):
                 regs[-1][k] = True
+        for k in ("wbuffer_trigger", "rbuffer_trigger"):
+            if getattr(r, k):
+                regs[-1][k] = G.swwe_out(getattr(r, k))
     return {"format": IP_FORMAT, "version": FORMAT_VERSION, "module": spec.module,
             "hdl_designer_wrapper": bool(spec.packed), "registers": regs}
 
@@ -165,7 +169,9 @@ def _ip_spec(d):
                               bool(r.get("rd_strobe", False)), fields, alias=str(r.get("alias", "")),
                               regwidth=int(r.get("regwidth", 32)),
                               buffer_writes=bool(r.get("buffer_writes", False)),
-                              buffer_reads=bool(r.get("buffer_reads", False))))
+                              buffer_reads=bool(r.get("buffer_reads", False)),
+                              wbuffer_trigger=G.swwe_in(r.get("wbuffer_trigger")),
+                              rbuffer_trigger=G.swwe_in(r.get("rbuffer_trigger"))))
     return G.ModuleSpec(str(d.get("module", "")), "", regs, bool(d.get("hdl_designer_wrapper", True)), "")
 
 

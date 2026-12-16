@@ -150,6 +150,25 @@ SPECS = {
         R("CTRLA", 0x10, alias="CTRL", fields=[F("MODE", 4, 4, "W1S"), F("EN", 0, 1, "W1C"), F("TOG", 12, 4, "W1T"),
                                                F("SEM", 16, 1, "RW")]),
     ]),
+    # PeakRDL buffer triggers (3.3b batch D): a write buffer committed by an RW field, read buffers
+    # latched by a PULSE field and by a synchronized input field, input triggers on both buffers of a
+    # wide register, both buffers triggered by another register (a write of it commits, a read of it
+    # latches) and a wide register committed by its top word but latched by a field
+    "trig": ModuleSpec("v5_trig", "", [
+        R("CTRL", 0x00, fields=[F("GO", 0, 1, "RW"), F("LATCH", 4, 1, "PULSE"), F("SNAP", 8, 1, "RO", sync=True),
+                                F("MODE", 12, 4, "RW", 6)]),
+        R("CFG", 0x04, buffer_writes=True, wbuffer_trigger="CTRL.GO",
+          fields=[F("A", 0, 16, "RW", 0x1234), F("B", 20, 12, "RW", 0xABC)]),
+        R("CNT", 0x08, buffer_reads=True, rbuffer_trigger="CTRL.LATCH", fields=[F("N", 0, 32, "RO")]),
+        R("TS", 0x10, regwidth=64, buffer_reads=True, rbuffer_trigger="CTRL.SNAP", fields=[F("T", 0, 64, "RO")]),
+        R("PAIR", 0x18, regwidth=64, buffer_writes=True, wbuffer_trigger="true", buffer_reads=True,
+          rbuffer_trigger="true", fields=[F("X", 0, 40, "RW", 0x55), F("Y", 48, 16, "RO")]),
+        R("KICK", 0x20, fields=[F("K", 0, 8, "RW", 1)]),
+        R("DATA", 0x24, buffer_writes=True, wbuffer_trigger="KICK", buffer_reads=True, rbuffer_trigger="KICK",
+          fields=[F("D", 0, 32, "RW", 0xFEED)]),
+        R("MIXD", 0x28, regwidth=64, buffer_writes=True, buffer_reads=True, rbuffer_trigger="CTRL.LATCH",
+          fields=[F("Z", 0, 64, "RW", 3)]),
+    ]),
     # a sparse map with a high offset (REG_AW = 4) and full-width W1C / PULSE registers
     "sparse": ModuleSpec("v5_sparse", "", [
         R("FLAGS", 0x00, fields=[F("FLAGS", 0, 32, "W1C", irq=True)]),
@@ -180,18 +199,57 @@ def _merge(old, data, strb):
                             for k in (3, 2, 1, 0)) + " }"
 
 
-def wide_model(a, r, aw, outs, invariants, model_rd):
+def trigger_model(spec, r, which, aw):
+    """Model expression of the buffer trigger of r ("w" / "r"), from the SystemRDL meaning: an input,
+    a write of another register's top word / a read of its lowest word, or a 1-bit field's value."""
+    t = getattr(r, which + "buffer_trigger")
+    if t == "true":
+        return f"i_{r.name.lower()}_{which}buffer_trigger"
+    tg = spec.trigger_reg(r, t)
+    if tg is not None:
+        return f"(f_wc && f_widx == {aw}'d{tg.index + tg.words - 1})" if which == "w" else \
+            f"(f_rc && f_ridx == {aw}'d{tg.index})"
+    fr, ff = spec.ref_field(r, t)
+    b = G.fbase(fr, ff)
+    return {"RW": f"m_rw_{fr.name.lower()}[{ff.lsb}]", "PULSE": f"m_pu_{fr.name.lower()}[{ff.lsb}]",
+            "RO": f"m_s2_{b}" if ff.sync else f"i_{b}"}[ff.kind]
+
+
+def wide_model(a, r, aw, outs, invariants, model_rd, spec=None):
     """Model of a SystemRDL wide register, kept apart from the generator's form: the value byte by
     byte; buffer_writes: the bytes written to the words below the top one wait with a valid bit each
     and replace the register's bytes when the top word is written; buffer_reads: a read of word 0
-    returns the value and latches the words above it, which then read the latched bytes."""
+    returns the value and latches the words above it, which then read the latched bytes. With a
+    buffer trigger: every byte written waits for the write trigger, the read trigger latches every
+    word."""
     n, N, W = r.name.lower(), r.regwidth, r.words
     m = r.mask_of("RW")
     hit = lambda k: f"(f_wc && f_widx == {aw}'d{r.index + k})"
     byte = lambda x, i: f"{x}[{8 * i + 7}:{8 * i}]"
+    wt = trigger_model(spec, r, "w", aw) if r.buffer_writes and r.wbuffer_trigger else None
+    rt = trigger_model(spec, r, "r", aw) if r.buffer_reads and r.rbuffer_trigger else None
     if m:
         a(f"\treg\t[{N - 1}:0]\tm_wd_{n};")
-    if m and r.buffer_writes:
+    if m and wt:
+        nb = 4 * W
+        a(f"\treg\t[{N - 1}:0]\tm_wp_{n};\t// bytes waiting for the trigger")
+        a(f"\treg\t[{nb - 1}:0]\tm_wv_{n};\t// which of them were written")
+        a("\talways @(posedge S_AXI_ACLK)")
+        a(f"\tif (!S_AXI_ARESETN) begin m_wp_{n} <= 0; m_wv_{n} <= 0; end")
+        a("\telse begin")
+        a(f"\t\tif ({wt}) m_wv_{n} <= 0;")
+        for k in range(W):
+            for j in range(4):
+                i = 4 * k + j
+                a(f"\t\tif ({hit(k)} && f_wstrb[{j}]) begin {byte('m_wp_' + n, i)} <= {byte('f_wdata', j)};"
+                  f" m_wv_{n}[{i}] <= 1'b1; end")
+        a("\tend")
+        new = [f"(m_wv_{n}[{i}] ? {byte('m_wp_' + n, i)} : {byte('m_wd_' + n, i)})" for i in range(nb - 1, -1, -1)]
+        a("\talways @(posedge S_AXI_ACLK)")
+        a(f"\tif (!S_AXI_ARESETN) m_wd_{n} <= {N}'h{r.reset_value & m:X};")
+        a(f"\telse if ({wt}) m_wd_{n} <= {{ " + ", ".join(new) + f" }} & {N}'h{m:X};")
+        invariants += [f"m_wp_{n} == wb_{n}", f"m_wv_{n} == wbe_{n}"]
+    elif m and r.buffer_writes:
         nb = 4 * (W - 1)
         a(f"\treg\t[{N - 33}:0]\tm_wp_{n};\t// bytes waiting for the commit")
         a(f"\treg\t[{nb - 1}:0]\tm_wv_{n};\t// which of them were written")
@@ -233,6 +291,15 @@ def wide_model(a, r, aw, outs, invariants, model_rd):
             outs.append((f"o_{b}", e))
         parts.append(f"({{ {N - f.width}'h0, {e} }} << {f.lsb})" if f.width < N else e)
     a(f"\twire\t[{N - 1}:0]\tm_live_{n} = " + " | ".join(parts) + ";")
+    if rt:
+        a(f"\treg\t[{N - 1}:0]\tm_rb_{n};")
+        a("\talways @(posedge S_AXI_ACLK)")
+        a(f"\tif (!S_AXI_ARESETN) m_rb_{n} <= 0;")
+        a(f"\telse if ({rt}) m_rb_{n} <= m_live_{n};")
+        invariants.append(f"m_rb_{n} == rb_{n}")
+        for k in range(W):
+            model_rd[(r.name, k)] = f"m_rb_{n}[{32 * k + 31}:{32 * k}]"
+        return
     if r.buffer_reads:
         a(f"\treg\t[{N - 1}:32]\tm_rb_{n};")
         a("\talways @(posedge S_AXI_ACLK)")
@@ -405,11 +472,12 @@ def harness(spec: ModuleSpec):
                 a(f"\treg\t[{f.width-1}:0]\tm_e_{b};")
                 a(f"\talways @(posedge S_AXI_ACLK) if (!S_AXI_ARESETN) m_e_{b} <= 0; else m_e_{b} <= i_{b};")
                 invariants.append(f"m_e_{b} == e_{b}")
-    for r in regs:                     # wide registers (regwidth > 32): byte by byte, word by word
-        if r.words > 1:
+    triggered = [r for r in regs if r.wordwise and (r.wbuffer_trigger or r.rbuffer_trigger)]
+    for r in regs:                     # wide / buffered registers: byte by byte, word by word
+        if r.wordwise and r not in triggered:
             wide_model(a, r, aw, outs, invariants, model_rd)
     for r in regs:
-        if r.alias or r.words > 1:
+        if r.alias or r.wordwise:
             continue
         n = r.name.lower()
         hit = hits(r)
@@ -601,6 +669,8 @@ def harness(spec: ModuleSpec):
                     outs.append((f"o_{n}_{k}", f"m_{k}_{n}"))
     if irq:
         outs.append(("o_irq", " | ".join(irq)))
+    for r in triggered:                # after the models of the fields their triggers name
+        wide_model(a, r, aw, outs, invariants, model_rd, spec)
     a("")
     a("\t// expected read data, taken at the read commit")
     a("\treg\t[31:0]\tm_rdata;")
@@ -609,7 +679,7 @@ def harness(spec: ModuleSpec):
     a(f"\t\tcase (f_ridx)")
     for r in regs:
         for k in range(r.words):
-            a(f"\t\t{aw}'d{r.index + k}:\tm_rdata <= {model_rd[(r.name, k)] if r.words > 1 else model_rd[r.name]};")
+            a(f"\t\t{aw}'d{r.index + k}:\tm_rdata <= {model_rd[(r.name, k)] if r.wordwise else model_rd[r.name]};")
     a("\t\tdefault:\tm_rdata <= 32'h0;")
     a("\t\tendcase")
     a("")

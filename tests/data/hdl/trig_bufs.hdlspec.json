@@ -1,0 +1,209 @@
+{
+  "format": "axil-ip-hdlspec",
+  "version": 1,
+  "module": "trig_bufs",
+  "hdl_designer_wrapper": true,
+  "registers": [
+    {
+      "name": "CTRL",
+      "offset": "0x00",
+      "wr_strobe": false,
+      "rd_strobe": false,
+      "fields": [
+        {
+          "name": "GO",
+          "lsb": 0,
+          "width": 1,
+          "kind": "RW",
+          "reset": "0x0",
+          "irq": false,
+          "sync": false
+        },
+        {
+          "name": "LATCH",
+          "lsb": 4,
+          "width": 1,
+          "kind": "PULSE",
+          "reset": "0x0",
+          "irq": false,
+          "sync": false
+        },
+        {
+          "name": "SNAP",
+          "lsb": 8,
+          "width": 1,
+          "kind": "RO",
+          "reset": "0x0",
+          "irq": false,
+          "sync": true
+        },
+        {
+          "name": "MODE",
+          "lsb": 12,
+          "width": 4,
+          "kind": "RW",
+          "reset": "0x6",
+          "irq": false,
+          "sync": false
+        }
+      ]
+    },
+    {
+      "name": "CFG",
+      "offset": "0x04",
+      "wr_strobe": false,
+      "rd_strobe": false,
+      "fields": [
+        {
+          "name": "A",
+          "lsb": 0,
+          "width": 16,
+          "kind": "RW",
+          "reset": "0x1234",
+          "irq": false,
+          "sync": false
+        },
+        {
+          "name": "B",
+          "lsb": 20,
+          "width": 12,
+          "kind": "RW",
+          "reset": "0xABC",
+          "irq": false,
+          "sync": false
+        }
+      ],
+      "buffer_writes": true,
+      "wbuffer_trigger": "CTRL.GO"
+    },
+    {
+      "name": "CNT",
+      "offset": "0x08",
+      "wr_strobe": false,
+      "rd_strobe": false,
+      "fields": [
+        {
+          "name": "N",
+          "lsb": 0,
+          "width": 32,
+          "kind": "RO",
+          "reset": "0x0",
+          "irq": false,
+          "sync": false
+        }
+      ],
+      "buffer_reads": true,
+      "rbuffer_trigger": "CTRL.LATCH"
+    },
+    {
+      "name": "TS",
+      "offset": "0x10",
+      "wr_strobe": false,
+      "rd_strobe": false,
+      "fields": [
+        {
+          "name": "T",
+          "lsb": 0,
+          "width": 64,
+          "kind": "RO",
+          "reset": "0x0",
+          "irq": false,
+          "sync": false
+        }
+      ],
+      "regwidth": 64,
+      "buffer_reads": true,
+      "rbuffer_trigger": "CTRL.SNAP"
+    },
+    {
+      "name": "PAIR",
+      "offset": "0x18",
+      "wr_strobe": false,
+      "rd_strobe": false,
+      "fields": [
+        {
+          "name": "X",
+          "lsb": 0,
+          "width": 40,
+          "kind": "RW",
+          "reset": "0x55",
+          "irq": false,
+          "sync": false
+        },
+        {
+          "name": "Y",
+          "lsb": 48,
+          "width": 16,
+          "kind": "RO",
+          "reset": "0x0",
+          "irq": false,
+          "sync": false
+        }
+      ],
+      "regwidth": 64,
+      "buffer_writes": true,
+      "buffer_reads": true,
+      "wbuffer_trigger": true,
+      "rbuffer_trigger": true
+    },
+    {
+      "name": "KICK",
+      "offset": "0x20",
+      "wr_strobe": false,
+      "rd_strobe": false,
+      "fields": [
+        {
+          "name": "K",
+          "lsb": 0,
+          "width": 8,
+          "kind": "RW",
+          "reset": "0x1",
+          "irq": false,
+          "sync": false
+        }
+      ]
+    },
+    {
+      "name": "DATA",
+      "offset": "0x24",
+      "wr_strobe": false,
+      "rd_strobe": false,
+      "fields": [
+        {
+          "name": "D",
+          "lsb": 0,
+          "width": 32,
+          "kind": "RW",
+          "reset": "0xFEED",
+          "irq": false,
+          "sync": false
+        }
+      ],
+      "buffer_writes": true,
+      "buffer_reads": true,
+      "wbuffer_trigger": "KICK",
+      "rbuffer_trigger": "KICK"
+    },
+    {
+      "name": "MIXD",
+      "offset": "0x28",
+      "wr_strobe": false,
+      "rd_strobe": false,
+      "fields": [
+        {
+          "name": "Z",
+          "lsb": 0,
+          "width": 64,
+          "kind": "RW",
+          "reset": "0x3",
+          "irq": false,
+          "sync": false
+        }
+      ],
+      "regwidth": 64,
+      "buffer_writes": true,
+      "buffer_reads": true,
+      "rbuffer_trigger": "CTRL.LATCH"
+    }
+  ]
+}
