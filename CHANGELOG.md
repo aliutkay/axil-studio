@@ -11,6 +11,16 @@ Geliştirme aşamaları: **early-alpha → alpha → beta → release**. AXIL St
 - Her sürüm için bu dosyaya bir bölüm eklenir ve `early-alpha-<hub sürümü>` etiketi atılır.
 - early-alpha boyunca eski dosya biçimleriyle geriye dönük uyumluluk yoktur; alpha'dan itibaren sağlanır.
 
+## (sürüm değişmedi) — VHDL-93 kodlama kuralları
+
+- Yeni `docs/VHDL_CODING_RULES.md` (doğrudan İngilizce): `docs/ROADMAP_VHDL.md` 2. bölümdeki tüm
+  VHDL-93 kodlama kuralları (`Language`, `Reset`, `Initial values`, `What is reset`, `Generics`, `Names`,
+  `Attributes`, `Formal code`). Her kural `docs/RESET_STANDARD.md` (RST-xx) ve
+  `docs/AXI_VERIFICATION_STANDARD.md` (AXV-xx) kimliklerine bağlandı; yalnızca VHDL-93 ve ASCII kod
+  örnekleri ile `docs/reset_templates/reset_bridge.vhd` öznitelikleri yer aldı.
+- `docs/ROADMAP_VHDL.md` 7. bölüm durum tablosu güncellendi: adım `0.1` durumu `written, awaiting owner review`
+  yapıldı; `0.2 – 0.5` satırı `not started` olarak korundu.
+
 ## early-alpha 0.1.101 — VHDL ve yeni reset mimarisi yol haritası
 
 - Yeni `docs/ROADMAP_VHDL.md`: IP'lerin yeni reset mimarisine ve Verilog'tan VHDL-93'e geçişi, generic'lerin
