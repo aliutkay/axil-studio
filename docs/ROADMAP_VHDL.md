@@ -108,7 +108,8 @@ passes them through, and the generator writes a `generic map` instead of editing
    comes from the bridge of its clock domain, which belongs to the system level (RST-02). An IP that has a
    second clock domain inside carries a bridge for that domain only.
 5. **Generators compute generic values; they do not write logic.** The only exceptions stay as today:
-   the register-map slave (`axilgen`) and the interconnect (`xbargen`) are generated code.
+   the register-map slave (`axilgen`) and the interconnect (`xbargen`) are generated code. With D9 the
+   register-map slave becomes the bus side of every IP (principle 8).
 6. **Verification is phased (owner decision, 2026-12-16).** Each block first gets working code that is
    largely tested and verified (V1 / V2 / V3 / V4 / V7, simulation), so the flow moves forward quickly.
    Where a full proof does not finish in reasonable time, a bounded proof is accepted for now and marked
@@ -120,6 +121,16 @@ passes them through, and the generator writes a `generic map` instead of editing
    interface (`ips/<id>/interface/`, see `interfaces/README.md`) that drives the IP through the Debug
    Bridge and checks it on the board, like the UART interface (line settings, terminal, hardware
    validation). An IP without one gets it before its export-and-board step.
+8. **The bus side of an IP is generated (owner decision D9, 2026-12-16).** An IP is delivered as a
+   *core* with plain register ports (control outputs, status inputs, write / read strobes); AXIL Studio
+   generates its AXI4-Lite register wrapper from the IP's register map with `axilgen`. The AXI protocol
+   is then implemented and verified (V5) in one place instead of in every IP; the register map is the
+   single source of the wrapper, the C header, the documents, the Debug Bridge view and the IP's board
+   test tool; another bus (APB, Wishbone, AXI4) later means another wrapper generator, not new IPs.
+   The core keeps the IP's behaviour; the wrapper may differ in handshake timing, so the
+   core + wrapper pair is proven equal to the IP's previous AXI top at the transaction level (every
+   read returns the same data, every write has the same effect), not clock by clock. Rolled out IP by
+   IP after the pilot (step 3.3b); new IPs are written this way from the start.
 
 ---
 
@@ -259,6 +270,25 @@ is generated code, so there is no 1:1 step). Per field type (RW, RO, constant, p
 strobes) a template test, a V5 run and the AXV-24 checks. *Done when* the golden files under
 `tests/golden/` are replaced by VHDL ones and V5 passes for a register map that has every field type.
 
+**3.3b Generated bus side for IP cores (D9, principle 8), pilot GPIO.** After 3.3 (the wrapper is
+VHDL) and 2.2 (the GPIO VHDL is in the reset style):
+- `axilgen` gets what the IP cores need and the register slave lacks today, each with a template test
+  and V5: wait states / back-pressure from the core (a read or write the core answers later),
+  a memory window kind (a range of addresses mapped to a RAM port with read latency; needed by
+  `cmd_seq` and the hexbus memories), a snapshot for values wider than 32 bits (all words of a 64-bit
+  counter read consistently), read-to-clear bits, and an overflow flag for a write strobe into a full
+  FIFO. Only what a planned IP uses.
+- GPIO pilot: `ips/axilgpio` split into a core (outputs with load / set / clear / toggle, inputs with
+  change detection and interrupt) and its register map; the generated wrapper + core is proven equal to
+  today's `axilgpio` at the transaction level (a new hdlproof check: same read data and same output
+  pins after every AXI transaction, any handshake timing), V5 on the wrapper, V4 / V7 / V8 as usual.
+  The GPIO board test tool (2.5b) reads the same register map.
+- The IP package format (`axil-ip.json`, the regspec) records that the IP is a core with a generated
+  bus side; HDL export emits wrapper + core.
+*Done when* the GPIO pilot passes and the owner approves rolling D9 out. Then UART (its RXREG / TXREG
+read and write side effects, the pre-read pipeline), `cmd_seq` and the hexbus blocks follow, one step
+each, before their export-and-board steps.
+
 **3.4 `cmd_seq`.** 1:1 VHDL with V1 / V2, reset refactor with V3, `cmdseq.py` emits VHDL. Its existing
 formal and simulation benches (`hdl/cmd_seq/formal`, `hdl/cmd_seq/verif`) are ported or rerun against
 the VHDL.
@@ -295,6 +325,7 @@ the generic editor records. Do this after Phase 1, when the generic editor exist
 | D6 | V3 for blocks whose induction does not converge (`ufifo`) | **Decided: bounded proof for now** (principle 6); an unbounded method (register correspondence, invariants) is a later stage. |
 | D7 | Board tests | **Decided:** the owner runs them; every IP ships a board test tool (principle 7). |
 | D8 | V8 without Quartus | **Decided:** Libero reports for every finished block now; Quartus when it is installed. |
+| D9 | Where does the AXI register logic of an IP live? | **Decided:** in a wrapper AXIL Studio generates from the IP's register map (`axilgen`); the IP is a core with plain register ports (principle 8, step 3.3b, pilot GPIO). |
 
 ---
 

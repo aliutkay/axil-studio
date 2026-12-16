@@ -18,6 +18,16 @@ Geliştirme aşamaları: **early-alpha → alpha → beta → release**. AXIL St
 
 
 
+## (sürüm değişmedi) — Yol haritası: IP'lerin bus tarafı Studio tarafından üretilir (D9)
+
+- `docs/ROADMAP_VHDL.md`: sahip kararı D9 ve ilke 8. IP'ler sade register portlu bir *çekirdek* olarak
+  gelir; AXI4-Lite register sarmalayıcısını AXIL Studio IP'nin register haritasından `axilgen` ile
+  üretir. AXI protokolü tek yerde uygulanıp doğrulanır (V5); register haritası sarmalayıcının, C
+  header'ın, belgelerin, Debug Bridge görünümünün ve kart test aracının tek kaynağı olur. Çekirdek +
+  sarmalayıcı, IP'nin önceki AXI üst modülüne işlem düzeyinde eşit kanıtlanır. Yeni adım 3.3b:
+  `axilgen` eksikleri (bekleme, bellek penceresi, 64 bit anlık kopya, okuyunca temizlenen bit, dolu
+  FIFO'ya yazma bayrağı) ve GPIO pilotu; ardından UART, `cmd_seq`, hexbus.
+
 ## (sürüm değişmedi) — Biten VHDL blokları için Libero V8 sentez raporları
 
 - `scripts/libero_report.py`: PolarFire (`MPF100T FCG484 STD`) için Libero SoC 2026.1 / Synplify Pro `Y-2026.03M` toplu sentez ve `.srr` kaynak ayrıştırma aracı eklendi; generic/parametreler `SYNPLIFY_OPTIONS` (`set_option -hdl_param -set`) ve `project_settings -vhdl_mode {VHDL_93}` ile uygulanıp sentez günlüklerinden doğrulanıyor.
