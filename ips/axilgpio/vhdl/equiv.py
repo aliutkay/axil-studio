@@ -5,7 +5,8 @@
     python3 ips/axilgpio/vhdl/equiv.py --sweep ips/axilgpio/vhdl/sweep.log [--resume] [--jobs N]
 
 Thin wrapper over `scripts/hdlproof.py` (V1 equivalence). The skid buffer is the one already
-proven for the uart IP (ips/uart/vhdl/skidbuffer.vhd, hdl/v2005/common/skidbuffer.v).
+proven for the uart IP: its 1:1 translation ips/uart/vhdl/ref/skidbuffer.vhd (synchronous reset,
+like this 1:1 GPIO; the GPIO moves to the reset-refactored skid buffer in roadmap step 2.2).
 Needs Yosys with the GHDL plugin (`yosys -m ghdl`). Exit code 0 = every proof passed.
 """
 import os
@@ -23,7 +24,7 @@ import hdlproof  # noqa: E402
 from hdlproof import B, N, U  # noqa: E402
 
 VERILOG = [os.path.join(IP, "hdl", "axilgpio.v"), os.path.join(ROOT, "hdl", "v2005", "common", "skidbuffer.v")]
-VHDL = [os.path.join(ROOT, "ips", "uart", "vhdl", "skidbuffer.vhd"), os.path.join(HERE, "axilgpio.vhd")]
+VHDL = [os.path.join(ROOT, "ips", "uart", "vhdl", "ref", "skidbuffer.vhd"), os.path.join(HERE, "axilgpio.vhd")]
 
 # DEFAULT_OUTPUT is [NOUT-1:0] in Verilog and a 32-bit vector in VHDL (VHDL-93 generics cannot
 # depend on other generics); only the low NOUT bits are used, so the values below fit NOUT.

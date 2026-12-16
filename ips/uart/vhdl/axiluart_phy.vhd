@@ -1,8 +1,15 @@
 --------------------------------------------------------------------------------
 -- Entity      : axiluart_phy
 -- Standard    : VHDL-93
--- Translated  : from ips/uart/hdl/axiluart_phy.v (same behaviour cycle by cycle,
---               proven equivalent with Yosys + GHDL, see tests/test_uart_vhdl.py)
+-- Translated  : from ips/uart/hdl/axiluart_phy.v. The 1:1 translation (proven
+--               equal to the Verilog, tests/test_uart_vhdl.py) is ref/axiluart_phy.vhd.
+-- Reset       : docs/RESET_STANDARD.md (roadmap step 1.2), checked equal to ref/
+--               after reset (bounded V3, vhdl/reset_v3.py). S_AXI_ARESETN comes
+--               from a reset bridge (RST-01) and is the asynchronous reset of the
+--               bus split and the rst_n of the line adapter; axiluart_v2 takes it
+--               directly (see there for the one intended difference, the
+--               transmitter). The PHY read data is not reset (RST-11). No initial
+--               values (RST-07).
 -- Description : AXI4-Lite UART with configurable line interface.
 --               0x00-0x0C : ZipCPU axiluart (SETUP, FIFO, RXREG, TXREG)
 --               0x10      : PHY_CTRL    (see uart_phy_adapter.vhd)
@@ -72,8 +79,6 @@ end entity axiluart_phy;
 
 architecture rtl of axiluart_phy is
 
-    signal i_reset : std_logic;
-
     -- UART core AXI side
     signal u_awvalid, u_awready, u_wvalid, u_wready, u_bvalid, u_bready : std_logic;
     signal u_arvalid, u_arready, u_rvalid, u_rready                     : std_logic;
@@ -81,20 +86,20 @@ architecture rtl of axiluart_phy is
     signal u_rdata          : std_logic_vector(31 downto 0);
 
     -- Write channel
-    signal w_busy    : std_logic := '0';
-    signal w_sel_phy : std_logic := '0';
-    signal p_bvalid  : std_logic := '0';
-    signal aw_done   : std_logic := '0';
-    signal w_done    : std_logic := '0';
+    signal w_busy    : std_logic;
+    signal w_sel_phy : std_logic;
+    signal p_bvalid  : std_logic;
+    signal aw_done   : std_logic;
+    signal w_done    : std_logic;
     signal w_route_uart, w_route_phy, p_wr : std_logic;
     signal bvalid    : std_logic;          -- S_AXI_BVALID, read back below
 
     -- Read channel
-    signal r_busy    : std_logic := '0';
-    signal r_sel_phy : std_logic := '0';
-    signal p_rvalid  : std_logic := '0';
-    signal ar_done   : std_logic := '0';
-    signal p_rdata   : std_logic_vector(31 downto 0) := (others => '0');
+    signal r_busy    : std_logic;
+    signal r_sel_phy : std_logic;
+    signal p_rvalid  : std_logic;
+    signal ar_done   : std_logic;
+    signal p_rdata   : std_logic_vector(31 downto 0);
     signal r_route_uart, r_route_phy, p_rd : std_logic;
     signal rvalid    : std_logic;          -- S_AXI_RVALID, read back below
 
@@ -106,8 +111,6 @@ architecture rtl of axiluart_phy is
     signal cts_n : std_logic;
 
 begin
-
-    i_reset <= not S_AXI_ARESETN;
 
     -- -------------------------------------------------------------------------
     -- AXI4-Lite split: address bit 4 selects UART core (0) or PHY registers (1)
@@ -122,34 +125,33 @@ begin
     u_awvalid <= w_route_uart and not aw_done and S_AXI_AWVALID;
     u_wvalid  <= w_route_uart and not w_done  and S_AXI_WVALID;
 
-    write_channel : process (S_AXI_ACLK)
+    write_channel : process (S_AXI_ACLK, S_AXI_ARESETN)
     begin
-        if rising_edge(S_AXI_ACLK) then
-            if i_reset = '1' then
-                w_busy   <= '0';
+        if S_AXI_ARESETN = '0' then
+            w_busy    <= '0';
+            w_sel_phy <= '0';
+            p_bvalid  <= '0';
+            aw_done   <= '0';
+            w_done    <= '0';
+        elsif rising_edge(S_AXI_ACLK) then
+            if w_busy = '0' and S_AXI_AWVALID = '1' then
+                w_busy    <= '1';
+                w_sel_phy <= S_AXI_AWADDR(4);
+            end if;
+            if u_awvalid = '1' and u_awready = '1' then
+                aw_done <= '1';
+            end if;
+            if u_wvalid = '1' and u_wready = '1' then
+                w_done <= '1';
+            end if;
+            if p_wr = '1' then
+                p_bvalid <= '1';
+            end if;
+            if bvalid = '1' and S_AXI_BREADY = '1' then
                 p_bvalid <= '0';
+                w_busy   <= '0';
                 aw_done  <= '0';
                 w_done   <= '0';
-            else
-                if w_busy = '0' and S_AXI_AWVALID = '1' then
-                    w_busy    <= '1';
-                    w_sel_phy <= S_AXI_AWADDR(4);
-                end if;
-                if u_awvalid = '1' and u_awready = '1' then
-                    aw_done <= '1';
-                end if;
-                if u_wvalid = '1' and u_wready = '1' then
-                    w_done <= '1';
-                end if;
-                if p_wr = '1' then
-                    p_bvalid <= '1';
-                end if;
-                if bvalid = '1' and S_AXI_BREADY = '1' then
-                    p_bvalid <= '0';
-                    w_busy   <= '0';
-                    aw_done  <= '0';
-                    w_done   <= '0';
-                end if;
             end if;
         end if;
     end process;
@@ -167,35 +169,44 @@ begin
 
     u_arvalid <= r_route_uart and not ar_done and S_AXI_ARVALID;
 
-    read_channel : process (S_AXI_ACLK)
+    read_channel : process (S_AXI_ACLK, S_AXI_ARESETN)
+    begin
+        if S_AXI_ARESETN = '0' then
+            r_busy    <= '0';
+            r_sel_phy <= '0';
+            p_rvalid  <= '0';
+            ar_done   <= '0';
+        elsif rising_edge(S_AXI_ACLK) then
+            if r_busy = '0' and S_AXI_ARVALID = '1' then
+                r_busy    <= '1';
+                r_sel_phy <= S_AXI_ARADDR(4);
+            end if;
+            if u_arvalid = '1' and u_arready = '1' then
+                ar_done <= '1';
+            end if;
+            if p_rd = '1' then
+                p_rvalid <= '1';
+            end if;
+            if rvalid = '1' and S_AXI_RREADY = '1' then
+                p_rvalid <= '0';
+                r_busy   <= '0';
+                ar_done  <= '0';
+            end if;
+        end if;
+    end process;
+
+    -- PHY read data: datapath, read only while S_AXI_RVALID is high, so not
+    -- reset (RST-11) and in its own clock-only process (RST-12).
+    read_data : process (S_AXI_ACLK)
     begin
         if rising_edge(S_AXI_ACLK) then
-            if i_reset = '1' then
-                r_busy   <= '0';
-                p_rvalid <= '0';
-                ar_done  <= '0';
-            else
-                if r_busy = '0' and S_AXI_ARVALID = '1' then
-                    r_busy    <= '1';
-                    r_sel_phy <= S_AXI_ARADDR(4);
-                end if;
-                if u_arvalid = '1' and u_arready = '1' then
-                    ar_done <= '1';
-                end if;
-                if p_rd = '1' then
-                    p_rvalid <= '1';
-                    case S_AXI_ARADDR(3 downto 2) is
-                        when "00"   => p_rdata <= phy_ctrl;
-                        when "01"   => p_rdata <= phy_timing;
-                        when "10"   => p_rdata <= phy_status;
-                        when others => p_rdata <= (others => '0');
-                    end case;
-                end if;
-                if rvalid = '1' and S_AXI_RREADY = '1' then
-                    p_rvalid <= '0';
-                    r_busy   <= '0';
-                    ar_done  <= '0';
-                end if;
+            if p_rd = '1' then
+                case S_AXI_ARADDR(3 downto 2) is
+                    when "00"   => p_rdata <= phy_ctrl;
+                    when "01"   => p_rdata <= phy_timing;
+                    when "10"   => p_rdata <= phy_status;
+                    when others => p_rdata <= (others => '0');
+                end case;
             end if;
         end if;
     end process;
@@ -274,7 +285,7 @@ begin
         )
         port map (
             i_clk            => S_AXI_ACLK,
-            i_reset          => i_reset,
+            rst_n            => S_AXI_ARESETN,
             i_ctrl_wr        => phy_ctrl_wr,
             i_timing_wr      => phy_timing_wr,
             i_status_wr      => phy_status_wr,

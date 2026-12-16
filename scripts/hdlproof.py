@@ -375,23 +375,52 @@ def check_v1(
         return res
 
 
-def _build_v3_wrapper(ports, clk_port, rst_port, reset_active):
+def _build_v3_wrapper(ports, clk_port, rst_port, reset_active, qualify=None):
     """Build Verilog wrapper around `miter_core` enforcing post-reset comparison rules."""
     in_ports = [(name, len(info["bits"])) for name, info in ports.items() if info["direction"] == "input"]
+    out_ports = [(name, len(info["bits"])) for name, info in ports.items() if info["direction"] == "output"]
+    ports_lower = {name.lower(): name for name, _ in out_ports}
     decls = []
     conns = []
+    wires = []
     for name, width in in_ports:
         wspec = f"[{width - 1}:0] " if width > 1 else ""
         decls.append(f"  input {wspec}in_{name}")
         conns.append(f"    .in_{name}(in_{name})")
-    conns.append("    .trigger(trigger)")
+
+    if qualify:
+        qual = {k.lower(): v.lower() for k, v in qualify.items()}
+        qual_sigs = []
+        seen_q = set()
+        for v in qual.values():
+            qname = ports_lower[v]
+            if qname not in seen_q:
+                seen_q.add(qname)
+                qual_sigs.append(qname)
+        terms = []
+        for name, _ in out_ports:
+            wires.append(f"  wire cmp_{name};")
+            conns.append(f"    .cmp_{name}(cmp_{name})")
+            if name.lower() in qual:
+                qname = ports_lower[qual[name.lower()]]
+                terms.append(f"(~cmp_{name} & gold_{qname})")
+            else:
+                terms.append(f"(~cmp_{name})")
+        for qname in qual_sigs:
+            wires.append(f"  wire gold_{qname};")
+            conns.append(f"    .gold_{qname}(gold_{qname})")
+        trig_expr = " | ".join(terms) if terms else "1'b0"
+        wires.append(f"  wire trigger = {trig_expr};")
+    else:
+        wires.append("  wire trigger;")
+        conns.append("    .trigger(trigger)")
 
     rst_released = f"in_{rst_port}" if reset_active == 0 else f"~in_{rst_port}"
     return (
         "module v3_top(\n"
         + ",\n".join(decls)
         + "\n);\n"
-        + "  wire trigger;\n"
+        + "\n".join(wires) + "\n"
         + "  miter_core u_miter (\n"
         + ",\n".join(conns)
         + "\n  );\n"
@@ -399,10 +428,87 @@ def _build_v3_wrapper(ports, clk_port, rst_port, reset_active):
         + "  reg prev_rst_released = 1'b0;\n"
         + f"  always @(posedge in_{clk_port})\n"
         + "    prev_rst_released <= rst_released;\n"
+        + _V3_MIN_PULSE.format(clk=clk_port)
         + "  wire cmp_en = rst_released & prev_rst_released;\n"
         + "  always @* begin\n"
         + "    if (cmp_en)\n"
         + "      assert (!trigger);\n"
+        + "  end\n"
+        + "endmodule\n"
+    )
+
+
+# A hard reset reaches an IP through a reset bridge of at least two flip-flops (RESET_STANDARD
+# RST-03), so every reset pulse the IP sees lasts two clocks or more. V3 assumes exactly that: a
+# reset that re-asserts later in the trace is held for at least two clocks, never one.
+# Optional extra input of an adjusted gold (test code only, never the 1:1 file): driven with the
+# gate's hard reset alone, so a gold adjustment can model "a register that the original only
+# initialises gets that value as its asynchronous reset value" in a module that also has a soft
+# reset the register must not see.
+V3_GOLD_HARD_RESET = "v3_hard_reset"
+
+_V3_MIN_PULSE = (
+    "  reg prev2_rst_released = 1'b0;\n"
+    "  always @(posedge in_{clk})\n"
+    "    prev2_rst_released <= prev_rst_released;\n"
+    "  always @* assume (!(rst_released & ~prev_rst_released & prev2_rst_released));\n"
+)
+
+
+def _build_v3_split_wrapper(gold_ports, gate_ports, clk_port, gate_rst, gold_rst, qualify=None,
+                            gate_soft=None, undef_equal=False):
+    """Wrapper for a gate with an extra asynchronous active-low reset input `gate_rst`.
+
+    The gold has only its synchronous active-high reset `gold_rst`. In the gate the soft reset
+    is the input `gate_soft` (the same port renamed, or `gold_rst` itself), or there is none
+    (`gate_soft` None). The gold sees `gate_soft | ~gate_rst` (or `~gate_rst`), so both start
+    and stop resetting together. Outputs are compared on every clock where `gate_rst` was high
+    on the current and the previous clock.
+    """
+    gp = {n.lower(): (n, info) for n, info in gold_ports.items()}
+    hp = {n.lower(): (n, info) for n, info in gate_ports.items()}
+    rst = gate_rst.lower()
+    soft = gate_soft.lower() if gate_soft else None
+    decls, gconn, hconn, outs = [], [], [], []
+    for key, (name, info) in hp.items():
+        w = len(info["bits"])
+        wspec = f"[{w - 1}:0] " if w > 1 else ""
+        if info["direction"] == "input":
+            decls.append(f"  input {wspec}in_{key}")
+            hconn.append(f"    .{name}(in_{key})")
+            if key == soft:
+                gconn.append(f"    .{gp[gold_rst.lower()][0]}(in_{key} | ~in_{rst})")
+            elif key in gp:
+                gconn.append(f"    .{gp[key][0]}(in_{key})")
+        else:
+            outs.append((key, wspec))
+            hconn.append(f"    .{name}(h_{key})")
+            gconn.append(f"    .{gp[key][0]}(g_{key})")
+    if soft is None:
+        gconn.append(f"    .{gp[gold_rst.lower()][0]}(~in_{rst})")
+    if V3_GOLD_HARD_RESET in gp:
+        gconn.append(f"    .{gp[V3_GOLD_HARD_RESET][0]}(~in_{rst})")
+    wires = "".join(f"  wire {ws}g_{k};\n  wire {ws}h_{k};\n" for k, ws in outs)
+    qual = {k.lower(): v.lower() for k, v in (qualify or {}).items()}
+    # `!=` (default) also fails on a bit that is undefined on either side: the strict check.
+    # `undef_equal` uses `!==`: a bit undefined in both designs (an unreset datapath register the
+    # 1:1 code does not reset or initialise either) is not a difference; undefined against defined
+    # still is. It makes induction much harder, so it is meant for bounded proofs.
+    ne = "!==" if undef_equal else "!="
+    differ = " | ".join(f"((g_{k} {ne} h_{k}) & g_{qual[k]})" if k in qual else f"(g_{k} {ne} h_{k})"
+                        for k, _ in outs) or "1'b0"
+    return (
+        "module v3_top(\n" + ",\n".join(decls) + "\n);\n" + wires
+        + "  gold u_gold (\n" + ",\n".join(gconn) + "\n  );\n"
+        + "  gate u_gate (\n" + ",\n".join(hconn) + "\n  );\n"
+        + f"  wire rst_released = in_{gate_rst.lower()};\n"
+        + "  reg prev_rst_released = 1'b0;\n"
+        + f"  always @(posedge in_{clk_port.lower()})\n"
+        + "    prev_rst_released <= rst_released;\n"
+        + _V3_MIN_PULSE.format(clk=clk_port.lower())
+        + "  wire cmp_en = rst_released & prev_rst_released;\n"
+        + "  always @* begin\n"
+        + f"    if (cmp_en)\n      assert (!({differ}));\n"
         + "  end\n"
         + "endmodule\n"
     )
@@ -422,6 +528,12 @@ def check_v3(
     tries=4,
     maxsteps=None,
     timeout=None,
+    gold_reset=None,
+    qualify=None,
+    gate_soft_reset="",
+    baseonly=False,
+    initial_reset_only=False,
+    undef_equal=False,
 ):
     """V3: Prove reset-refactor equivalence between 1:1 VHDL gold and async-reset VHDL gate.
 
@@ -429,12 +541,37 @@ def check_v3(
     starts from an arbitrary/undef state. Reset is held active for `reset_clocks` (>= 2) at
     the beginning and may re-assert at any time later in both designs. Outputs are compared
     on every clock where reset is released at both the current and the previous clock.
+
+    `gold_reset` (sub-modules): the gate has an extra asynchronous active-low reset input
+    `reset` that the gold lacks, and keeps the gold's synchronous active-high reset input
+    `gold_reset` as a soft reset. The gold's `gold_reset` is driven with `gold_reset | ~reset`;
+    every other port must match. `reset_active` is then always 0.
+    `gate_soft_reset`: the gate's name for that soft reset when it was renamed, or None when the
+    gate has no soft reset (the gold's `gold_reset` is then driven with `~reset` only). The
+    default "" means the gate keeps the gold's name.
+
+    `qualify`: {data_output: valid_output}. The data output is compared only while the gold's
+    1-bit valid output is high (data from unreset datapath registers means nothing while not
+    valid); the valid output itself is always compared.
+    `baseonly`: when True, run bounded base-case verification up to `maxsteps` instead of full
+    temporal induction (`-tempinduct-baseonly`). Requires `maxsteps`.
+    `initial_reset_only`: when True, hold hard reset released after the initial `reset_clocks`
+    pulse across the `maxsteps` window (soft resets remain unconstrained). Requires `maxsteps`.
+    `undef_equal` (sub-modules): a data bit undefined in both designs is not a difference (see
+    `_build_v3_split_wrapper`); for bounded proofs.
+
+    A hard reset that re-asserts later lasts at least two clocks (assumed, RST-03 bridge).
     """
     params = params or {}
     if reset_clocks < 2:
         raise ValueError(f"reset_clocks must be >= 2 for V3, got {reset_clocks!r}")
     if reset_active not in (0, 1):
         raise ValueError(f"reset_active must be 0 or 1, got {reset_active!r}")
+    if baseonly and maxsteps is None:
+        raise ValueError("baseonly=True requires maxsteps")
+    if initial_reset_only and maxsteps is None:
+        raise ValueError("initial_reset_only=True requires maxsteps")
+    sat_mode = "-tempinduct-baseonly" if baseonly else "-tempinduct"
 
     with tempfile.TemporaryDirectory(prefix="hdlproof_v3_") as work:
         gj = os.path.join(work, "gold.json")
@@ -464,6 +601,66 @@ def check_v3(
         gate_ports = _ports(hj, "gate")
         g_sig = {k.lower(): (info["direction"], len(info["bits"])) for k, info in gold_ports.items()}
         h_sig = {k.lower(): (info["direction"], len(info["bits"])) for k, info in gate_ports.items()}
+        if gold_reset is not None:
+            if h_sig.get(reset.lower()) != ("input", 1) or reset.lower() in g_sig:
+                return dict(ok=False, proven=0, unproven=-1, gold={}, gate={},
+                            log=f"gate needs the extra 1-bit input {reset!r} that gold lacks")
+            if g_sig.get(gold_reset.lower()) != ("input", 1):
+                return dict(ok=False, proven=0, unproven=-1, gold={}, gate={},
+                            log=f"gold reset input {gold_reset!r} (1-bit) not found")
+            soft = gold_reset if gate_soft_reset == "" else gate_soft_reset
+            want = {k: v for k, v in g_sig.items()
+                    if k not in (gold_reset.lower(), V3_GOLD_HARD_RESET)}
+            want[reset.lower()] = ("input", 1)
+            if soft:
+                want[soft.lower()] = ("input", 1)
+            if h_sig != want:
+                return dict(ok=False, proven=0, unproven=-1, gold={}, gate={},
+                            log=f"Port mismatch between gold and gate: gold={g_sig} gate={h_sig}")
+            if g_sig.get(clk.lower()) != ("input", 1):
+                return dict(ok=False, proven=0, unproven=-1, gold={}, gate={},
+                            log=f"Clock input port {clk!r} (1-bit) not found in {list(gold_ports)}")
+            wrap_path = os.path.join(work, "v3_wrap.v")
+            with open(wrap_path, "w", encoding="utf-8", newline="\n") as fh:
+                fh.write(_build_v3_split_wrapper(gold_ports, gate_ports, clk, reset, gold_reset, qualify,
+                                                 gate_soft=soft, undef_equal=undef_equal))
+            rst_list = [f"-set-at {t} in_{reset.lower()} 0" for t in range(1, reset_clocks + 1)]
+            if initial_reset_only:
+                rst_list.extend(
+                    f"-set-at {t} in_{reset.lower()} 1"
+                    for t in range(reset_clocks + 1, int(maxsteps) + int(reset_clocks) + 1)
+                )
+            rst_steps = " ".join(rst_list)
+            extra = []
+            if maxsteps is not None:
+                extra.append(f"-maxsteps {int(maxsteps)}")
+            if timeout is not None:
+                extra.append(f"-timeout {int(timeout)}")
+            extra_str = (" " + " ".join(extra)) if extra else ""
+            ok, log = run_yosys(
+                f"read_rtlil {_q(gr)}\nread_rtlil {_q(hr)}\n"
+                f"read_verilog -formal {_q(wrap_path)}\n"
+                f"prep -top v3_top -flatten\n"
+                f"chformal -lower\n"
+                f"sat -verify {sat_mode} -prove-asserts -set-assumes -set-init-undef -set-def-inputs "
+                f"{rst_steps} -seq {int(reset_clocks)}{extra_str} v3_top\n",
+                work, tries=tries, ghdl=False,
+            )
+            if baseonly:
+                sat_ok = ok and f"proved base case for {int(maxsteps)} steps: SUCCESS!" in log
+            else:
+                sat_ok = ok and "Induction step proven: SUCCESS!" in log
+            if sat_ok:
+                proven, unproven = 1, 0
+            elif "FAIL!" in log or "Called with -verify and proof did fail" in log:
+                proven, unproven = 0, 1
+            else:
+                proven, unproven = 0, -1
+            res = dict(ok=sat_ok, proven=proven, unproven=unproven, bounded=bool(baseonly),
+                       gold={}, gate={}, log=log)
+            if synth and sat_ok:
+                _synth_both(res, top, read_gold, read_gate, work, tries)
+            return res
         if g_sig != h_sig:
             return dict(ok=False, proven=0, unproven=-1, gold={}, gate={},
                         log=f"Port mismatch between gold and gate: gold={g_sig} gate={h_sig}")
@@ -483,32 +680,51 @@ def check_v3(
                         log=f"Reset input port {reset!r} (1-bit) not found in {list(gold_ports)}")
         clk_port, rst_port = clk_matches[0], rst_matches[0]
 
+        if qualify:
+            for data_port, valid_port in qualify.items():
+                if g_sig.get(data_port.lower(), (None,))[0] != "output":
+                    return dict(ok=False, proven=0, unproven=-1, bounded=bool(baseonly), gold={}, gate={},
+                                log=f"qualify data port {data_port!r} is not an output of {top!r}")
+                if g_sig.get(valid_port.lower()) != ("output", 1):
+                    return dict(ok=False, proven=0, unproven=-1, bounded=bool(baseonly), gold={}, gate={},
+                                log=f"qualify valid port {valid_port!r} is not a 1-bit output of {top!r}")
+
         wrap_path = os.path.join(work, "v3_wrap.v")
         with open(wrap_path, "w", encoding="utf-8", newline="\n") as fh:
-            fh.write(_build_v3_wrapper(gold_ports, clk_port, rst_port, reset_active))
+            fh.write(_build_v3_wrapper(gold_ports, clk_port, rst_port, reset_active, qualify=qualify))
 
         rename = _port_renames(gold_ports, gate_ports)
         cd_block = f"cd gate\n{rename}\ncd ..\n" if rename else ""
-        rst_steps = " ".join(f"-set-at {t} in_{rst_port} {reset_active}" for t in range(1, reset_clocks + 1))
+        rst_list = [f"-set-at {t} in_{rst_port} {reset_active}" for t in range(1, reset_clocks + 1)]
+        if initial_reset_only:
+            rst_list.extend(
+                f"-set-at {t} in_{rst_port} {1 - reset_active}"
+                for t in range(reset_clocks + 1, int(maxsteps) + int(reset_clocks) + 1)
+            )
+        rst_steps = " ".join(rst_list)
         extra = []
         if maxsteps is not None:
             extra.append(f"-maxsteps {int(maxsteps)}")
         if timeout is not None:
             extra.append(f"-timeout {int(timeout)}")
         extra_str = (" " + " ".join(extra)) if extra else ""
+        miter_opts = "-equiv -ignore_gold_x -make_outcmp -make_outputs -flatten" if qualify else "-equiv -flatten"
 
         ok, log = run_yosys(
             f"read_rtlil {_q(gr)}\nread_rtlil {_q(hr)}\n"
             f"{cd_block}"
-            f"miter -equiv -flatten gold gate miter_core\n"
+            f"miter {miter_opts} gold gate miter_core\n"
             f"read_verilog -formal {_q(wrap_path)}\n"
             f"prep -top v3_top -flatten\n"
             f"chformal -lower\n"
-            f"sat -verify -tempinduct -prove-asserts -set-init-undef -set-def-inputs "
+            f"sat -verify {sat_mode} -prove-asserts -set-assumes -set-init-undef -set-def-inputs "
             f"{rst_steps} -seq {int(reset_clocks)}{extra_str} v3_top\n",
             work, tries=tries, ghdl=False,
         )
-        sat_ok = ok and "Induction step proven: SUCCESS!" in log
+        if baseonly:
+            sat_ok = ok and f"proved base case for {int(maxsteps)} steps: SUCCESS!" in log
+        else:
+            sat_ok = ok and "Induction step proven: SUCCESS!" in log
         if sat_ok:
             proven, unproven = 1, 0
         elif "FAIL!" in log or "Called with -verify and proof did fail" in log:
@@ -516,7 +732,8 @@ def check_v3(
         else:
             proven, unproven = 0, -1
 
-        res = dict(ok=sat_ok, proven=proven, unproven=unproven, gold={}, gate={}, log=log)
+        res = dict(ok=sat_ok, proven=proven, unproven=unproven, bounded=bool(baseonly),
+                   gold={}, gate={}, log=log)
         if synth and sat_ok:
             _synth_both(res, top, read_gold, read_gate, work, tries)
         return res

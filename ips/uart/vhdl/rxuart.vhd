@@ -1,9 +1,17 @@
 --------------------------------------------------------------------------------
 -- Entity      : rxuart
 -- Standard    : VHDL-93
--- Translated  : from hdl/v2005/wbuart32/rxuart.v (same behaviour cycle by cycle,
---               proven equivalent with Yosys + GHDL, see tests/test_uart_vhdl.py).
+-- Translated  : from hdl/v2005/wbuart32/rxuart.v. The 1:1 translation (proven
+--               equal to the Verilog, tests/test_uart_vhdl.py) is ref/rxuart.vhd.
 --               The FORMAL section of the Verilog original is not translated.
+-- Reset       : docs/RESET_STANDARD.md (roadmap step 1.2), checked equal to ref/
+--               after reset (bounded V3, vhdl/reset_v3.py). rst_n (added port)
+--               resets asynchronously every register that i_reset resets, to the
+--               same value (RST-09); zero_baud_counter, which the original only
+--               initialises, resets to '0'. i_rx_reset (renamed from i_reset)
+--               stays a synchronous receiver reset (RST-14). The shift register
+--               data_reg is datapath and is not reset (RST-11). No initial
+--               values (RST-07).
 --
 -- Original    : rxuart.v of wbuart32 (a full featured UART with simulator)
 -- Purpose     : Receive and decode inputs from a single UART line.
@@ -48,7 +56,8 @@ entity rxuart is
     );
     port (
         i_clk        : in  std_logic;
-        i_reset      : in  std_logic;
+        rst_n        : in  std_logic;   -- asynchronous reset, active low
+        i_rx_reset   : in  std_logic;   -- synchronous receiver reset
         i_setup      : in  std_logic_vector(30 downto 0);
         i_uart_rx    : in  std_logic;
         o_wr         : out std_logic;
@@ -83,7 +92,7 @@ architecture rtl of rxuart is
     constant RXU_RESET_IDLE  : unsigned(3 downto 0) := x"E";
     constant RXU_IDLE        : unsigned(3 downto 0) := x"F";
 
-    signal r_setup           : std_logic_vector(29 downto 0) := INITIAL_SETUP(29 downto 0);
+    signal r_setup           : std_logic_vector(29 downto 0);
     signal clocks_per_baud   : unsigned(23 downto 0);
     signal half_baud         : unsigned(23 downto 0);
     signal break_condition   : unsigned(27 downto 0);
@@ -93,24 +102,24 @@ architecture rtl of rxuart is
     signal fixd_parity       : std_logic;
     signal parity_even       : std_logic;
 
-    signal state             : unsigned(3 downto 0) := RXU_RESET_IDLE;
+    signal state             : unsigned(3 downto 0);
     signal baud_counter      : unsigned(23 downto 0);
-    signal zero_baud_counter : std_logic := '0';
-    signal q_uart            : std_logic := '0';
-    signal qq_uart           : std_logic := '0';
-    signal ck_uart           : std_logic := '0';
-    signal chg_counter       : unsigned(27 downto 0) := (others => '0');
-    signal line_synch        : std_logic := '0';
-    signal half_baud_time    : std_logic := '0';
+    signal zero_baud_counter : std_logic;
+    signal q_uart            : std_logic;
+    signal qq_uart           : std_logic;
+    signal ck_uart           : std_logic;
+    signal chg_counter       : unsigned(27 downto 0);
+    signal line_synch        : std_logic;
+    signal half_baud_time    : std_logic;
     signal data_reg          : std_logic_vector(7 downto 0);
     signal calc_parity       : std_logic;
-    signal pre_wr            : std_logic := '0';
+    signal pre_wr            : std_logic;
 
-    signal wr                : std_logic := '0';
-    signal data              : std_logic_vector(7 downto 0) := x"00";
-    signal break_s           : std_logic := '0';
-    signal parity_err        : std_logic := '0';
-    signal frame_err         : std_logic := '0';
+    signal wr                : std_logic;
+    signal data              : std_logic_vector(7 downto 0);
+    signal break_s           : std_logic;
+    signal parity_err        : std_logic;
+    signal frame_err         : std_logic;
 
 begin
 
@@ -127,10 +136,14 @@ begin
     -- Since this is an asynchronous receiver, we register the input a couple
     -- of clocks over to avoid any problems with metastability, and then
     -- ignore all but ck_uart.
-    sync : process (i_clk)
+    sync : process (i_clk, rst_n)
     begin
-        if rising_edge(i_clk) then
-            if i_reset = '1' then
+        if rst_n = '0' then
+            ck_uart <= '0';
+            qq_uart <= '0';
+            q_uart  <= '0';
+        elsif rising_edge(i_clk) then
+            if i_rx_reset = '1' then
                 ck_uart <= '0';
                 qq_uart <= '0';
                 q_uart  <= '0';
@@ -148,10 +161,12 @@ begin
     -- chg_counter
     -- The number of clocks since the last change: used to find a break or an
     -- idle line.
-    changes : process (i_clk)
+    changes : process (i_clk, rst_n)
     begin
-        if rising_edge(i_clk) then
-            if i_reset = '1' then
+        if rst_n = '0' then
+            chg_counter <= (others => '0');
+        elsif rising_edge(i_clk) then
+            if i_rx_reset = '1' then
                 chg_counter <= (others => '0');
             elsif qq_uart /= ck_uart then
                 chg_counter <= (others => '0');
@@ -164,10 +179,14 @@ begin
     -- o_break: the line held low for longer than a data word
     -- line_synch: the line held high for longer than a data word (between characters)
     -- half_baud_time: in the middle of a start bit
-    line_state : process (i_clk)
+    line_state : process (i_clk, rst_n)
     begin
-        if rising_edge(i_clk) then
-            if i_reset = '1' then
+        if rst_n = '0' then
+            break_s        <= '0';
+            line_synch     <= '0';
+            half_baud_time <= '0';
+        elsif rising_edge(i_clk) then
+            if i_rx_reset = '1' then
                 break_s        <= '0';
                 line_synch     <= '0';
                 half_baud_time <= '0';
@@ -195,10 +214,12 @@ begin
 
     -- r_setup
     -- The setup may change at any time outside of receiving a character.
-    setup : process (i_clk)
+    setup : process (i_clk, rst_n)
     begin
-        if rising_edge(i_clk) then
-            if i_reset = '1' then
+        if rst_n = '0' then
+            r_setup <= INITIAL_SETUP(29 downto 0);
+        elsif rising_edge(i_clk) then
+            if i_rx_reset = '1' then
                 r_setup <= INITIAL_SETUP(29 downto 0);
             elsif state >= RXU_RESET_IDLE then
                 r_setup <= i_setup(29 downto 0);
@@ -211,10 +232,12 @@ begin
     --   IDLE -> bit 0 -> bit 1 -> bit_{ndatabits} ->
     --           (optional) PARITY -> STOP -> (optional) SECOND_STOP -> IDLE
     --   ANY -> (on break) BREAK -> IDLE
-    fsm : process (i_clk)
+    fsm : process (i_clk, rst_n)
     begin
-        if rising_edge(i_clk) then
-            if i_reset = '1' then
+        if rst_n = '0' then
+            state <= RXU_RESET_IDLE;
+        elsif rising_edge(i_clk) then
+            if i_rx_reset = '1' then
                 state <= RXU_RESET_IDLE;
             elsif state = RXU_RESET_IDLE then
                 if line_synch = '1' then
@@ -276,7 +299,8 @@ begin
     end process;
 
     -- data_reg -- data bit capture: shift at every baud interval but the
-    -- parity bit; whatever it holds outside a byte does not matter.
+    -- parity bit; whatever it holds outside a byte does not matter, so it is
+    -- not reset (RST-11).
     capture : process (i_clk)
     begin
         if rising_edge(i_clk) then
@@ -287,10 +311,12 @@ begin
     end process;
 
     -- calc_parity: the exclusive-OR of all bits so far, cleared in idle
-    parity_calc : process (i_clk)
+    parity_calc : process (i_clk, rst_n)
     begin
-        if rising_edge(i_clk) then
-            if i_reset = '1' then
+        if rst_n = '0' then
+            calc_parity <= '0';
+        elsif rising_edge(i_clk) then
+            if i_rx_reset = '1' then
                 calc_parity <= '0';
             elsif state = RXU_IDLE then
                 calc_parity <= '0';
@@ -302,10 +328,12 @@ begin
 
     -- o_parity_err -- set during the parity bit interval, read during the
     -- last stop bit interval, cleared on BREAK, RESET_IDLE, or IDLE states.
-    parity_check : process (i_clk)
+    parity_check : process (i_clk, rst_n)
     begin
-        if rising_edge(i_clk) then
-            if i_reset = '1' then
+        if rst_n = '0' then
+            parity_err <= '0';
+        elsif rising_edge(i_clk) then
+            if i_rx_reset = '1' then
                 parity_err <= '0';
             elsif zero_baud_counter = '1' and state = RXU_PARITY then
                 if fixd_parity = '1' then
@@ -328,10 +356,12 @@ begin
 
     -- o_frame_err -- a stop bit (or second stop bit) not high midway through
     -- the stop baud interval; cleared under all other circumstances.
-    frame_check : process (i_clk)
+    frame_check : process (i_clk, rst_n)
     begin
-        if rising_edge(i_clk) then
-            if i_reset = '1' then
+        if rst_n = '0' then
+            frame_err <= '0';
+        elsif rising_edge(i_clk) then
+            if i_rx_reset = '1' then
                 frame_err <= '0';
             elsif zero_baud_counter = '1' and (state = RXU_STOP or state = RXU_SECOND_STOP) then
                 frame_err <= frame_err or not ck_uart;
@@ -346,10 +376,13 @@ begin
     -- pre_wr, o_data
     -- At the end of a stop bit, copy data_reg into o_data. o_wr follows on the
     -- next baud interval, once a frame error on the second stop bit is known.
-    output : process (i_clk)
+    output : process (i_clk, rst_n)
     begin
-        if rising_edge(i_clk) then
-            if i_reset = '1' then
+        if rst_n = '0' then
+            pre_wr <= '0';
+            data   <= x"00";
+        elsif rising_edge(i_clk) then
+            if i_rx_reset = '1' then
                 pre_wr <= '0';
                 data   <= x"00";
             elsif zero_baud_counter = '1' and state = RXU_STOP then
@@ -369,10 +402,12 @@ begin
     o_data <= data;
 
     -- o_wr: an output strobe, true for one clock only
-    strobe : process (i_clk)
+    strobe : process (i_clk, rst_n)
     begin
-        if rising_edge(i_clk) then
-            if i_reset = '1' then
+        if rst_n = '0' then
+            wr <= '0';
+        elsif rising_edge(i_clk) then
+            if i_rx_reset = '1' then
                 wr <= '0';
             elsif zero_baud_counter = '1' or state = RXU_IDLE then
                 wr <= pre_wr;
@@ -386,10 +421,12 @@ begin
 
     -- The baud counter: clocks_per_baud counts between baud intervals,
     -- restarted while waiting for a byte.
-    baud : process (i_clk)
+    baud : process (i_clk, rst_n)
     begin
-        if rising_edge(i_clk) then
-            if i_reset = '1' then
+        if rst_n = '0' then
+            baud_counter <= unsigned(INITIAL_SETUP(23 downto 0)) - 1;
+        elsif rising_edge(i_clk) then
+            if i_rx_reset = '1' then
                 baud_counter <= unsigned(INITIAL_SETUP(23 downto 0)) - 1;
             elsif zero_baud_counter = '1' then
                 baud_counter <= clocks_per_baud - 1;
@@ -401,10 +438,13 @@ begin
         end if;
     end process;
 
-    -- zero_baud_counter: (baud_counter == 0) precomputed on the clock before
-    zero : process (i_clk)
+    -- zero_baud_counter: (baud_counter == 0) precomputed on the clock before.
+    -- The soft reset leaves it alone, as in the original.
+    zero : process (i_clk, rst_n)
     begin
-        if rising_edge(i_clk) then
+        if rst_n = '0' then
+            zero_baud_counter <= '0';
+        elsif rising_edge(i_clk) then
             if state = RXU_IDLE then
                 zero_baud_counter <= '0';
             elsif baud_counter = 1 then

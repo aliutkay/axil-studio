@@ -47,7 +47,7 @@ def test_vhdl_is_equivalent_to_verilog(i):
 
 @pytest.mark.skipif(not shutil.which("ghdl"), reason="ghdl not installed")
 def test_source_is_strict_vhdl93(tmp_path):
-    files = [os.path.join(ROOT, "ips", "uart", "vhdl", "skidbuffer.vhd"), os.path.join(VHDL, "axilgpio.vhd")]
+    files = [os.path.join(ROOT, "ips", "uart", "vhdl", "ref", "skidbuffer.vhd"), os.path.join(VHDL, "axilgpio.vhd")]
     for f in files:
         shutil.copy(f, tmp_path / os.path.basename(f))
     names = [os.path.basename(f) for f in files]

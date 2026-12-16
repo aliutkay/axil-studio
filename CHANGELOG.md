@@ -18,6 +18,32 @@ Geliştirme aşamaları: **early-alpha → alpha → beta → release**. AXIL St
 
 
 
+## early-alpha 0.1.109 — UART VHDL reset dönüşümü (yol haritası 1.2)
+
+- `ips/uart/vhdl/*.vhd` elle, süreç süreç `docs/RESET_STANDARD.md` biçimine çevrildi: kontrol
+  register'ları `S_AXI_ARESETN` / `rst_n` ile asenkron resetleniyor, başlangıç değeri yok, FIFO belleği
+  ve yüklenmeden okunmayan veri yolu resetlenmiyor (ayrı saat süreçlerinde), pinler (TX, RTS, DE, /RE)
+  boşta seviyesine resetleniyor. Yalnızca başlangıç değeri olan register'lar o değeri reset değeri
+  olarak aldı (`txuart_v2` `r_setup`, `uart_phy_adapter` `rx_sync`, `rxuart` `zero_baud_counter`).
+- Senkron `i_reset` girişleri: yalnızca bus reset'ini tekrarlayan ya da `'0'`a bağlı olanlar kaldırıldı
+  (`skidbuffer`, `txuart_v2`, `uart_phy_adapter`); register yazımıyla gelen gerçek soft reset'ler adını
+  işlevinden aldı: `ufifo` `i_flush`, `rxuart` `i_rx_reset`.
+- Bilinçli fark: `S_AXI_ARESETN` artık vericiyi de resetliyor (orijinalde bağlı değildi); reset bir
+  karakterin ortasına gelirse karakter kesilir ve TX hemen boşta seviyesine döner.
+- 1:1 çeviri `ips/uart/vhdl/ref/` klasörüne taşındı (V1 / V2 onu kanıtlıyor, dışa aktarılmıyor).
+- V3 (`ips/uart/vhdl/reset_v3.py`, `tests/test_uart_reset.py`): `skidbuffer` 8 / 8 tam kanıt; diğer
+  modüller ve IP'nin tamamı sınırlı kanıt (`txuart_v2` 40, `uart_phy_adapter` / `rxuart` 24, `ufifo`
+  en çok 20, `axiluart_v2` / `axiluart_phy` 16 saat çevrimi), karşı örnek yok. Unutulmuş bir reset
+  yakalanıyor (mutasyon testi). Uzun durumlar `AXIL_LONG_PROOFS=1` ile koşuyor.
+- `scripts/hdlproof.py` V3: hard reset'in en az iki saat çevrimi sürdüğü varsayılıyor (RST-03 köprüsü);
+  ayarlı altın modeller için yalnızca hard reset alan `v3_hard_reset` girişi; sınırlı kanıt
+  (`baseonly`) ve iki tarafta da tanımsız veri bitini fark saymayan `undef_equal` seçeneği.
+- `uart_phy_adapter.vhd`: `not x"000000CB"` tipli `CTRL_HW` sabitine çevrildi; Libero'nun varsayılanı
+  VHDL-2008'de de derleniyor.
+- Kaynak: FF sayıları her yerde eşit. `rxuart` LUT artışı (asenkron reset + senkron alıcı reseti):
+  Yosys PolarFire 170 → 234, Libero 86 → 106 LUT4. Test PolarFire'da 1,5 kat korumasını uyguluyor,
+  Cyclone V yalnızca raporlanıyor (`synth_intel_alm` bu flip-flop'u eşleyemiyor).
+- `ips/uart/docs/README.md` (*Reset* bölümü), `docs/ROADMAP_VHDL.md` 7. bölüm güncellendi.
 ## (sürüm değişmedi) — axilgen register slave'leri için V5 formal AXI kanıtı
 
 - `scripts/axilgen_v5.py`: `axilgen`'in ürettiği AXI4-Lite slave, her register haritası ve parametre seti

@@ -1,8 +1,17 @@
 --------------------------------------------------------------------------------
 -- Entity      : uart_phy_adapter
 -- Standard    : VHDL-93
--- Translated  : from ips/uart/hdl/uart_phy_adapter.v (same behaviour cycle by cycle,
---               proven equivalent with Yosys + GHDL, see tests/test_uart_vhdl.py)
+-- Translated  : from ips/uart/hdl/uart_phy_adapter.v. The 1:1 translation (proven
+--               equal to the Verilog, tests/test_uart_vhdl.py) is
+--               ref/uart_phy_adapter.vhd.
+-- Reset       : docs/RESET_STANDARD.md (roadmap step 1.2), checked equal to ref/
+--               after reset (bounded V3, vhdl/reset_v3.py). rst_n replaces the
+--               synchronous i_reset of the original (which axiluart_phy drove
+--               from the bus reset): it resets the configuration and the
+--               driver-enable sequencer asynchronously to their i_reset values
+--               (RST-09, RST-19); the RX input synchronizer, which the original
+--               only initialises, resets to "11" (idle line). No initial values
+--               (RST-07).
 -- Description : Line-interface adapter between a UART core and an external
 --               transceiver (TTL, RS-232, RS-422, RS-485 2/4-wire, LIN or
 --               tri-state-buffer single-wire). Handles driver/receiver enable,
@@ -41,7 +50,7 @@ entity uart_phy_adapter is
     );
     port (
         i_clk            : in  std_logic;
-        i_reset          : in  std_logic;
+        rst_n            : in  std_logic;   -- asynchronous reset, active low
 
         -- Register interface
         i_ctrl_wr        : in  std_logic;
@@ -72,6 +81,9 @@ architecture rtl of uart_phy_adapter is
     constant DE_HIGH   : std_logic_vector(1 downto 0) := "01";
     constant DE_TX     : std_logic_vector(1 downto 0) := "10";
     constant CTRL_MASK : std_logic_vector(31 downto 0) := x"000000FF";
+    -- PHY_CTRL bits that rst_ctrl_of sets again from the hardware (RX_EN, TX_EN, ECHO, DE_MODE).
+    -- A typed constant: `not x"..."` has no single type in VHDL-2008, which Libero uses by default.
+    constant CTRL_HW   : std_logic_vector(31 downto 0) := x"000000CB";
 
     type state_t is (S_IDLE, S_LEAD, S_ACTIVE, S_TAIL);
 
@@ -90,7 +102,7 @@ architecture rtl of uart_phy_adapter is
     function rst_ctrl_of(def : std_logic_vector(31 downto 0)) return std_logic_vector is
         variable v : std_logic_vector(31 downto 0);
     begin
-        v := def and CTRL_MASK and not x"000000CB";
+        v := def and CTRL_MASK and not CTRL_HW;
         v(7) := to_sl(HAS_RX) and def(7);
         v(6) := to_sl(HAS_TX) and def(6);
         v(3) := def(3) and def(2);
@@ -105,15 +117,15 @@ architecture rtl of uart_phy_adapter is
     constant RST_CTRL : std_logic_vector(31 downto 0) := rst_ctrl_of(DEF_CTRL);
 
     -- Configuration: shadow registers, validation and idle-time application
-    signal act_ctrl    : std_logic_vector(31 downto 0) := RST_CTRL;
-    signal act_timing  : std_logic_vector(31 downto 0) := DEF_TIMING;
-    signal pend_ctrl   : std_logic_vector(31 downto 0) := RST_CTRL;
-    signal pend_timing : std_logic_vector(31 downto 0) := DEF_TIMING;
-    signal pending     : std_logic := '0';
-    signal cfg_err     : std_logic := '0';
-    signal state       : state_t := S_IDLE;
-    signal cnt         : unsigned(15 downto 0) := (others => '0');
-    signal rx_sync     : std_logic_vector(1 downto 0) := "11";
+    signal act_ctrl    : std_logic_vector(31 downto 0);
+    signal act_timing  : std_logic_vector(31 downto 0);
+    signal pend_ctrl   : std_logic_vector(31 downto 0);
+    signal pend_timing : std_logic_vector(31 downto 0);
+    signal pending     : std_logic;
+    signal cfg_err     : std_logic;
+    signal state       : state_t;
+    signal cnt         : unsigned(15 downto 0);
+    signal rx_sync     : std_logic_vector(1 downto 0);
 
     signal new_ctrl    : std_logic_vector(31 downto 0);
     signal new_valid   : std_logic;
@@ -148,46 +160,44 @@ begin
     tx_idle   <= '1' when state = S_IDLE and (i_uart_tx_active = '0' or act_ctrl(6) = '0') else '0';
     apply_now <= i_ctrl_wr and i_wdata(31) and new_valid;
 
-    config : process (i_clk)
+    config : process (i_clk, rst_n)
     begin
-        if rising_edge(i_clk) then
-            if i_reset = '1' then
-                act_ctrl    <= RST_CTRL;
-                act_timing  <= DEF_TIMING;
-                pend_ctrl   <= RST_CTRL;
-                pend_timing <= DEF_TIMING;
-                pending     <= '0';
-                cfg_err     <= '0';
-            else
-                if i_ctrl_wr = '1' then
-                    if new_valid = '1' then
-                        pend_ctrl <= new_ctrl;
-                        pending   <= '1';
-                    else
-                        cfg_err   <= '1';
-                    end if;
+        if rst_n = '0' then
+            act_ctrl    <= RST_CTRL;
+            act_timing  <= DEF_TIMING;
+            pend_ctrl   <= RST_CTRL;
+            pend_timing <= DEF_TIMING;
+            pending     <= '0';
+            cfg_err     <= '0';
+        elsif rising_edge(i_clk) then
+            if i_ctrl_wr = '1' then
+                if new_valid = '1' then
+                    pend_ctrl <= new_ctrl;
+                    pending   <= '1';
+                else
+                    cfg_err   <= '1';
                 end if;
-                if i_timing_wr = '1' then
-                    pend_timing <= i_wdata;
-                    pending     <= '1';
-                end if;
-                if i_status_wr = '1' and i_wdata(12) = '1' then
-                    cfg_err <= '0';
-                end if;
+            end if;
+            if i_timing_wr = '1' then
+                pend_timing <= i_wdata;
+                pending     <= '1';
+            end if;
+            if i_status_wr = '1' and i_wdata(12) = '1' then
+                cfg_err <= '0';
+            end if;
 
-                if apply_now = '1' then
-                    act_ctrl <= new_ctrl;
-                    if i_timing_wr = '1' then
-                        act_timing <= i_wdata;
-                    else
-                        act_timing <= pend_timing;
-                    end if;
-                    pending <= '0';
-                elsif pending = '1' and tx_idle = '1' and i_ctrl_wr = '0' and i_timing_wr = '0' then
-                    act_ctrl   <= pend_ctrl;
+            if apply_now = '1' then
+                act_ctrl <= new_ctrl;
+                if i_timing_wr = '1' then
+                    act_timing <= i_wdata;
+                else
                     act_timing <= pend_timing;
-                    pending    <= '0';
                 end if;
+                pending <= '0';
+            elsif pending = '1' and tx_idle = '1' and i_ctrl_wr = '0' and i_timing_wr = '0' then
+                act_ctrl   <= pend_ctrl;
+                act_timing <= pend_timing;
+                pending    <= '0';
             end if;
         end if;
     end process;
@@ -205,10 +215,16 @@ begin
     -- Driver enable sequencing: IDLE -> LEAD -> ACTIVE -> TAIL -> IDLE
     want_tx <= tx_en and i_uart_tx_active;
 
-    sequencer : process (i_clk)
+    -- DE drives a pin through de: the sequencer is reset asynchronously, so DE
+    -- is at its idle level during reset (RST-19). A disabled transmitter holds
+    -- it idle synchronously.
+    sequencer : process (i_clk, rst_n)
     begin
-        if rising_edge(i_clk) then
-            if i_reset = '1' or tx_en = '0' then
+        if rst_n = '0' then
+            state <= S_IDLE;
+            cnt   <= (others => '0');
+        elsif rising_edge(i_clk) then
+            if tx_en = '0' then
                 state <= S_IDLE;
                 cnt   <= (others => '0');
             else
@@ -258,10 +274,13 @@ begin
     de           <= '1' when de_mode = DE_HIGH or (de_mode = DE_TX and driving = '1') else '0';
     o_de         <= de;
 
-    -- RX path: synchronize, then mask while driving in half duplex
-    rx_sync_ff : process (i_clk)
+    -- RX path: synchronize, then mask while driving in half duplex. The
+    -- synchronizer starts from an idle line ("11") after reset.
+    rx_sync_ff : process (i_clk, rst_n)
     begin
-        if rising_edge(i_clk) then
+        if rst_n = '0' then
+            rx_sync <= "11";
+        elsif rising_edge(i_clk) then
             rx_sync <= rx_sync(0) & (i_rxd xor rx_inv);
         end if;
     end process;

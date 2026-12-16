@@ -1,10 +1,22 @@
 --------------------------------------------------------------------------------
 -- Entity      : axiluart_v2
 -- Standard    : VHDL-93
--- Translated  : from ips/uart/hdl/axiluart_v2.v (same behaviour cycle by cycle,
---               proven equivalent with Yosys + GHDL, see tests/test_uart_vhdl.py).
+-- Translated  : from ips/uart/hdl/axiluart_v2.v. The 1:1 translation (proven
+--               equal to the Verilog, tests/test_uart_vhdl.py) is ref/axiluart_v2.vhd.
 --               Not translated: the FORMAL section and the USE_LITE_UART variant
 --               (rxuartlite / txuartlite) of the Verilog original.
+-- Reset       : docs/RESET_STANDARD.md (roadmap step 1.2), checked equal to ref/
+--               after reset (bounded V3, vhdl/reset_v3.py). S_AXI_ARESETN comes
+--               from a reset bridge (RST-01) and is the asynchronous reset of
+--               every control register here and the rst_n of every sub-module
+--               (RST-09); RTS, a pin, resets to its idle level (RST-19). The RX and
+--               TX resets written through the registers stay synchronous (RST-14).
+--               Read data, read address and the TX FIFO write data are not reset
+--               (RST-11). No initial values (RST-07).
+--               Intended difference: S_AXI_ARESETN also resets the transmitter,
+--               whose reset the original leaves unconnected, so a reset during a
+--               character ends it and TX goes idle (roadmap step 1.2: line
+--               outputs reset to their idle levels).
 --
 -- Original    : axiluart.v of wbuart32 (a full featured UART with simulator), v2:
 --               i_tx_go / o_tx_active ports for the line adapter, per-byte and
@@ -177,22 +189,21 @@ architecture rtl of axiluart_v2 is
     end function;
 
     -- AXI-lite signaling
-    signal i_reset          : std_logic;
     signal axil_write_ready : std_logic;
     signal awskd_addr       : std_logic_vector(AW-1 downto 0);
     signal wskd_data        : std_logic_vector(C_AXI_DATA_WIDTH-1 downto 0);
     signal wskd_strb        : std_logic_vector(C_AXI_DATA_WIDTH/8-1 downto 0);
-    signal axil_bvalid      : std_logic := '0';
+    signal axil_bvalid      : std_logic;
     signal axil_read_ready  : std_logic;
     signal arskd_addr       : std_logic_vector(AW-1 downto 0);
     signal axil_read_data   : std_logic_vector(C_AXI_DATA_WIDTH-1 downto 0);
-    signal axil_read_valid  : std_logic := '0';
+    signal axil_read_valid  : std_logic;
     signal awready          : std_logic;
     signal wready           : std_logic;
     signal arready          : std_logic;
 
     -- Register logic
-    signal uart_setup       : std_logic_vector(30 downto 0) := SETUP_RESET;
+    signal uart_setup       : std_logic_vector(30 downto 0);
     signal new_setup        : std_logic_vector(31 downto 0);
     signal setup_wr         : std_logic_vector(30 downto 0);
     signal wr_setup         : boolean;     -- write to SETUP
@@ -206,10 +217,10 @@ architecture rtl of axiluart_v2 is
     signal rx_ferr          : std_logic;
     signal ck_uart          : std_logic;
     signal rx_uart_data     : std_logic_vector(7 downto 0);
-    signal rx_uart_reset    : std_logic := '1';
+    signal rx_uart_reset    : std_logic;
     signal rx_reset         : std_logic;
-    signal pend_perr        : std_logic := '0';
-    signal pend_ferr        : std_logic := '0';
+    signal pend_perr        : std_logic;
+    signal pend_ferr        : std_logic;
     signal byte_perr        : std_logic;
     signal byte_ferr        : std_logic;
     signal rxf_reset        : std_logic;
@@ -218,10 +229,10 @@ architecture rtl of axiluart_v2 is
     signal rx_fifo_err      : std_logic;
     signal rxf_axil_data    : std_logic_vector(9 downto 0);    -- v2: { byte_ferr, byte_perr, data }
     signal rxf_status       : std_logic_vector(15 downto 0);
-    signal rxf_axil_read    : std_logic := '0';
-    signal r_rx_perr        : std_logic := '0';
-    signal r_rx_ferr        : std_logic := '0';
-    signal r_rx_ovfl        : std_logic := '0';
+    signal rxf_axil_read    : std_logic;
+    signal r_rx_perr        : std_logic;
+    signal r_rx_ferr        : std_logic;
+    signal r_rx_ovfl        : std_logic;
     signal rts_n            : std_logic;
     signal axil_rx_data     : std_logic_vector(31 downto 0);
 
@@ -231,12 +242,12 @@ architecture rtl of axiluart_v2 is
     signal tx_empty_n       : std_logic;
     signal txf_err          : std_logic;
     signal tx_break         : std_logic;
-    signal r_tx_break       : std_logic := '0';
+    signal r_tx_break       : std_logic;
     signal tx_data          : std_logic_vector(7 downto 0);
     signal txf_status       : std_logic_vector(15 downto 0);
-    signal txf_axil_write   : std_logic := '0';
+    signal txf_axil_write   : std_logic;
     signal txf_axil_data    : std_logic_vector(7 downto 0);
-    signal tx_uart_reset    : std_logic := '1';
+    signal tx_uart_reset    : std_logic;
     signal txf_reset        : std_logic;
     signal txf_read         : std_logic;
     signal tx_start         : std_logic;
@@ -247,13 +258,11 @@ architecture rtl of axiluart_v2 is
 
     -- Read return
     signal r_axil_addr      : std_logic_vector(AW-1 downto 0);
-    signal r_preread        : std_logic := '0';
+    signal r_preread        : std_logic;
 
 begin
 
     assert C_AXI_DATA_WIDTH = 32 report "axiluart_v2: C_AXI_DATA_WIDTH must be 32" severity failure;
-
-    i_reset <= not S_AXI_ARESETN;
 
     ----------------------------------------------------------------------------
     -- AXI-lite signaling: write
@@ -267,7 +276,7 @@ begin
     begin
         axilawskid : entity work.skidbuffer
             generic map (OPT_OUTREG => false, OPT_LOWPOWER => OPT_LOWPOWER, DW => AW)
-            port map (i_clk => S_AXI_ACLK, i_reset => i_reset,
+            port map (i_clk => S_AXI_ACLK, rst_n => S_AXI_ARESETN,
                       i_valid => S_AXI_AWVALID, o_ready => awready,
                       i_data => S_AXI_AWADDR(C_AXI_ADDR_WIDTH-1 downto ADDRLSB),
                       o_valid => awskd_valid, i_ready => axil_write_ready,
@@ -277,7 +286,7 @@ begin
         axilwskid : entity work.skidbuffer
             generic map (OPT_OUTREG => false, OPT_LOWPOWER => OPT_LOWPOWER,
                          DW => C_AXI_DATA_WIDTH + C_AXI_DATA_WIDTH/8)
-            port map (i_clk => S_AXI_ACLK, i_reset => i_reset,
+            port map (i_clk => S_AXI_ACLK, rst_n => S_AXI_ARESETN,
                       i_valid => S_AXI_WVALID, o_ready => wready,
                       i_data => w_in,
                       o_valid => wskd_valid, i_ready => axil_write_ready,
@@ -289,18 +298,16 @@ begin
     end generate;
 
     SIMPLE_WRITES : if not OPT_SKIDBUFFER generate
-        signal axil_awready : std_logic := '0';
+        signal axil_awready : std_logic;
     begin
-        awready_reg : process (S_AXI_ACLK)
+        awready_reg : process (S_AXI_ACLK, S_AXI_ARESETN)
         begin
-            if rising_edge(S_AXI_ACLK) then
-                if S_AXI_ARESETN = '0' then
-                    axil_awready <= '0';
-                else
-                    axil_awready <= (not axil_awready)
-                                    and (S_AXI_AWVALID and S_AXI_WVALID)
-                                    and (not axil_bvalid or S_AXI_BREADY);
-                end if;
+            if S_AXI_ARESETN = '0' then
+                axil_awready <= '0';
+            elsif rising_edge(S_AXI_ACLK) then
+                axil_awready <= (not axil_awready)
+                                and (S_AXI_AWVALID and S_AXI_WVALID)
+                                and (not axil_bvalid or S_AXI_BREADY);
             end if;
         end process;
 
@@ -317,12 +324,12 @@ begin
     S_AXI_AWREADY <= awready;
     S_AXI_WREADY  <= wready;
 
-    bresp : process (S_AXI_ACLK)
+    bresp : process (S_AXI_ACLK, S_AXI_ARESETN)
     begin
-        if rising_edge(S_AXI_ACLK) then
-            if i_reset = '1' then
-                axil_bvalid <= '0';
-            elsif axil_write_ready = '1' then
+        if S_AXI_ARESETN = '0' then
+            axil_bvalid <= '0';
+        elsif rising_edge(S_AXI_ACLK) then
+            if axil_write_ready = '1' then
                 axil_bvalid <= '1';
             elsif S_AXI_BREADY = '1' then
                 axil_bvalid <= '0';
@@ -342,7 +349,7 @@ begin
     begin
         axilarskid : entity work.skidbuffer
             generic map (OPT_OUTREG => false, OPT_LOWPOWER => OPT_LOWPOWER, DW => AW)
-            port map (i_clk => S_AXI_ACLK, i_reset => i_reset,
+            port map (i_clk => S_AXI_ACLK, rst_n => S_AXI_ARESETN,
                       i_valid => S_AXI_ARVALID, o_ready => arready,
                       i_data => S_AXI_ARADDR(C_AXI_ADDR_WIDTH-1 downto ADDRLSB),
                       o_valid => arskd_valid, i_ready => axil_read_ready,
@@ -353,14 +360,14 @@ begin
     end generate;
 
     SIMPLE_READS : if not OPT_SKIDBUFFER generate
-        signal axil_arready : std_logic := '1';
+        signal axil_arready : std_logic;
     begin
-        ar : process (S_AXI_ACLK)
+        ar : process (S_AXI_ACLK, S_AXI_ARESETN)
         begin
-            if rising_edge(S_AXI_ACLK) then
-                if S_AXI_ARESETN = '0' then
-                    axil_arready <= '1';
-                elsif S_AXI_ARVALID = '1' and axil_arready = '1' then
+            if S_AXI_ARESETN = '0' then
+                axil_arready <= '1';
+            elsif rising_edge(S_AXI_ACLK) then
+                if S_AXI_ARVALID = '1' and axil_arready = '1' then
                     axil_arready <= '0';
                 elsif axil_read_valid = '1' and S_AXI_RREADY = '1' then
                     axil_arready <= '1';
@@ -375,12 +382,12 @@ begin
 
     S_AXI_ARREADY <= arready;
 
-    rvalid : process (S_AXI_ACLK)
+    rvalid : process (S_AXI_ACLK, S_AXI_ARESETN)
     begin
-        if rising_edge(S_AXI_ACLK) then
-            if i_reset = '1' then
-                axil_read_valid <= '0';
-            elsif r_preread = '1' then
+        if S_AXI_ARESETN = '0' then
+            axil_read_valid <= '0';
+        elsif rising_edge(S_AXI_ACLK) then
+            if r_preread = '1' then
                 axil_read_valid <= '1';
             elsif S_AXI_RREADY = '1' then
                 axil_read_valid <= '0';
@@ -407,14 +414,14 @@ begin
 
     -- The UART setup parameters: bits per byte, stop bits, parity, and baud
     -- rate are all captured within this uart_setup register.
-    setup : process (S_AXI_ACLK)
+    setup : process (S_AXI_ACLK, S_AXI_ARESETN)
     begin
-        if rising_edge(S_AXI_ACLK) then
-            if S_AXI_ARESETN = '0' then
-                -- v2: explicit reset, FPGAs without register initial values
-                -- (e.g. PolarFire) otherwise start with a random setup word
-                uart_setup <= SETUP_RESET;
-            elsif wr_setup then
+        if S_AXI_ARESETN = '0' then
+            -- v2: explicit reset, FPGAs without register initial values
+            -- (e.g. PolarFire) otherwise start with a random setup word
+            uart_setup <= SETUP_RESET;
+        elsif rising_edge(S_AXI_ACLK) then
+            if wr_setup then
                 uart_setup <= setup_wr;
             end if;
         end if;
@@ -426,11 +433,12 @@ begin
 
     -- The full receiver produces a strobe, the data, a break value (true
     -- during a break condition), and parity / framing error flags.
-    rx_reset <= (not S_AXI_ARESETN) or rx_uart_reset;
+    -- S_AXI_ARESETN reaches it through rst_n; rx_reset is the soft reset only.
+    rx_reset <= rx_uart_reset;
 
     rx : entity work.rxuart
         generic map (INITIAL_SETUP => INITIAL_SETUP)
-        port map (i_clk => S_AXI_ACLK, i_reset => rx_reset,
+        port map (i_clk => S_AXI_ACLK, rst_n => S_AXI_ARESETN, i_rx_reset => rx_reset,
                   i_setup => uart_setup, i_uart_rx => i_uart_rx,
                   o_wr => rx_stb, o_data => rx_uart_data, o_break => rx_break,
                   o_parity_err => rx_perr, o_frame_err => rx_ferr, o_ck_uart => ck_uart);
@@ -440,10 +448,13 @@ begin
     -- before its data strobe. Hold them until the strobe and store them in
     -- the FIFO next to the byte they belong to. A reset or break also clears
     -- these pending flags.
-    pending_flags : process (S_AXI_ACLK)
+    pending_flags : process (S_AXI_ACLK, S_AXI_ARESETN)
     begin
-        if rising_edge(S_AXI_ACLK) then
-            if S_AXI_ARESETN = '0' or rx_break = '1' or rx_uart_reset = '1' or rx_stb = '1' then
+        if S_AXI_ARESETN = '0' then
+            pend_perr <= '0';
+            pend_ferr <= '0';
+        elsif rising_edge(S_AXI_ACLK) then
+            if rx_break = '1' or rx_uart_reset = '1' or rx_stb = '1' then
                 pend_perr <= '0';
                 pend_ferr <= '0';
             else
@@ -461,13 +472,14 @@ begin
     byte_ferr <= pend_ferr or rx_ferr;
 
     -- The receive FIFO is cleared upon any reset: a UART break condition on
-    -- the line, the receiver in reset, or an external reset.
-    rxf_reset <= (not S_AXI_ARESETN) or rx_break or rx_uart_reset;
+    -- the line, the receiver in reset, or an external reset (S_AXI_ARESETN,
+    -- through rst_n).
+    rxf_reset <= rx_break or rx_uart_reset;
     rxf_wdata <= byte_ferr & byte_perr & rx_uart_data;
 
     rxfifo : entity work.ufifo
         generic map (BW => 10, LGFLEN => LCLLGFLEN, RXFIFO => true)
-        port map (i_clk => S_AXI_ACLK, i_reset => rxf_reset,
+        port map (i_clk => S_AXI_ACLK, rst_n => S_AXI_ARESETN, i_flush => rxf_reset,
                   i_wr => rx_stb, i_data => rxf_wdata, o_empty_n => rx_empty_n,
                   i_rd => rxf_axil_read, o_data => rxf_axil_data,
                   o_status => rxf_status, o_err => rx_fifo_err);
@@ -478,10 +490,13 @@ begin
 
     -- RTS: true any time the FIFO has fewer than N-2 items in it. (At N-1 we
     -- would already be too full to receive a character the other end might
-    -- have started.)
-    rts : process (S_AXI_ACLK)
+    -- have started.) RTS drives a pin: asserted (ready, its idle level) during
+    -- reset (RST-19), which is also what the FIFO reset gives on the next clock.
+    rts : process (S_AXI_ACLK, S_AXI_ARESETN)
     begin
-        if rising_edge(S_AXI_ACLK) then
+        if S_AXI_ARESETN = '0' then
+            rts_n <= '0';
+        elsif rising_edge(S_AXI_ACLK) then
             if HARDWARE_FLOW_CONTROL_PRESENT and uart_setup(30) = '0'
                and unsigned(rxf_status(LCLLGFLEN+1 downto 2)) > to_unsigned(2**LCLLGFLEN - 3, LCLLGFLEN) then
                 rts_n <= '1';
@@ -495,9 +510,11 @@ begin
 
     -- A bus read of RXREG reads the receive FIFO; its output comes one clock
     -- later.
-    rx_read : process (S_AXI_ACLK)
+    rx_read : process (S_AXI_ACLK, S_AXI_ARESETN)
     begin
-        if rising_edge(S_AXI_ACLK) then
+        if S_AXI_ARESETN = '0' then
+            rxf_axil_read <= '0';
+        elsif rising_edge(S_AXI_ACLK) then
             if axil_read_ready = '1' and unsigned(arskd_addr(1 downto 0)) = ADDR_RXREG then
                 rxf_axil_read <= '1';
             else
@@ -507,9 +524,12 @@ begin
     end process;
 
     -- Sticky parity and frame errors, held until the bus clears them
-    sticky : process (S_AXI_ACLK)
+    sticky : process (S_AXI_ACLK, S_AXI_ARESETN)
     begin
-        if rising_edge(S_AXI_ACLK) then
+        if S_AXI_ARESETN = '0' then
+            r_rx_perr <= '0';
+            r_rx_ferr <= '0';
+        elsif rising_edge(S_AXI_ACLK) then
             if rx_uart_reset = '1' or rx_break = '1' then
                 -- Clear the error
                 r_rx_perr <= '0';
@@ -533,9 +553,11 @@ begin
     end process;
 
     -- Sticky RX FIFO overflow flag, cleared by an RX reset
-    overflow : process (S_AXI_ACLK)
+    overflow : process (S_AXI_ACLK, S_AXI_ARESETN)
     begin
-        if rising_edge(S_AXI_ACLK) then
+        if S_AXI_ARESETN = '0' then
+            r_rx_ovfl <= '0';
+        elsif rising_edge(S_AXI_ACLK) then
             if rx_uart_reset = '1' then
                 r_rx_ovfl <= '0';
             elsif rx_fifo_err = '1' then
@@ -546,12 +568,13 @@ begin
 
     -- The receiver reset: always on a master reset or a full-word SETUP write;
     -- a write of RXREG with bit 12 set
-    rx_reset_ff : process (S_AXI_ACLK)
+    rx_reset_ff : process (S_AXI_ACLK, S_AXI_ARESETN)
     begin
-        if rising_edge(S_AXI_ACLK) then
-            if S_AXI_ARESETN = '0'
-               or (axil_write_ready = '1' and unsigned(awskd_addr(1 downto 0)) = ADDR_SETUP
-                   and wskd_strb = (wskd_strb'range => '1')) then
+        if S_AXI_ARESETN = '0' then
+            rx_uart_reset <= '1';
+        elsif rising_edge(S_AXI_ACLK) then
+            if axil_write_ready = '1' and unsigned(awskd_addr(1 downto 0)) = ADDR_SETUP
+               and wskd_strb = (wskd_strb'range => '1') then
                 rx_uart_reset <= '1';
             elsif wr_rxreg then
                 rx_uart_reset <= wskd_data(12);
@@ -573,14 +596,24 @@ begin
     ----------------------------------------------------------------------------
 
     -- A write of TXREG byte 0 writes the transmit FIFO on the next clock
-    tx_write : process (S_AXI_ACLK)
+    tx_write : process (S_AXI_ACLK, S_AXI_ARESETN)
     begin
-        if rising_edge(S_AXI_ACLK) then
+        if S_AXI_ARESETN = '0' then
+            txf_axil_write <= '0';
+        elsif rising_edge(S_AXI_ACLK) then
             if axil_write_ready = '1' and unsigned(awskd_addr) = ADDR_TXREG and wskd_strb(0) = '1' then
                 txf_axil_write <= '1';
             else
                 txf_axil_write <= '0';
             end if;
+        end if;
+    end process;
+
+    -- The byte that goes with it: datapath, not reset (RST-11), so in its own
+    -- process (RST-12)
+    tx_wdata : process (S_AXI_ACLK)
+    begin
+        if rising_edge(S_AXI_ACLK) then
             txf_axil_data <= wskd_data(7 downto 0);
         end if;
     end process;
@@ -593,7 +626,7 @@ begin
 
     txfifo : entity work.ufifo
         generic map (BW => 8, LGFLEN => LGFLEN, RXFIFO => false)
-        port map (i_clk => S_AXI_ACLK, i_reset => txf_reset,
+        port map (i_clk => S_AXI_ACLK, rst_n => S_AXI_ARESETN, i_flush => txf_reset,
                   i_wr => txf_axil_write, i_data => txf_axil_data, o_empty_n => tx_empty_n,
                   i_rd => txf_read, o_data => tx_data,
                   o_status => txf_status, o_err => txf_err);
@@ -606,12 +639,12 @@ begin
 
     -- Break logic: a TXREG write with bit 9 set holds the line low; writing a
     -- byte without it ends the break.
-    tx_break_ff : process (S_AXI_ACLK)
+    tx_break_ff : process (S_AXI_ACLK, S_AXI_ARESETN)
     begin
-        if rising_edge(S_AXI_ACLK) then
-            if S_AXI_ARESETN = '0' then
-                r_tx_break <= '0';
-            elsif wr_txreg then
+        if S_AXI_ARESETN = '0' then
+            r_tx_break <= '0';
+        elsif rising_edge(S_AXI_ACLK) then
+            if wr_txreg then
                 r_tx_break <= wskd_data(9);
             end if;
         end if;
@@ -621,10 +654,12 @@ begin
 
     -- TX reset: on a master reset or a SETUP write; a write of TXREG with
     -- bit 12 set
-    tx_reset_ff : process (S_AXI_ACLK)
+    tx_reset_ff : process (S_AXI_ACLK, S_AXI_ARESETN)
     begin
-        if rising_edge(S_AXI_ACLK) then
-            if S_AXI_ARESETN = '0' or wr_setup then
+        if S_AXI_ARESETN = '0' then
+            tx_uart_reset <= '1';
+        elsif rising_edge(S_AXI_ACLK) then
+            if wr_setup then
                 tx_uart_reset <= '1';
             elsif wr_txreg then
                 tx_uart_reset <= wskd_data(12);
@@ -636,11 +671,12 @@ begin
 
     cts_n <= to_sl(HARDWARE_FLOW_CONTROL_PRESENT) and i_cts_n;
 
-    -- The UART transmitter itself (its reset is not connected): it reads the
-    -- FIFO whenever there is a byte and it is idle.
+    -- The UART transmitter itself: it reads the FIFO whenever there is a byte
+    -- and it is idle. S_AXI_ARESETN resets it (the original leaves its reset
+    -- unconnected, see the header); it has no soft reset.
     tx : entity work.txuart_v2
         generic map (INITIAL_SETUP => INITIAL_SETUP)
-        port map (i_clk => S_AXI_ACLK, i_reset => '0', i_setup => uart_setup,
+        port map (i_clk => S_AXI_ACLK, rst_n => S_AXI_ARESETN, i_setup => uart_setup,
                   i_break => r_tx_break, i_wr => tx_start, i_data => tx_data,
                   i_cts_n => cts_n, o_uart_tx => uart_tx, o_busy => tx_busy);
 
@@ -660,12 +696,12 @@ begin
     -- Final read register: reads take two clocks
     ----------------------------------------------------------------------------
 
-    preread : process (S_AXI_ACLK)
+    preread : process (S_AXI_ACLK, S_AXI_ARESETN)
     begin
-        if rising_edge(S_AXI_ACLK) then
-            if S_AXI_ARESETN = '0' then
-                r_preread <= '0';
-            elsif axil_read_ready = '1' then
+        if S_AXI_ARESETN = '0' then
+            r_preread <= '0';
+        elsif rising_edge(S_AXI_ACLK) then
+            if axil_read_ready = '1' then
                 r_preread <= '1';
             elsif axil_read_valid = '0' or S_AXI_RREADY = '1' then
                 r_preread <= '0';
@@ -673,6 +709,7 @@ begin
         end if;
     end process;
 
+    -- Read address and read data: datapath, not reset (RST-11)
     read_addr : process (S_AXI_ACLK)
     begin
         if rising_edge(S_AXI_ACLK) then

@@ -24,18 +24,15 @@ ROOT = Path(__file__).resolve().parent.parent
 SCAN_DIRS = (ROOT / "ips", ROOT / "hdl" / "vhdl")
 EXTRA_FILES = (ROOT / "docs" / "reset_templates" / "reset_bridge.vhd",)
 
-# 1:1 UART VHDL modules use synchronous reset and signal initializers until step 1.2.
-_UART_REASON = "1:1 UART VHDL uses synchronous reset and signal initial values until step 1.2"
+# 1:1 translations keep the synchronous reset and initial values of the Verilog. The UART ones in
+# ips/uart/vhdl/ref/ stay that way for good: they are the V3 gold of the reset-refactored files
+# and are not exported.
+_UART_REF_REASON = "1:1 UART VHDL (V3 gold, not exported) keeps synchronous reset and initial values"
 _GPIO_REASON = "1:1 GPIO VHDL uses synchronous reset and signal initial values until step 2.2"
 _INTERCONNECT_REASON = "1:1 interconnect VHDL uses synchronous reset and signal initial values until its reset step"
 PENDING_CONVERSION = {
-    "ips/uart/vhdl/axiluart_phy.vhd": _UART_REASON,
-    "ips/uart/vhdl/axiluart_v2.vhd": _UART_REASON,
-    "ips/uart/vhdl/rxuart.vhd": _UART_REASON,
-    "ips/uart/vhdl/skidbuffer.vhd": _UART_REASON,
-    "ips/uart/vhdl/txuart_v2.vhd": _UART_REASON,
-    "ips/uart/vhdl/uart_phy_adapter.vhd": _UART_REASON,
-    "ips/uart/vhdl/ufifo.vhd": _UART_REASON,
+    **{f"ips/uart/vhdl/ref/{n}.vhd": _UART_REF_REASON
+       for n in ("axiluart_phy", "axiluart_v2", "rxuart", "skidbuffer", "txuart_v2", "uart_phy_adapter", "ufifo")},
     "ips/axilgpio/vhdl/axilgpio.vhd": _GPIO_REASON,
     "hdl/vhdl/interconnect/addrdecode.vhd": _INTERCONNECT_REASON,
 }
@@ -566,14 +563,33 @@ _ENTITY_DECL_RE = re.compile(r"\bentity\s+([A-Za-z]\w*)\s+is\b", re.IGNORECASE)
 _WORK_INST_RE = re.compile(r"\bentity\s+work\.([A-Za-z]\w*)\b", re.IGNORECASE)
 
 
+# An entity declared in more than one file (the UART's 1:1 ref/ copies and the reset-refactored
+# files) resolves to the file in the user's own folder, else to the one named here, else to the
+# copy outside a ref/ folder.
+DEP_OVERRIDE = {
+    # the 1:1 GPIO uses the 1:1 skid buffer until its reset step (roadmap 2.2)
+    ("ips/axilgpio/vhdl/axilgpio.vhd", "skidbuffer"): "ips/uart/vhdl/ref/skidbuffer.vhd",
+}
+
+
+def _pick(user_rel, entity, candidates):
+    if (user_rel, entity) in DEP_OVERRIDE:
+        return DEP_OVERRIDE[(user_rel, entity)]
+    same = [c for c in candidates if c.rsplit("/", 1)[0] == user_rel.rsplit("/", 1)[0]]
+    if same:
+        return same[0]
+    plain = [c for c in candidates if "/ref/" not in c]
+    return (plain or candidates)[0]
+
+
 def _dep_order(target_rel):
     """Return dependency-ordered list of repo-relative files ending with ``target_rel``."""
-    entity_to_file = {}
+    entity_to_files = {}
     deps_by_file = {}
     for rel in ALL_VHDL_FILES:
         masked = _strip_comments_and_mask_strings((ROOT / rel).read_text(encoding="latin-1"))
         for em in _ENTITY_DECL_RE.finditer(masked):
-            entity_to_file[em.group(1).lower()] = rel
+            entity_to_files.setdefault(em.group(1).lower(), []).append(rel)
         deps_by_file[rel] = [wm.group(1).lower() for wm in _WORK_INST_RE.finditer(masked)]
 
     ordered = []
@@ -585,7 +601,8 @@ def _dep_order(target_rel):
             return
         visiting.add(rel)
         for dep_ent in deps_by_file.get(rel, ()):
-            dep_rel = entity_to_file.get(dep_ent)
+            cands = entity_to_files.get(dep_ent)
+            dep_rel = _pick(rel, dep_ent, cands) if cands else None
             if dep_rel and dep_rel != rel:
                 visit(dep_rel)
         visiting.remove(rel)

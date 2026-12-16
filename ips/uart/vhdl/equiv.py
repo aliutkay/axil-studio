@@ -5,7 +5,10 @@
     python3 ips/uart/vhdl/equiv.py txuart_v2    # one module
     python3 ips/uart/vhdl/equiv.py --sweep      # axiluart_phy with every FIFO depth x pin set (288)
 
-Thin wrapper over `scripts/hdlproof.py` (V1 equivalence + V2 parallel resumable sweep).
+Thin wrapper over `scripts/hdlproof.py` (V1 equivalence + V2 parallel resumable sweep). V1 / V2
+prove the 1:1 translation in `ref/` (synchronous reset, initial values as in the Verilog); the
+reset-refactored files next to this script are proven equal to `ref/` after reset by V3
+(`tests/test_uart_reset.py`).
 Needs Yosys with the GHDL plugin (`yosys -m ghdl`). Exit code 0 = every proof passed.
 """
 import functools
@@ -34,8 +37,11 @@ def _v(*names):
     return out
 
 
+REF = os.path.join(HERE, "ref")
+
+
 def _h(*names):
-    return [os.path.join(HERE, n) for n in names]
+    return [os.path.join(REF, n) for n in names]
 
 
 MODULES = {

@@ -23,7 +23,9 @@ Paths are relative to the package folder. The RTL is Verilog-2005, without `loca
 | `hdl/axiluart_v2.v` | Module `axiluart_v2`: ZipCPU axiluart with `hdl/patches/axiluart_v2.patch` applied |
 | `hdl/txuart_v2.v` | Module `txuart_v2`: ZipCPU txuart with corrected parity polarity (`hdl/patches/txuart_v2.patch`) |
 | `hdl/axiluart_phy_pk.v` | HDL Designer wrapper with packed `SLAVE_AXI_REQ/RSP` ports |
-| `vhdl/*.vhd` | The same RTL in VHDL-93 (see *VHDL-93*), `vhdl/equiv.py` its equivalence proof |
+| `vhdl/*.vhd` | The RTL in VHDL-93 with the project reset style (see *VHDL-93* and *Reset*); exported |
+| `vhdl/ref/*.vhd` | The 1:1 VHDL-93 translation of the Verilog (`vhdl/equiv.py` proves it equal); the V3 reference, not exported |
+| `vhdl/reset_v3.py` | V3 proof: `vhdl/*.vhd` equal to `vhdl/ref/` after reset |
 | `sim/cocotb/cocotb_formats_loopback.py` | cocotb on GHDL testbench (6-format loopback, reuses `interface/uart_phy.py`) |
 | `sim/vhdl/tb_formats_loopback.vhd` | Plain VHDL-93 self-checking testbench for the same 6-format loopback scenario |
 | `tests/tb/tb_axiluart_phy.v` | Self-checking testbench (Icarus Verilog) |
@@ -97,22 +99,24 @@ against `vhdl/*.vhd`. Both check the same gapless 100-byte loopback scenario acr
 `5E1`, `6O2`, `7N1`, `8N2`, `8E1`, and `7O1`.
 
 ## VHDL-93
-`vhdl/` holds the same hardware in VHDL-93, translated by hand from the Verilog above (same entity,
-generic and signal names; comments and license headers kept): `skidbuffer.vhd`, `ufifo.vhd`,
+`vhdl/ref/` holds the same hardware in VHDL-93, translated by hand from the Verilog above (same
+entity, generic and signal names; comments and license headers kept): `skidbuffer.vhd`, `ufifo.vhd`,
 `rxuart.vhd`, `txuart_v2.vhd`, `axiluart_v2.vhd`, `uart_phy_adapter.vhd`, `axiluart_phy.vhd`
-(compile in this order). Boolean generics stand for the Verilog `[0:0]` flags, `std_logic_vector`
+(compile in this order). `vhdl/` holds the same files changed to the project reset style (see
+*Reset*); those are the files AXIL Studio exports. Boolean generics stand for the Verilog `[0:0]` flags, `std_logic_vector`
 generics for the vector parameters. Not translated: the ZipCPU `FORMAL` sections and the
 `USE_LITE_UART` variant. The `_pk` wrapper is still written in Verilog by AXIL Studio.
 
 How the translation is checked (`tests/test_uart_vhdl.py`; needs Yosys with the GHDL plugin):
-- `vhdl/equiv.py` proves every module equal to its Verilog original, cycle by cycle, with several
+- `vhdl/equiv.py` proves every `vhdl/ref/` module equal to its Verilog original, cycle by cycle, with several
   parameter sets (Yosys `equiv_make` / `equiv_simple` / `equiv_induct`, initial values included)
   and prints the resources of both side by side for the target families (PolarFire with Yosys
   `synth_microchip`, Cyclone V with `synth_intel_alm`). Counts differ by a few cells either way,
   since the mappers do not get the same netlist shape; the test only stops a gross blow-up (1.5x).
   Final numbers come from Libero / Quartus (roadmap V8).
-- GHDL analyses the files with `--std=93 -Wall`.
-- The netlist GHDL makes from the VHDL passes the Verilog testbenches of `tests/tb`.
+- GHDL analyses and elaborates both file sets with `--std=93 -Wall`.
+- The netlist GHDL makes from `vhdl/` (the reset-refactored files) passes the Verilog testbenches
+  of `tests/tb`.
 ```
 python3 vhdl/equiv.py                 # all modules
 python3 vhdl/equiv.py axiluart_phy    # one module
@@ -136,6 +140,66 @@ python3 vhdl/equiv.py --sweep vhdl/sweep.log --resume --jobs 2   # parameter swe
   (e.g. 480 -> 481). The logic is still proven equivalent, so the extra flip-flop does not change
   behaviour; Yosys keeps one redundant flip-flop on the VHDL side. Not yet traced to a signal (open
   item). Every other set has equal FF counts.
+
+## Reset (roadmap step 1.2)
+The files in `vhdl/` follow `docs/RESET_STANDARD.md`; each file's header says what it resets and why.
+Converted by hand, process by process, from `vhdl/ref/`.
+
+- **Style.** Control registers sit in `process (clk, rst_n)` with `if rst_n = '0' then <constants>
+  elsif rising_edge(clk)`; the reset branch tests only the reset (RST-13) and assigns only constants
+  (RST-08). No initial values (RST-07). `S_AXI_ARESETN` comes from the system's reset bridge
+  (RST-01, D1) and is the asynchronous reset of the whole IP; no bridge inside the IP.
+- **What is reset.** Every register the original resets with its synchronous reset gets the same value
+  as its asynchronous reset (RST-09). A register the original only initialises gets that value as its
+  reset value: `txuart_v2` `r_setup` (`INITIAL_SETUP`), `uart_phy_adapter` `rx_sync` (`"11"`, idle
+  line), `rxuart` `zero_baud_counter` (`'0'`). Pins reset to their idle levels (RST-19): TX `'1'`,
+  RTS, DE / /RE through the adapter's sequencer.
+- **What is not reset.** The FIFO memory (RST-10) and datapath that is loaded before it is read
+  (RST-11), each in its own clock-only process (RST-12): `skidbuffer` `r_data` (and `ro_data` without
+  `OPT_LOWPOWER`), `ufifo` `r_data` / `last_write`, `rxuart` `data_reg`, `txuart_v2` `lcl_data` /
+  `calc_parity`, the AXI read data / read address, the TX FIFO write data, the PHY read data.
+- **The original synchronous `i_reset` inputs.** Removed where they only repeated the bus reset or
+  were tied to `'0'` (`skidbuffer`, `txuart_v2`, `uart_phy_adapter`; `rst_n` takes their place);
+  kept and renamed where they are a real soft reset driven by a register write (RST-14): `ufifo`
+  `i_flush` (FIFO flush) and `rxuart` `i_rx_reset` (receiver reset).
+- **Intended difference.** `S_AXI_ARESETN` also resets the transmitter, whose reset the original leaves
+  unconnected: a reset during a character ends it and TX goes idle at once.
+
+### V3: the refactored files against `vhdl/ref/` (`vhdl/reset_v3.py`, `tests/test_uart_reset.py`)
+After a hard reset, and around every later hard or soft reset, every output of the refactored module
+equals the 1:1 module on every clock. Datapath outputs that are not reset are compared while their
+valid is high (`o_data` / `o_valid`, `o_empty_n`, `o_wr`, `S_AXI_RDATA` / `S_AXI_RVALID`). Two
+assumptions, both from the reset standard: a hard reset lasts at least two clocks (the RST-03 bridge
+has at least two flip-flops), and the 1:1 reference carries the intended changes above (a temporary
+copy made by `reset_v3.py`; `vhdl/ref/` is never changed). A forgotten reset is caught: `skidbuffer`
+without `r_valid`'s reset fails V3 (`tests/test_uart_reset.py`).
+
+| Module | Sets | Result | Yosys LUT / FF, PolarFire (ref -> refactored) |
+|---|---|---|---|
+| `skidbuffer` | 8 | **proven** (full induction) | e.g. OUTREG: 16 -> 13 / 18 -> 18 |
+| `txuart_v2` | 3 | bounded, 40 clocks | 153 -> 155 / 77 -> 77 |
+| `uart_phy_adapter` | 3 | bounded, 24 clocks | 157 -> 153 / 104 -> 104 |
+| `rxuart` | 3 | bounded, 24 clocks | 170 -> 234 / 114 -> 114 |
+| `ufifo` | 4 | bounded, FIFO depth + 4 clocks, at most 20 | e.g. LGFLEN 5: 41 -> 64 / 39 -> 39 |
+| `axiluart_v2` | 3 | bounded, 16 clocks | defaults: 470 -> 557 / 351 -> 351 |
+| `axiluart_phy` | 4 | bounded, 16 clocks | defaults: 682 -> 766 / 496 -> 496 |
+
+Bounded (roadmap principle 6, D6): no difference within that many clocks after reset; the full proof
+does not close in reasonable time because of wide counters (24-bit baud counters, 16-bit DE timers),
+the FIFO memory that is not reset, or the size of the whole IP. Closing them (induction invariants,
+a full FIFO pointer wrap) is a later stage. The `ufifo` sets with 16 or more entries take up to
+30 minutes each and the whole IP a few minutes per set: `tests/test_uart_reset.py` runs them only
+with `AXIL_LONG_PROOFS=1` (`python3 vhdl/reset_v3.py` runs everything). The two `axiluart_phy` sets
+with LGFLEN 5 and 6 need about 7 GB for the SAT solver at 16 clocks (WSL: `ulimit -v 6800000`, one
+proof at a time); with 3 GB the solver stops at 11–14 clocks without a difference. `rxuart` compares data bits that are undefined in both
+designs as equal (a frame shorter than 8 bits leaves bits of `data_reg` unwritten in both).
+
+**Resources.** FF counts are equal everywhere. The LUT increase of `rxuart` and `ufifo` (and of the IP,
+which contains them) comes from flip-flops with both an asynchronous reset and a synchronous soft
+reset (receiver reset, FIFO flush): Yosys spends LUTs on the synchronous part (PolarFire 170 -> 234, Cyclone V 97 -> 156), Libero
+(Synplify Pro, PolarFire MPF100T) gives **86 -> 106 LUT4, 114 -> 114 DFF** for the same change. The
+test guards PolarFire (1.5x); Cyclone V is reported only, since `synth_intel_alm` cannot map that
+flip-flop.
 
 ## Hardware validation
 Without a PC: `examples/selftest/uart_selftest.s` is a loopback self-test for the command sequencer

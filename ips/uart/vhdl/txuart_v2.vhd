@@ -1,9 +1,19 @@
 --------------------------------------------------------------------------------
 -- Entity      : txuart_v2
 -- Standard    : VHDL-93
--- Translated  : from ips/uart/hdl/txuart_v2.v (same behaviour cycle by cycle,
---               proven equivalent with Yosys + GHDL, see tests/test_uart_vhdl.py).
+-- Translated  : from ips/uart/hdl/txuart_v2.v. The 1:1 translation (proven
+--               equal to the Verilog, tests/test_uart_vhdl.py) is ref/txuart_v2.vhd.
 --               The FORMAL section of the Verilog original is not translated.
+-- Reset       : docs/RESET_STANDARD.md (roadmap step 1.2), checked equal to ref/
+--               after reset (bounded V3, vhdl/reset_v3.py). rst_n replaces the
+--               synchronous i_reset of the original (axiluart_v2, its only user,
+--               leaves it unconnected). It resets asynchronously, to the values the
+--               original's i_reset gives: the CTS synchronizer, the state machine,
+--               the baud counter and last_state (RST-09), and the TX line to idle
+--               '1' (RST-19). r_setup, which the original only initialises, resets
+--               to INITIAL_SETUP. lcl_data and calc_parity are
+--               loaded while idle, before they are used, and are not reset
+--               (RST-11). No initial values (RST-07).
 --
 -- Original    : txuart.v of wbuart32 (a full featured UART with simulator),
 --               parity polarity fixed (v2, see calc_parity)
@@ -17,7 +27,7 @@
 --   while the core is busy will just cause your data to be lost. The output
 --   will be placed on the o_uart_tx output line. If you wish to set/send a
 --   break condition, assert the i_break line otherwise leave it low.
---   There is a synchronous reset line, logic high.
+--   There is an asynchronous reset line, logic low (rst_n).
 --
 --   i_setup[30]    zero to use hardware flow control, one to ignore it
 --   i_setup[29:28] data bits: 00 = 8, 01 = 7, 10 = 6, 11 = 5
@@ -57,7 +67,7 @@ entity txuart_v2 is
     );
     port (
         i_clk     : in  std_logic;
-        i_reset   : in  std_logic;
+        rst_n     : in  std_logic;      -- asynchronous reset, active low
         i_setup   : in  std_logic_vector(30 downto 0);
         i_break   : in  std_logic;
         i_wr      : in  std_logic;
@@ -88,7 +98,7 @@ architecture rtl of txuart_v2 is
     constant TXU_BREAK       : unsigned(3 downto 0) := x"E";
     constant TXU_IDLE        : unsigned(3 downto 0) := x"F";
 
-    signal r_setup           : std_logic_vector(30 downto 0) := INITIAL_SETUP;
+    signal r_setup           : std_logic_vector(30 downto 0);
     signal clocks_per_baud   : unsigned(27 downto 0);
     signal break_condition   : unsigned(27 downto 0);
     signal hw_flow_control   : std_logic;
@@ -99,17 +109,14 @@ architecture rtl of txuart_v2 is
     signal parity_odd        : std_logic;
     signal fixdp_value       : std_logic;
 
-    signal baud_counter      : unsigned(27 downto 0) := x"0000005";
-    signal state             : unsigned(3 downto 0) := TXU_IDLE;
-    signal lcl_data          : std_logic_vector(7 downto 0) := x"FF";
-    signal calc_parity       : std_logic := '0';
-    signal r_busy            : std_logic := '1';
-    signal zero_baud_counter : std_logic := '0';
-    signal last_state        : std_logic := '0';
-    signal uart_tx           : std_logic := '1';
-
-    -- No initial values: the transmitter starts in a long wait state, and an initial value
-    -- would keep the synthesizer from optimizing this pin away when it is tied to '1'.
+    signal baud_counter      : unsigned(27 downto 0);
+    signal state             : unsigned(3 downto 0);
+    signal lcl_data          : std_logic_vector(7 downto 0);
+    signal calc_parity       : std_logic;
+    signal r_busy            : std_logic;
+    signal zero_baud_counter : std_logic;
+    signal last_state        : std_logic;
+    signal uart_tx           : std_logic;
     signal q_cts_n           : std_logic;
     signal qq_cts_n          : std_logic;
     signal ck_cts            : std_logic;
@@ -130,29 +137,27 @@ begin
     -- First step ... handle any hardware flow control, if so enabled. Clock in
     -- the flow control data, two clocks to avoid metastability. Default to
     -- using hardware flow control (uart_setup[30]==0 to use it).
-    cts : process (i_clk)
+    cts : process (i_clk, rst_n)
     begin
-        if rising_edge(i_clk) then
-            if i_reset = '1' then
-                qq_cts_n <= '1';
-                q_cts_n  <= '1';
-                ck_cts   <= '0';
-            else
-                qq_cts_n <= q_cts_n;
-                q_cts_n  <= i_cts_n;
-                ck_cts   <= (not qq_cts_n) or (not hw_flow_control);
-            end if;
+        if rst_n = '0' then
+            qq_cts_n <= '1';
+            q_cts_n  <= '1';
+            ck_cts   <= '0';
+        elsif rising_edge(i_clk) then
+            qq_cts_n <= q_cts_n;
+            q_cts_n  <= i_cts_n;
+            ck_cts   <= (not qq_cts_n) or (not hw_flow_control);
         end if;
     end process;
 
     -- r_busy, state
-    fsm : process (i_clk)
+    fsm : process (i_clk, rst_n)
     begin
-        if rising_edge(i_clk) then
-            if i_reset = '1' then
-                r_busy <= '1';
-                state  <= TXU_IDLE;
-            elsif i_break = '1' then
+        if rst_n = '0' then
+            r_busy <= '1';
+            state  <= TXU_IDLE;
+        elsif rising_edge(i_clk) then
+            if i_break = '1' then
                 state  <= TXU_BREAK;
                 r_busy <= '1';
             elsif zero_baud_counter = '0' then
@@ -212,9 +217,11 @@ begin
 
     -- r_setup
     -- Our setup register. Accept changes between any pair of transmitted words.
-    setup : process (i_clk)
+    setup : process (i_clk, rst_n)
     begin
-        if rising_edge(i_clk) then
+        if rst_n = '0' then
+            r_setup <= INITIAL_SETUP;
+        elsif rising_edge(i_clk) then
             if r_busy = '0' then
                 r_setup <= i_setup;
             end if;
@@ -222,7 +229,8 @@ begin
     end process;
 
     -- lcl_data
-    -- Our working copy of i_data, shifted right at every baud change.
+    -- Our working copy of i_data, shifted right at every baud change. Loaded
+    -- whenever the transmitter is idle, so it is not reset (RST-11).
     shifter : process (i_clk)
     begin
         if rising_edge(i_clk) then
@@ -240,12 +248,13 @@ begin
     --   lcl_data[0] during any data transfer, but only at the baud change
     --   PARITY during the parity bit
     --   '1' at all other times (stop bits, idle, etc)
-    txd : process (i_clk)
+    --   The line drives a pin: idle '1' during reset (RST-19).
+    txd : process (i_clk, rst_n)
     begin
-        if rising_edge(i_clk) then
-            if i_reset = '1' then
-                uart_tx <= '1';
-            elsif i_break = '1' or (i_wr = '1' and r_busy = '0') then
+        if rst_n = '0' then
+            uart_tx <= '1';
+        elsif rising_edge(i_clk) then
+            if i_break = '1' or (i_wr = '1' and r_busy = '0') then
                 uart_tx <= '0';
             elsif zero_baud_counter = '1' then
                 if state(3) = '0' then
@@ -267,6 +276,7 @@ begin
     -- v2: the original seeded calc_parity with i_setup[24] (1 = even), which
     -- produced odd parity for "even" and vice versa. Even parity is the XOR
     -- of the data bits, so the seed is not bit 24.
+    -- Loaded whenever the transmitter is idle, so it is not reset (RST-11).
     parity : process (i_clk)
     begin
         if rising_edge(i_clk) then
@@ -292,14 +302,14 @@ begin
     -- next bit. After a break or a reset we wait 16 baud intervals before a
     -- start bit; in the idle state the counter stops, so that a request to
     -- transmit starts at once.
-    baud : process (i_clk)
+    baud : process (i_clk, rst_n)
     begin
-        if rising_edge(i_clk) then
-            if i_reset = '1' then
-                -- Give ourselves 16 bauds before being ready
-                baud_counter      <= unsigned(INITIAL_SETUP(23 downto 0)) & x"0";
-                zero_baud_counter <= '0';
-            elsif i_break = '1' then
+        if rst_n = '0' then
+            -- Give ourselves 16 bauds before being ready
+            baud_counter      <= unsigned(INITIAL_SETUP(23 downto 0)) & x"0";
+            zero_baud_counter <= '0';
+        elsif rising_edge(i_clk) then
+            if i_break = '1' then
                 -- Give ourselves 16 bauds before being ready
                 baud_counter      <= break_condition;
                 zero_baud_counter <= '0';
@@ -333,12 +343,12 @@ begin
     end process;
 
     -- last_state
-    last : process (i_clk)
+    last : process (i_clk, rst_n)
     begin
-        if rising_edge(i_clk) then
-            if i_reset = '1' then
-                last_state <= '0';
-            elsif dblstop = '1' then
+        if rst_n = '0' then
+            last_state <= '0';
+        elsif rising_edge(i_clk) then
+            if dblstop = '1' then
                 if state = TXU_SECOND_STOP then
                     last_state <= '1';
                 else

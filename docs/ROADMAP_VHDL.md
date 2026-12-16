@@ -352,11 +352,12 @@ the generic editor records. Do this after Phase 1, when the generic editor exist
 | 0.4 | done | `ips/uart/sim/{cocotb,vhdl}`, `tests/test_uart_sim.py` |
 | 0.5 | done | `tests/test_vhdl_rules.py` |
 | 1.1 | 272 / 288 proven, 0 failed; 16 LGFLEN=10 sets deferred (long run, low risk); 24 sets with one extra VHDL FF (HAS_TX=0, LGFLEN>=9) reported | `ips/uart/vhdl/sweep.log`, `ips/uart/docs/README.md` |
-| 1.2 – 1.6 | not started | |
+| 1.2 | done: V3 skidbuffer 8 / 8 proven; txuart_v2, uart_phy_adapter, rxuart, ufifo, axiluart_v2, axiluart_phy bounded (40 / 24 / 24 / <=20 / 16 / 16 clocks), 0 failed; mutation caught; V4 clean; FF equal, rxuart LUT +23 % in Libero | `ips/uart/vhdl/reset_v3.py`, `tests/test_uart_reset.py`, `ips/uart/docs/README.md` |
+| 1.3 – 1.6 | not started | |
 | 2.1 | done: V1 6 / 6, V2 88 / 88 proven | `ips/axilgpio/vhdl/`, `tests/test_gpio_vhdl.py` |
 | 2.2 – 2.6 | not started | |
 | 3.1 addrdecode | done: V1 8 / 8, V2 48 / 48 proven | `hdl/vhdl/interconnect/addrdecode.vhd`, `tests/test_addrdecode_vhdl.py` |
-| V8 Libero | done for finished blocks (30 / 30 runs, 0 errors, no >1.5x blow-ups; wide `std_logic_vector` generics work in Synplify; Quartus open / not installed). Findings: `VHDL_93` project mode required (`VHDL2008` rejects `uart_phy_adapter.vhd:93` `CD371`); `axilgpio.v:467` rejects `NIN=32` (`CS101`) while `axilgpio.vhd` passes. | `scripts/libero_report.py`, `tests/test_libero_report.py`, `ips/uart/vhdl/libero*.log`, `ips/axilgpio/vhdl/libero.log`, `hdl/vhdl/interconnect/libero_addrdecode.log` |
+| V8 Libero | done for finished blocks (30 / 30 runs, 0 errors, no >1.5x blow-ups; wide `std_logic_vector` generics work in Synplify; Quartus open / not installed). Findings: `VHDL_93` project mode required (`VHDL2008` rejected `uart_phy_adapter.vhd:93` `CD371`; fixed in 1.2 with a typed constant); `axilgpio.v:467` rejects `NIN=32` (`CS101`) while `axilgpio.vhd` passes. | `scripts/libero_report.py`, `tests/test_libero_report.py`, `ips/uart/vhdl/libero*.log`, `ips/axilgpio/vhdl/libero.log`, `hdl/vhdl/interconnect/libero_addrdecode.log` |
 | 3.3a axilgen V5 (Verilog output) | done: 16 / 16 proven (k-induction), 11 / 11 mutations caught | `scripts/axilgen_v5.py`, `verif/axil/`, `tests/test_axilgen_v5.py` |
 | 3.x | not started | |
 | 4.x | not started | |
