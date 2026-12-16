@@ -13,8 +13,10 @@ the RTL in `hdl/` and the HDL generator in `generator/`.
 | `hdl/axilgpio_pk.v` | HDL Designer wrapper with packed `SLAVE_AXI_REQ/RSP` ports |
 | `hdl/axilgpio_a32.v` | Wrapper with a 32-bit AXI address (the core uses `[4:0]`) |
 | `hdl/axilgpio_axi4.v` | Full AXI4 slave wrapper (IDs, one transfer at a time in each direction) |
-| `vhdl/axilgpio.vhd` | The same core in VHDL-93 (see *VHDL-93*); needs `ips/uart/vhdl/skidbuffer.vhd` |
-| `vhdl/equiv.py` | Its equivalence proof against `hdl/axilgpio.v` (V1 sets and V2 sweep) |
+| `vhdl/axilgpio.vhd` | Reset-refactored VHDL-93 core (`S_AXI_ARESETN` async reset, no initial values; see *Reset*); needs `ips/uart/vhdl/skidbuffer.vhd` |
+| `vhdl/ref/axilgpio.vhd` | 1:1 VHDL-93 translation of `hdl/axilgpio.v` (V3 gold, not exported); needs `ips/uart/vhdl/ref/skidbuffer.vhd` |
+| `vhdl/equiv.py` | Equivalence proof of `vhdl/ref/axilgpio.vhd` against `hdl/axilgpio.v` (V1 sets and V2 sweep) |
+| `vhdl/gpio_reset_v3.py` | V3 equivalence proof (`vhdl/ref/axilgpio.vhd` vs reset-refactored `vhdl/axilgpio.vhd`) |
 | `generator/` | HDL generator: number of outputs and inputs, outputs after reset, skid buffer → `NOUT`, `NIN`, `DEFAULT_OUTPUT`, `OPT_SKIDBUFFER` |
 
 ## Registers
@@ -33,15 +35,15 @@ In AXIL Studio the register map, the value meanings and the descriptions are in 
 register structure is fixed (it is the core's), so the Register Map Editor keeps it locked.
 
 ## VHDL-93
-`vhdl/axilgpio.vhd` is a hand translation of `hdl/axilgpio.v` (roadmap step 2.1): same entity, generic
-and port names, the same synchronous reset and initial values (the reset refactor is step 2.2). It
-uses the skid buffer already translated for the uart IP: compile `ips/uart/vhdl/skidbuffer.vhd`, then
+`vhdl/ref/axilgpio.vhd` is the 1:1 hand translation of `hdl/axilgpio.v` (roadmap step 2.1, V3 gold, not
+exported): same entity, generic and port names, synchronous reset and initial values. `vhdl/axilgpio.vhd`
+is the reset-refactored version (step 2.2, see *Reset*); compile `ips/uart/vhdl/skidbuffer.vhd`, then
 `vhdl/axilgpio.vhd`. `DEFAULT_OUTPUT` is a 32-bit generic (VHDL-93 generics cannot depend on `NOUT`);
 only its low `NOUT` bits are used. Not translated: the ZipCPU `FORMAL` section. The wrappers
 (`_pk`, `_a32`, `_axi4`) are still Verilog (step 2.3).
 
-How the translation is checked (`tests/test_gpio_vhdl.py`; needs Yosys with the GHDL plugin):
-- V1: `vhdl/equiv.py` proves the VHDL equal to the Verilog, cycle by cycle (Yosys `equiv_make` /
+How the 1:1 translation is checked (`tests/test_gpio_vhdl.py`; needs Yosys with the GHDL plugin):
+- V1: `vhdl/equiv.py` proves `vhdl/ref/axilgpio.vhd` equal to the Verilog, cycle by cycle (Yosys `equiv_make` /
   `equiv_simple` / `equiv_induct`, initial values included), for 6 parameter sets, and compares the
   resources for the target families (PolarFire with Yosys `synth_microchip`, Cyclone V with
   `synth_intel_alm`). With `OPT_LOWPOWER` and the write skid buffer, Yosys simplifies the upper bits
@@ -88,4 +90,40 @@ Microchip Libero SoC 2026.1 / Synplify Pro `Y-2026.03M` (`PolarFire MPF100T FCG4
 
 ```bash
 python scripts/libero_report.py --block gpio
+```
+
+## Reset (roadmap step 2.2)
+
+`vhdl/axilgpio.vhd` is converted by hand, process by process, from `vhdl/ref/axilgpio.vhd` following
+`docs/RESET_STANDARD.md` and `docs/VHDL_CODING_RULES.md`. It instantiates the reset-refactored
+`ips/uart/vhdl/skidbuffer.vhd` (step 1.2) and drives `rst_n => S_AXI_ARESETN` directly without an
+inverted `i_reset` signal (RST-04, RST-21). No signal carries a `:=` initial value (RST-07).
+
+- **Control-path and pin-driving registers (async active-low reset on `S_AXI_ARESETN = '0'`, RST-09, RST-19, RST-21):**
+  - `axil_awready` (when `not OPT_SKIDBUFFER`), `axil_bvalid`, `axil_read_valid`: reset to `'0'`.
+  - `r_gpio`: drives output pins `o_gpio`; reset to constant `C_DEFAULT_GPIO` (`DEFAULT_OUTPUT(NOUT-1 downto 0)` zero-extended to 32 bits, RST-08), keeping bits `31 downto NOUT` at `'0'` when `NOUT < 32`.
+  - `r_int` (when `NIN > 0`): drives interrupt output pin `o_int`; reset to `'0'`.
+  - `q_gpio`, `qq_gpio`, `last_gpio` (when `NIN > 0`): 2-FF input CDC synchronizer and edge-detection history feeding `IN_DATA` and `toggled`; reset to `'0'`.
+  - `toggled`, `r_mask` (when `NIN > 0`): change-detection W1C flags (W1C clear stays synchronous inside the clocked branch, RST-14) and interrupt mask register; reset to `'0'`.
+- **Datapath register (`axil_read_data`):** split into two `OPT_LOWPOWER` generate branches (the reset branch tests only `S_AXI_ARESETN`, RST-13). When `OPT_LOWPOWER` is true, `axil_read_data` resets asynchronously to zero; when `OPT_LOWPOWER` is false, it sits in a clock-only `process (S_AXI_ACLK)` without reset (RST-11, RST-12).
+
+### V3, mutation, and V4 (`vhdl/gpio_reset_v3.py`, `tests/test_gpio_reset.py`, `tests/test_vhdl_rules.py`)
+
+- **V3:** proves `vhdl/axilgpio.vhd` equal to `vhdl/ref/axilgpio.vhd` after a hard reset (>= 2 clocks, RST-03) and around any later reset. Full temporal induction does not converge (`axilwskid.r_data` with `OPT_SKIDBUFFER` and `r_mask` with `NIN > 0` can stay unobserved for arbitrarily many cycles), so bounded proofs from reset are used (roadmap principle 6, decision D6): **6 / 6** sets pass (12 / 8 / 16 / 16 / 10 / 16 clocks, 0 failed). When `not OPT_LOWPOWER`, `S_AXI_RDATA` is compared while `S_AXI_RVALID` is high (`hdlproof` `qualify`).
+- **Mutation:** removing the asynchronous reset of `axil_bvalid` (`bvalid_proc`) fails V3 (`test_forgotten_reset_is_caught`).
+- **V4 / strict VHDL-93:** `tests/test_vhdl_rules.py` passes all static rules on `vhdl/axilgpio.vhd` (`vhdl/ref/axilgpio.vhd` sits in `PENDING_CONVERSION` and `DEP_OVERRIDE`), and GHDL analyses both `vhdl/axilgpio.vhd` and `vhdl/ref/axilgpio.vhd` with `--std=93 -Wall` (0 warnings) and elaborates across generics including `OPT_LOWPOWER=true`.
+
+**Resources (`vhdl/ref/axilgpio.vhd` -> `vhdl/axilgpio.vhd`, Yosys, V3):** FF counts are equal across all 6 sets (`CARRY = 0`, `RAM = 0` everywhere), and `tests/test_gpio_reset.py` enforces the 1.5x + 4 blow-up guard on both target families.
+
+| Set | V3 | Time | PolarFire LUT | PolarFire FF | Cyclone V LUT | Cyclone V FF |
+|---|---|---|---|---|---|---|
+| `defaults` (NOUT 30, NIN 5) | BOUNDED(12) | 24.5 s | 222 -> 190 | 131 -> 131 | 141 -> 146 | 131 -> 131 |
+| `NOUT=32, NIN=32` | BOUNDED(8) | 59.0 s | 391 -> 379 | 272 -> 272 | 302 -> 299 | 272 -> 272 |
+| `NOUT=8, NIN=0` | BOUNDED(16) | 6.3 s | 37 -> 35 | 32 -> 32 | 39 -> 49 | 32 -> 32 |
+| `NOUT=1, NIN=1, OPT_SKIDBUFFER=0` | BOUNDED(16) | 4.6 s | 21 -> 22 | 11 -> 11 | 16 -> 16 | 11 -> 11 |
+| `NOUT=12, NIN=9, OPT_LOWPOWER=1` | BOUNDED(10) | 12.7 s | 171 -> 171 | 95 -> 95 | 125 -> 112 | 95 -> 95 |
+| `NOUT=17, NIN=20, no skid, LP, AW=8` | BOUNDED(16) | 49.2 s | 208 -> 189 | 141 -> 141 | 150 -> 134 | 141 -> 141 |
+
+```bash
+python3 vhdl/gpio_reset_v3.py
 ```

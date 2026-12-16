@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
-"""Prove that the VHDL-93 translation of the axilgpio IP behaves exactly like the Verilog original.
+"""Prove that the 1:1 VHDL-93 translation of the axilgpio IP behaves exactly like the Verilog original.
 
     python3 ips/axilgpio/vhdl/equiv.py          # every parameter set
     python3 ips/axilgpio/vhdl/equiv.py --sweep ips/axilgpio/vhdl/sweep.log [--resume] [--jobs N]
 
-Thin wrapper over `scripts/hdlproof.py` (V1 equivalence). The skid buffer is the one already
-proven for the uart IP: its 1:1 translation ips/uart/vhdl/ref/skidbuffer.vhd (synchronous reset,
-like this 1:1 GPIO; the GPIO moves to the reset-refactored skid buffer in roadmap step 2.2).
+Thin wrapper over `scripts/hdlproof.py` (V1 equivalence). Points at `ref/axilgpio.vhd` (the 1:1
+translation, V3 gold) and the 1:1 skid buffer `ips/uart/vhdl/ref/skidbuffer.vhd`; the
+reset-refactored `axilgpio.vhd` is checked against `ref/` by `gpio_reset_v3.py`.
 Needs Yosys with the GHDL plugin (`yosys -m ghdl`). Exit code 0 = every proof passed.
 """
 import os
@@ -23,8 +23,9 @@ if SCRIPTS not in sys.path:
 import hdlproof  # noqa: E402
 from hdlproof import B, N, U  # noqa: E402
 
+REF = os.path.join(HERE, "ref")
 VERILOG = [os.path.join(IP, "hdl", "axilgpio.v"), os.path.join(ROOT, "hdl", "v2005", "common", "skidbuffer.v")]
-VHDL = [os.path.join(ROOT, "ips", "uart", "vhdl", "ref", "skidbuffer.vhd"), os.path.join(HERE, "axilgpio.vhd")]
+VHDL = [os.path.join(ROOT, "ips", "uart", "vhdl", "ref", "skidbuffer.vhd"), os.path.join(REF, "axilgpio.vhd")]
 
 # DEFAULT_OUTPUT is [NOUT-1:0] in Verilog and a 32-bit vector in VHDL (VHDL-93 generics cannot
 # depend on other generics); only the low NOUT bits are used, so the values below fit NOUT.

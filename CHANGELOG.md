@@ -18,6 +18,27 @@ Geliştirme aşamaları: **early-alpha → alpha → beta → release**. AXIL St
 
 
 
+## early-alpha 0.1.112 — GPIO VHDL: asenkron reset, başlangıç değeri yok (2.2)
+
+- `ips/axilgpio/vhdl/axilgpio.vhd` `docs/RESET_STANDARD.md` ve `docs/VHDL_CODING_RULES.md`'ye göre elle,
+  süreç süreç dönüştürüldü: `S_AXI_ARESETN` aktif-düşük asenkron reset (`skidbuffer` örneklerine doğrudan
+  `rst_n => S_AXI_ARESETN`, ters çevrilmiş `i_reset` yok), `:=` başlangıç değeri yok, çıkış pinlerini süren
+  `r_gpio` (`C_DEFAULT_GPIO`) ve `r_int` ile kontrol/CDC register'ları (`axil_awready`, `axil_bvalid`,
+  `axil_read_valid`, `q_gpio`, `qq_gpio`, `last_gpio`, `toggled`, `r_mask`) asenkron reset alır;
+  `axil_read_data` yalnızca `OPT_LOWPOWER` iken asenkron sıfırlanır, aksi halde resetsiz saat-süreci veri
+  yoludur.
+- 1:1 çeviri `ips/axilgpio/vhdl/ref/axilgpio.vhd` altına V3 altını olarak kopyalandı (dışa aktarılmaz);
+  `ips/axilgpio/vhdl/equiv.py` ve `tests/test_gpio_vhdl.py` (V1 / V2) artık `ref/` dosyasını kanıtlıyor.
+- V3 (`ips/axilgpio/vhdl/gpio_reset_v3.py`, `tests/test_gpio_reset.py`): skid buffer ve maske
+  register'larının gözlenmeyen durumu nedeniyle tam indüksiyon kapanmadığından resetten sınırlı kanıt
+  kullanıldı; 6 / 6 parametre seti geçti (12 / 8 / 16 / 16 / 10 / 16 saat çevrimi, 0 başarısız;
+  `not OPT_LOWPOWER` durumunda `S_AXI_RDATA` `S_AXI_RVALID` ile nitelenir). Unutulan reset mutasyonu
+  (`bvalid_proc`) yakalanıyor. PolarFire ve Cyclone V'te tüm setlerde FF sayıları birebir eşit
+  (`CARRY = 0`, `RAM = 0`), 1,5x + 4 patlama koruması geçiyor.
+- V4 (`tests/test_vhdl_rules.py`): `axilgpio.vhd` statik kurallardan ve `ghdl -a --std=93 -Wall`
+  denetiminden hatasız geçiyor; `ref/axilgpio.vhd` `PENDING_CONVERSION` ve `DEP_OVERRIDE` listelerine
+  taşındı. `ips/axilgpio/docs/README.md` ve `docs/ROADMAP_VHDL.md` güncellendi.
+
 ## early-alpha 0.1.111 — interconnect VHDL reset dönüşümü (yol haritası 3.1)
 
 - `addrdecode.vhd` ve `axilxbar.vhd` `docs/RESET_STANDARD.md`'ye göre elle dönüştürüldü: asenkron
