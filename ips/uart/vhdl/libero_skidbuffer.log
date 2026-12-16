@@ -1,0 +1,12 @@
+# Libero V8 synthesis report
+# block: skidbuffer
+# libero_version: 2026.1.0.17
+# synplify_version: Synplify Pro (R) Y-2026.03M, Build 112R, May 25 2026
+# device: PolarFire MPF100T FCG484 STD
+# param_method: configure_tool SYNTHESIZE SYNPLIFY_OPTIONS set_option -hdl_param -set (VHDL_93 via project_settings -vhdl_mode {VHDL_93})
+OK | block=skidbuffer | set=defaults | lang=verilog | LUT4=13 | DFF=18 | ARI1=0 | RAM=0 | MACC=0 | errors=0 | warnings=82 | design_warnings=11 | ram_detail=none | generics=defaults
+OK | block=skidbuffer | set=defaults | lang=vhdl | LUT4=13 | DFF=18 | ARI1=0 | RAM=0 | MACC=0 | errors=0 | warnings=78 | design_warnings=7 | ram_detail=none | generics=defaults
+OK | block=skidbuffer | set=no_outreg | lang=verilog | LUT4=11 | DFF=9 | ARI1=0 | RAM=0 | MACC=0 | errors=0 | warnings=78 | design_warnings=7 | ram_detail=none | generics=OPT_LOWPOWER=0,OPT_OUTREG=0,DW=8
+OK | block=skidbuffer | set=no_outreg | lang=vhdl | LUT4=11 | DFF=9 | ARI1=0 | RAM=0 | MACC=0 | errors=0 | warnings=76 | design_warnings=5 | ram_detail=none | generics=opt_lowpower=false,opt_outreg=false,dw=8
+OK | block=skidbuffer | set=lowpower | lang=verilog | LUT4=17 | DFF=18 | ARI1=0 | RAM=0 | MACC=0 | errors=0 | warnings=82 | design_warnings=11 | ram_detail=none | generics=OPT_LOWPOWER=1,OPT_OUTREG=1,DW=8
+OK | block=skidbuffer | set=lowpower | lang=vhdl | LUT4=17 | DFF=18 | ARI1=0 | RAM=0 | MACC=0 | errors=0 | warnings=78 | design_warnings=7 | ram_detail=none | generics=opt_lowpower=true,opt_outreg=true,dw=8

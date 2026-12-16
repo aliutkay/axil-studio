@@ -18,6 +18,14 @@ Geliştirme aşamaları: **early-alpha → alpha → beta → release**. AXIL St
 
 
 
+## (sürüm değişmedi) — Biten VHDL blokları için Libero V8 sentez raporları
+
+- `scripts/libero_report.py`: PolarFire (`MPF100T FCG484 STD`) için Libero SoC 2026.1 / Synplify Pro `Y-2026.03M` toplu sentez ve `.srr` kaynak ayrıştırma aracı eklendi; generic/parametreler `SYNPLIFY_OPTIONS` (`set_option -hdl_param -set`) ve `project_settings -vhdl_mode {VHDL_93}` ile uygulanıp sentez günlüklerinden doğrulanıyor.
+- `ips/uart/vhdl/libero.log`, `ips/uart/vhdl/libero_skidbuffer.log`, `ips/axilgpio/vhdl/libero.log`, `hdl/vhdl/interconnect/libero_addrdecode.log`: dört blok ve toplam 30 koşum (`axiluart_phy` 8, `skidbuffer` 6, `axilgpio` 8, `addrdecode` 8) 0 hatayla tamamlandı; hiçbir metrikte >1,5x şişme görülmedi.
+- Synplify bulguları: 2048 bitlik `SLAVE_ADDR`/`SLAVE_MASK` ve 64 bitlik `ACCESS_ALLOWED` generic'leri `x"..."` biçiminde sorunsuz çalıştı (`addrdecode` 1:1 eşit); Libero varsayılanı `VHDL2008` seçiliyse `uart_phy_adapter.vhd:93` (`@E: CD371`) reddedildiğinden `VHDL_93` modu şart; `axilgpio.v:467` ise `NIN=32` iken `CS101` hatası verirken `axilgpio.vhd` hatasız sentezlendi (HDL dosyalarına dokunulmadı). Quartus kurulu olmadığı için açık bırakıldı.
+- `tests/test_libero_report.py`, `ips/uart/docs/README.md`, `ips/axilgpio/docs/README.md`, `hdl/vhdl/README.md` ve `docs/ROADMAP_VHDL.md` V8 Libero sonuçlarıyla güncellendi.
+
+
 ## (sürüm değişmedi) — Yol haritası: fazlı doğrulama, IP kart test aracı, Libero ile V8
 
 - `docs/ROADMAP_VHDL.md`: sahip kararları işlendi. İlke 6: doğrulama fazlı; önce büyük ölçüde test

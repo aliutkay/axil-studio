@@ -1,0 +1,14 @@
+# Libero V8 synthesis report
+# block: axiluart_phy
+# libero_version: 2026.1.0.17
+# synplify_version: Synplify Pro (R) Y-2026.03M, Build 112R, May 25 2026
+# device: PolarFire MPF100T FCG484 STD
+# param_method: configure_tool SYNTHESIZE SYNPLIFY_OPTIONS set_option -hdl_param -set (VHDL_93 via project_settings -vhdl_mode {VHDL_93})
+OK | block=axiluart_phy | set=defaults | lang=verilog | LUT4=626 | DFF=472 | ARI1=175 | RAM=2 | MACC=0 | errors=0 | warnings=229 | design_warnings=158 | ram_detail=RAM64x12:2 | generics=defaults
+OK | block=axiluart_phy | set=defaults | lang=vhdl | LUT4=557 | DFF=472 | ARI1=183 | RAM=2 | MACC=0 | errors=0 | warnings=158 | design_warnings=87 | ram_detail=RAM64x12:2 | generics=defaults
+OK | block=axiluart_phy | set=lgflen5_flow | lang=verilog | LUT4=624 | DFF=486 | ARI1=195 | RAM=2 | MACC=0 | errors=0 | warnings=229 | design_warnings=158 | ram_detail=RAM64x12:2 | generics=INITIAL_SETUP=31'h40000010,LGFLEN=5,HAS_FLOW=1,DEF_CTRL=32'h800000cf,DEF_TIMING=32'h00010002
+OK | block=axiluart_phy | set=lgflen5_flow | lang=vhdl | LUT4=586 | DFF=486 | ARI1=196 | RAM=2 | MACC=0 | errors=0 | warnings=158 | design_warnings=87 | ram_detail=RAM64x12:2 | generics=initial_setup=b"1000000000000000000000000010000",lgflen=5,has_flow=true,def_ctrl=x"800000cf",def_timing=x"00010002"
+OK | block=axiluart_phy | set=rx_only_lgflen2 | lang=verilog | LUT4=588 | DFF=454 | ARI1=218 | RAM=1 | MACC=0 | errors=0 | warnings=208 | design_warnings=137 | ram_detail=RAM64x12:1 | generics=INITIAL_SETUP=31'h37000008,LGFLEN=2,HAS_TX=0,HAS_DE=0,HAS_RE=0,DEF_CTRL=32'h000000ff,DEF_TIMING=32'h00000000
+OK | block=axiluart_phy | set=rx_only_lgflen2 | lang=vhdl | LUT4=460 | DFF=428 | ARI1=218 | RAM=1 | MACC=0 | errors=0 | warnings=163 | design_warnings=92 | ram_detail=RAM64x12:1 | generics=initial_setup=b"0110111000000000000000000001000",lgflen=2,has_tx=false,has_de=false,has_re=false,def_ctrl=x"000000ff",def_timing=x"00000000"
+OK | block=axiluart_phy | set=tx_only_lgflen6_flow | lang=verilog | LUT4=622 | DFF=490 | ARI1=211 | RAM=2 | MACC=0 | errors=0 | warnings=228 | design_warnings=157 | ram_detail=RAM64x12:2 | generics=LGFLEN=6,HAS_RX=0,HAS_FLOW=1,DEF_CTRL=32'h00000046
+OK | block=axiluart_phy | set=tx_only_lgflen6_flow | lang=vhdl | LUT4=595 | DFF=490 | ARI1=197 | RAM=2 | MACC=0 | errors=0 | warnings=156 | design_warnings=85 | ram_detail=RAM64x12:2 | generics=lgflen=6,has_rx=false,has_flow=true,def_ctrl=x"00000046"

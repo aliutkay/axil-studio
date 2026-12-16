@@ -325,6 +325,7 @@ the generic editor records. Do this after Phase 1, when the generic editor exist
 | 2.1 | done: V1 6 / 6, V2 88 / 88 proven | `ips/axilgpio/vhdl/`, `tests/test_gpio_vhdl.py` |
 | 2.2 – 2.6 | not started | |
 | 3.1 addrdecode | done: V1 8 / 8, V2 48 / 48 proven | `hdl/vhdl/interconnect/addrdecode.vhd`, `tests/test_addrdecode_vhdl.py` |
+| V8 Libero | done for finished blocks (30 / 30 runs, 0 errors, no >1.5x blow-ups; wide `std_logic_vector` generics work in Synplify; Quartus open / not installed). Findings: `VHDL_93` project mode required (`VHDL2008` rejects `uart_phy_adapter.vhd:93` `CD371`); `axilgpio.v:467` rejects `NIN=32` (`CS101`) while `axilgpio.vhd` passes. | `scripts/libero_report.py`, `tests/test_libero_report.py`, `ips/uart/vhdl/libero*.log`, `ips/axilgpio/vhdl/libero.log`, `hdl/vhdl/interconnect/libero_addrdecode.log` |
 | 3.x | not started | |
 | 4.x | not started | |
 | a429 | not started | |

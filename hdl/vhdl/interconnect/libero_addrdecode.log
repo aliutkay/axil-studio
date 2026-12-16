@@ -1,0 +1,14 @@
+# Libero V8 synthesis report
+# block: addrdecode
+# libero_version: 2026.1.0.17
+# synplify_version: Synplify Pro (R) Y-2026.03M, Build 112R, May 25 2026
+# device: PolarFire MPF100T FCG484 STD
+# param_method: configure_tool SYNTHESIZE SYNPLIFY_OPTIONS set_option -hdl_param -set (VHDL_93 via project_settings -vhdl_mode {VHDL_93})
+OK | block=addrdecode | set=defaults | lang=verilog | LUT4=10 | DFF=0 | ARI1=0 | RAM=0 | MACC=0 | errors=0 | warnings=71 | design_warnings=0 | ram_detail=none | generics=defaults
+OK | block=addrdecode | set=defaults | lang=vhdl | LUT4=10 | DFF=0 | ARI1=0 | RAM=0 | MACC=0 | errors=0 | warnings=71 | design_warnings=0 | ram_detail=none | generics=defaults
+OK | block=addrdecode | set=xbar_reg_8s | lang=verilog | LUT4=14 | DFF=45 | ARI1=0 | RAM=0 | MACC=0 | errors=0 | warnings=82 | design_warnings=11 | ram_detail=none | generics=NS=8,AW=32,DW=3,OPT_REGISTERED=1,OPT_LOWPOWER=0
+OK | block=addrdecode | set=xbar_reg_8s | lang=vhdl | LUT4=14 | DFF=45 | ARI1=0 | RAM=0 | MACC=0 | errors=0 | warnings=78 | design_warnings=7 | ram_detail=none | generics=ns=8,aw=32,dw=3,opt_registered=true,opt_lowpower=false
+OK | block=addrdecode | set=reg_lp_4s_partial | lang=verilog | LUT4=15 | DFF=29 | ARI1=0 | RAM=0 | MACC=0 | errors=0 | warnings=84 | design_warnings=13 | ram_detail=none | generics=NS=4,AW=16,DW=8,SLAVE_ADDR=64'hc000800040000000,SLAVE_MASK=64'hf000f000f000f000,ACCESS_ALLOWED=4'hb,OPT_REGISTERED=1,OPT_LOWPOWER=1
+OK | block=addrdecode | set=reg_lp_4s_partial | lang=vhdl | LUT4=15 | DFF=29 | ARI1=0 | RAM=0 | MACC=0 | errors=0 | warnings=80 | design_warnings=9 | ram_detail=none | generics=ns=4,aw=16,dw=8,slave_addr=2048'h...c000800040000000,slave_mask=2048'h...f000f000f000f000,access_allowed=x"000000000000000b",opt_registered=true,opt_lowpower=true
+OK | block=addrdecode | set=wide_16s_32b_reg_lp | lang=verilog | LUT4=44 | DFF=52 | ARI1=0 | RAM=0 | MACC=0 | errors=0 | warnings=83 | design_warnings=12 | ram_detail=none | generics=NS=16,AW=32,DW=3,SLAVE_ADDR=512'h...30f0000030e0000030d0000030c0000030b0000030a000003090000030800000307000003060000030500000304000003030000030200000301000003000000,SLAVE_MASK=512'hffff0000ffff0000ffff0000ffff0000ffff0000ffff0000ffff0000ffff0000ffff0000ffff0000ffff0000ffff0000ffff0000ffff0000ffff0000ffff0000,ACCESS_ALLOWED=16'hfffe,OPT_REGISTERED=1,OPT_LOWPOWER=1
+OK | block=addrdecode | set=wide_16s_32b_reg_lp | lang=vhdl | LUT4=44 | DFF=52 | ARI1=0 | RAM=0 | MACC=0 | errors=0 | warnings=79 | design_warnings=8 | ram_detail=none | generics=ns=16,aw=32,dw=3,slave_addr=2048'h...30f0000030e0000030d0000030c0000030b0000030a000003090000030800000307000003060000030500000304000003030000030200000301000003000000,slave_mask=2048'h...ffff0000ffff0000ffff0000ffff0000ffff0000ffff0000ffff0000ffff0000ffff0000ffff0000ffff0000ffff0000ffff0000ffff0000ffff0000ffff0000,access_allowed=x"000000000000fffe",opt_registered=true,opt_lowpower=true

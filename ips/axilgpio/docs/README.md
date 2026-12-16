@@ -72,3 +72,20 @@ gross blow-up; final numbers come from Libero / Quartus (roadmap V8).
 python3 vhdl/equiv.py                                   # the 6 V1 sets
 python3 vhdl/equiv.py --sweep vhdl/sweep.log --jobs 3   # V2 sweep, add --resume to continue
 ```
+
+### Libero (V8)
+
+Microchip Libero SoC 2026.1 / Synplify Pro `Y-2026.03M` (`PolarFire MPF100T FCG484 STD`, `VHDL_93`), from `ips/axilgpio/vhdl/libero.log` (0 errors on all runs):
+
+| Set | LUT4 (Verilog -> VHDL) | DFF (Verilog -> VHDL) | ARI1 (V -> H) | RAM | MACC |
+|---|---|---|---|---|---|
+| `defaults` (NOUT 30, NIN 5) | 187 -> 187 | 131 -> 131 | 0 -> 0 | 0 -> 0 | 0 -> 0 |
+| `nout8_nin0` (NOUT 8, NIN 0) | 48 -> 48 | 32 -> 32 | 0 -> 0 | 0 -> 0 | 0 -> 0 |
+| `nout12_nin9_lp` (NOUT 12, NIN 9, OPT_LOWPOWER 1) | 166 -> 165 | 95 -> 95 | 0 -> 0 | 0 -> 0 | 0 -> 0 |
+| `nout17_nin20_noskid_lp` (NOUT 17, NIN 20, no skid buffer, OPT_LOWPOWER 1, AW 8) | 205 -> 200 | 141 -> 141 | 12 -> 12 | 0 -> 0 | 0 -> 0 |
+
+- **`NOUT=32, NIN=32` Synplify finding on Verilog**: Probed separately with `NOUT=32, NIN=32, DEFAULT_OUTPUT=0xA5C30F81`. The original Verilog (`ips/axilgpio/hdl/axilgpio.v:467`, `assign unused_inputs = &{ 1'b0, wstrb_mask[31:NIN] };`) fails Synplify with `@E: CS101 | Index 32 is out of range for variable wstrb_mask` (`wstrb_mask[31:32]`), while the VHDL translation (`ips/axilgpio/vhdl/axilgpio.vhd`) synthesizes cleanly (`LUT4=385, DFF=272, ARI1=42, errors=0`). No HDL was modified.
+
+```bash
+python scripts/libero_report.py --block gpio
+```

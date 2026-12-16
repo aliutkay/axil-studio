@@ -151,6 +151,35 @@ lead / tail sweep) through the Debug Bridge connection, with an optional PC adap
 - Connect interconnect address bits `[4:0]` only.
 - Add a pull-up on the transceiver RO pin (RO is tri-stated while /RE is high).
 
+### Libero (V8)
+
+Microchip Libero SoC 2026.1 / Synplify Pro `Y-2026.03M` (`PolarFire MPF100T FCG484 STD`), comparing Verilog original vs the 1:1 VHDL-93 translation on this branch (0 errors on all runs):
+
+**`axiluart_phy`** (`ips/uart/vhdl/libero.log`):
+
+| Set | LUT4 (Verilog -> VHDL) | DFF (Verilog -> VHDL) | ARI1 (V -> H) | RAM (`RAM64x12`) | MACC |
+|---|---|---|---|---|---|
+| `defaults` (LGFLEN 4, both, RS485) | 626 -> 557 | 472 -> 472 | 175 -> 183 | 2 -> 2 | 0 -> 0 |
+| `lgflen5_flow` (HAS_FLOW 1) | 624 -> 586 | 486 -> 486 | 195 -> 196 | 2 -> 2 | 0 -> 0 |
+| `rx_only_lgflen2` (HAS_TX 0, no DE/RE) | 588 -> 460 | 454 -> 428 | 218 -> 218 | 1 -> 1 | 0 -> 0 |
+| `tx_only_lgflen6_flow` (HAS_RX 0, HAS_FLOW 1) | 622 -> 595 | 490 -> 490 | 211 -> 197 | 2 -> 2 | 0 -> 0 |
+
+**`skidbuffer`** (`ips/uart/vhdl/libero_skidbuffer.log`, `hdl/v2005/common/skidbuffer.v` vs `ips/uart/vhdl/skidbuffer.vhd`):
+
+| Set | LUT4 (Verilog -> VHDL) | DFF (Verilog -> VHDL) | ARI1 | RAM | MACC |
+|---|---|---|---|---|---|
+| `defaults` (DW 8, OPT_OUTREG 1, OPT_LOWPOWER 0) | 13 -> 13 | 18 -> 18 | 0 -> 0 | 0 -> 0 | 0 -> 0 |
+| `no_outreg` (OPT_OUTREG 0) | 11 -> 11 | 9 -> 9 | 0 -> 0 | 0 -> 0 | 0 -> 0 |
+| `lowpower` (OPT_LOWPOWER 1, OPT_OUTREG 1) | 17 -> 17 | 18 -> 18 | 0 -> 0 | 0 -> 0 | 0 -> 0 |
+
+- **VHDL-93 project mode required**: Libero 2026.1 defaults to `VHDL2008`, under which Synplify rejects `ips/uart/vhdl/uart_phy_adapter.vhd:93` (`@E: CD371 | No matching overload for "and"` on `not x"000000CB"`). Configuring `project_settings -vhdl_mode {VHDL_93}` compiles all VHDL cleanly with zero HDL edits.
+- Both FIFOs (`ufifo`) infer `RAM64x12` in both languages (`2 -> 2` with both TX and RX, `1 -> 1` when `HAS_TX=false`). VHDL stays at or below Verilog `LUT4` and `DFF` counts on every tested set.
+
+```bash
+python scripts/libero_report.py --block uart
+python scripts/libero_report.py --block skidbuffer
+```
+
 ## License
 `axiluart_v2.v`, `txuart_v2.v`, the patches and the wbuart32 files are GPLv3
 (Gisselquist Technology, ZipCPU). A design that includes them is subject to the GPLv3.

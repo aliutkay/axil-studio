@@ -1,0 +1,15 @@
+# Libero V8 synthesis report
+# block: axilgpio
+# libero_version: 2026.1.0.17
+# synplify_version: Synplify Pro (R) Y-2026.03M, Build 112R, May 25 2026
+# device: PolarFire MPF100T FCG484 STD
+# param_method: configure_tool SYNTHESIZE SYNPLIFY_OPTIONS set_option -hdl_param -set (VHDL_93 via project_settings -vhdl_mode {VHDL_93})
+# note: NOUT=32, NIN=32 probed separately: Verilog axilgpio.v:467 fails Synplify (@E: CS101 Index 32 is out of range for variable wstrb_mask on wstrb_mask[31:NIN]); VHDL axilgpio.vhd succeeds (LUT4=385, DFF=272, ARI1=42, errors=0).
+OK | block=axilgpio | set=defaults | lang=verilog | LUT4=187 | DFF=131 | ARI1=0 | RAM=0 | MACC=0 | errors=0 | warnings=101 | design_warnings=30 | ram_detail=none | generics=defaults
+OK | block=axilgpio | set=defaults | lang=vhdl | LUT4=187 | DFF=131 | ARI1=0 | RAM=0 | MACC=0 | errors=0 | warnings=92 | design_warnings=21 | ram_detail=none | generics=defaults
+OK | block=axilgpio | set=nout8_nin0 | lang=verilog | LUT4=48 | DFF=32 | ARI1=0 | RAM=0 | MACC=0 | errors=0 | warnings=94 | design_warnings=23 | ram_detail=none | generics=NOUT=8,NIN=0,DEFAULT_OUTPUT=8'h5a
+OK | block=axilgpio | set=nout8_nin0 | lang=vhdl | LUT4=48 | DFF=32 | ARI1=0 | RAM=0 | MACC=0 | errors=0 | warnings=86 | design_warnings=15 | ram_detail=none | generics=nout=8,nin=0,default_output=x"0000005a"
+OK | block=axilgpio | set=nout12_nin9_lp | lang=verilog | LUT4=166 | DFF=95 | ARI1=0 | RAM=0 | MACC=0 | errors=0 | warnings=101 | design_warnings=30 | ram_detail=none | generics=OPT_LOWPOWER=1,NOUT=12,NIN=9,DEFAULT_OUTPUT=12'h0f0
+OK | block=axilgpio | set=nout12_nin9_lp | lang=vhdl | LUT4=165 | DFF=95 | ARI1=0 | RAM=0 | MACC=0 | errors=0 | warnings=92 | design_warnings=21 | ram_detail=none | generics=opt_lowpower=true,nout=12,nin=9,default_output=x"000000f0"
+OK | block=axilgpio | set=nout17_nin20_noskid_lp | lang=verilog | LUT4=205 | DFF=141 | ARI1=12 | RAM=0 | MACC=0 | errors=0 | warnings=98 | design_warnings=27 | ram_detail=none | generics=C_AXI_ADDR_WIDTH=8,OPT_SKIDBUFFER=0,OPT_LOWPOWER=1,NOUT=17,NIN=20,DEFAULT_OUTPUT=17'h12345
+OK | block=axilgpio | set=nout17_nin20_noskid_lp | lang=vhdl | LUT4=200 | DFF=141 | ARI1=12 | RAM=0 | MACC=0 | errors=0 | warnings=92 | design_warnings=21 | ram_detail=none | generics=c_axi_addr_width=8,opt_skidbuffer=false,opt_lowpower=true,nout=17,nin=20,default_output=x"00012345"

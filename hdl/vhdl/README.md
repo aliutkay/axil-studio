@@ -43,3 +43,21 @@ Target families only: Microchip PolarFire (`synth_microchip`) and Intel Cyclone 
 python3 hdl/vhdl/interconnect/equiv_addrdecode.py
 python3 hdl/vhdl/interconnect/equiv_addrdecode.py --sweep hdl/vhdl/interconnect/sweep_addrdecode.log --jobs 4
 ```
+
+### Libero (V8)
+
+Microchip Libero SoC 2026.1 / Synplify Pro `Y-2026.03M` (`PolarFire MPF100T FCG484 STD`, `VHDL_93`), from `hdl/vhdl/interconnect/libero_addrdecode.log` (0 errors on all runs):
+
+| Set | LUT4 (Verilog -> VHDL) | DFF (Verilog -> VHDL) | ARI1 | RAM | MACC |
+|---|---|---|---|---|---|
+| `defaults` (NS 8, AW 32, DW 38) | 10 -> 10 | 0 -> 0 | 0 -> 0 | 0 -> 0 | 0 -> 0 |
+| `xbar_reg_8s` (NS 8, AW 32, DW 3, OPT_REGISTERED) | 14 -> 14 | 45 -> 45 | 0 -> 0 | 0 -> 0 | 0 -> 0 |
+| `reg_lp_4s_partial` (NS 4, AW 16, DW 8, REG+LP, ACCESS 0b1011) | 15 -> 15 | 29 -> 29 | 0 -> 0 | 0 -> 0 | 0 -> 0 |
+| `wide_16s_32b_reg_lp` (NS 16, AW 32, DW 3, REG+LP, ACCESS 0xFFFE) | 44 -> 44 | 52 -> 52 | 0 -> 0 | 0 -> 0 | 0 -> 0 |
+
+- Wide `std_logic_vector` generics (`SLAVE_ADDR` and `SLAVE_MASK` at 2048 bits, `ACCESS_ALLOWED` at 64 bits) are accepted cleanly by Synplify when passed via `SYNPLIFY_OPTIONS` (`set_option -hdl_param -set`) as VHDL hex literals (`x"..."`). Plain bit strings without `x"` are parsed as decimal integers and overflow 32 bits.
+- Both Verilog and VHDL synthesize to identical `LUT4` and `DFF` counts on every tested set, confirming constant propagation and denied-slave pruning (`r_decode(2)` pruned in `reg_lp_4s_partial`, `r_decode(0)` pruned in `wide_16s_32b_reg_lp`).
+
+```bash
+python scripts/libero_report.py --block addrdecode
+```
