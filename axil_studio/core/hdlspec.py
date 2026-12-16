@@ -19,7 +19,9 @@ IP wrapper (<module>.hdlspec.json, "axil-ip-hdlspec"):
                             reset (RW / CONST / W1S / W1T / RS), irq (W1C / W0C / RC), sync (RO);
                             only when used: hwset, hwclr, we (RW / W1S / W1T / RS), swmod, swacc,
                             hw ("rw": flag value output), intr_type (posedge / negedge / bothedge),
-                            enable / mask (FIELD or REG.FIELD gating the flag's interrupt)
+                            enable / mask (FIELD or REG.FIELD gating the flag's interrupt),
+                            counter with incrvalue, decrvalue, incrsaturate, decrsaturate,
+                            incrthreshold, decrthreshold, overflow, underflow (RW / RC)
 
 Interconnect (<module>.hdlspec.json, "axil-xbar-hdlspec"):
     module                  Verilog module name
@@ -64,7 +66,10 @@ def ip_hdlspec(spec: "G.ModuleSpec"):
         fields = [{"name": f.name, "lsb": f.lsb, "width": f.width, "kind": f.kind,
                    "reset": f"0x{f.reset:X}", "irq": bool(f.irq), "sync": bool(f.sync),
                    **{k: True for k in FIELD_FLAGS if getattr(f, k)},
-                   **{k: getattr(f, a) for k, a in FIELD_TEXTS if getattr(f, a)}}
+                   **{k: getattr(f, a) for k, a in FIELD_TEXTS if getattr(f, a)},
+                   **{k: True for k in G.COUNTER_FLAGS if getattr(f, k)},
+                   **{k: getattr(f, k) for k in G.COUNTER_INTS if getattr(f, k)},
+                   **{k: getattr(f, k) for k in G.COUNTER_THRESHOLDS if getattr(f, k) is not None}}
                   for f in sorted(r.fields, key=lambda f: f.lsb)]
         regs.append({"name": r.name, "offset": f"0x{r.offset:02X}", "wr_strobe": bool(r.wr_strobe),
                      "rd_strobe": bool(r.rd_strobe), "fields": fields})
@@ -141,7 +146,11 @@ def _ip_spec(d):
                               parse_int(f.get("reset", 0)), "", bool(f.get("irq", False)),
                               bool(f.get("sync", False)),
                               **{k: bool(f.get(k, False)) for k in FIELD_FLAGS},
-                              **{a: str(f.get(k, "")) for k, a in FIELD_TEXTS})
+                              **{a: str(f.get(k, "")) for k, a in FIELD_TEXTS},
+                              **{k: bool(f.get(k, False)) for k in G.COUNTER_FLAGS},
+                              **{k: parse_int(f.get(k, 0)) for k in G.COUNTER_INTS},
+                              **{k: (parse_int(f[k]) if f.get(k) is not None else None)
+                                 for k in G.COUNTER_THRESHOLDS})
                   for f in r.get("fields", [])]
         regs.append(G.RegSpec(str(r["name"]), parse_int(r["offset"]), "", bool(r.get("wr_strobe", False)),
                               bool(r.get("rd_strobe", False)), fields, alias=str(r.get("alias", ""))))

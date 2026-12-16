@@ -51,12 +51,23 @@ of them, with an alias writing fields the core also writes. Thirteen mutations (
 the Icarus testbench (`hwb_props`) catches twelve: a bus write and `we` in the very same clock is left to the
 proof.
 
+Step 3.3b, third batch (SystemRDL `counter`): `incrvalue` / `decrvalue` (up by default, down when `decrvalue`
+is set, both inputs in one clock give the difference), `incrsaturate` / `decrsaturate`, `incrthreshold` /
+`decrthreshold` outputs, `overflow` / `underflow` strobes (one clock after the wrap), on an RW field (the bus
+writes the count) or an RC field (a read clears it); the bus has precedence over counting. A counter has its
+own register. The reference model computes the next count with comparisons (below 0, above the largest
+value), not with the generator's two extra sum bits. The map `cnt` (up, up / down, down only, steps above 1,
+saturation, thresholds, wrap, RC, a 32-bit counter, a counter beside an RW field the core writes) is proven;
+eleven mutations (`CNT_MUTATIONS`) are all caught, the Icarus testbench (`cnt_fields`) catches nine: a bus
+write in the same clock as counting (the count and the overflow strobe) is left to the proof.
+
 | Register map | Contents | Parameter sets | Result |
 |---|---|---|---|
 | `allkinds` | every field kind and both strobes, all kinds in one register, an unused offset | 4 | 4 / 4 proven |
 | `single` | one 32-bit RW register (REG_AW = 1) | 4 | 4 / 4 proven |
 | `readonly` | CONST, RO, RO sync with a read strobe | 4 | 4 / 4 proven |
 | `sparse` | full-width W1C / PULSE / RW at offsets 0x00, 0x24, 0x3C (REG_AW = 4) | 4 | 4 / 4 proven |
+| `cnt` | counters: up, up / down, down only, steps > 1, saturation, thresholds, wrap with overflow / underflow, RW and RC, 32 bits | 4 | 4 / 4 proven |
 | `hwb` | we / hwset / hwclr on RW, W1S, W1T, RS fields, swmod / swacc, hw = rw flags, edge interrupts, enable / mask, an alias writing those fields | 4 | 4 / 4 proven |
 | `rdl` | W1S / W1T / RS and RW in one register, W0C / RC / W1C flags with irq, PULSE + RO on the same bits, SET / CLEAR / TOGGLE / read-only aliases of an RW register, an alias writing W1S / W1T / RS fields | 4 | 4 / 4 proven |
 

@@ -90,6 +90,22 @@ SPECS = {
         R("CTRLA", 0x24, alias="CTRL", fields=[F("TOG", 8, 4, "RW"), F("SETB", 1, 4, "W1C"), F("SEM", 16, 1, "W1S"),
                                                F("DATA", 24, 8, "W1T")]),
     ]),
+    # SystemRDL counters (3.3b batch C): up, up / down, down only, steps > 1, saturation, thresholds,
+    # overflow / underflow, RW (the bus writes it) and RC (a read clears it), 32 bits wide, a counter
+    # next to an RW field the IP writes and an RW field, swmod / swacc of a counter
+    "cnt": ModuleSpec("v5_cnt", "", [
+        R("CNT0", 0x00, fields=[F("EVTS", 0, 16, "RW", counter=True, incrthreshold=100, overflow=True, swmod=True),
+                                F("LVL", 16, 8, "RW", 0x10, counter=True, incrvalue=3, decrvalue=2, incrsaturate=True,
+                                  decrsaturate=True, incrthreshold=200, decrthreshold=5)]),
+        R("CNT1", 0x04, fields=[F("HITS", 0, 8, "RC", counter=True, overflow=True, swacc=True),
+                                F("DOWN", 8, 4, "RC", counter=True, decrvalue=1, underflow=True, decrthreshold=0,
+                                  swmod=True),
+                                F("WRAP", 24, 8, "RW", 0x80, counter=True, incrvalue=5, decrvalue=7, overflow=True,
+                                  underflow=True)]),
+        R("MIX", 0x08, fields=[F("CTRL", 0, 4, "RW", 2, hwset=True), F("C", 8, 8, "RW", counter=True),
+                               F("PLAIN", 16, 4, "RW", 9)]),
+        R("W32", 0x0C, fields=[F("W32", 0, 32, "RW", counter=True, incrvalue=0x10000, decrvalue=1, overflow=True)]),
+    ]),
     # SystemRDL properties of 3.3b batch B: fields the IP also writes (we / hwset / hwclr, sw has
     # precedence), swmod / swacc strobes, flag value outputs (hw = rw), edge interrupts and enable /
     # mask, an alias writing fields the IP also writes
@@ -297,7 +313,7 @@ def harness(spec: ModuleSpec):
             a(f"\tif (!S_AXI_ARESETN) m_rw_{n} <= 32'h{rst:08X};")
             if has_hw(r, ("RW",)):
                 a(f"\telse m_rw_{n} <= " + " | ".join(field_next(r, f, 'm_rw_' + n) for f in r.fields
-                                                     if f.kind == "RW") + ";")
+                                                     if f.kind == "RW" and not f.counter) + ";")
             else:
                 a(f"\telse m_rw_{n} <= ({writers(r, 'm_rw_' + n, act('m_rw_' + n, rw_m))}) & 32'h{rw_m:08X};")
             invariants.append(f"m_rw_{n} == r_{n}")
@@ -352,10 +368,48 @@ def harness(spec: ModuleSpec):
                 a(f"\telse m_{k}_{n} <= {hit if k == 'wr' else rdhit};")
                 outs.append((f"o_{n}_{k}", f"m_{k}_{n}"))
                 invariants.append(f"m_{k}_{n} == stb_{n}_{k}")
+        # counters: the next count from comparisons (below 0, above the largest value), not from the
+        # generator's sign bits; the bus write (RW) / read (RC) in the same clock replaces the count
+        for f in sorted(r.fields, key=lambda f: f.lsb):
+            if not f.counter:
+                continue
+            b, w, top = G.fbase(r, f), f.width, (1 << f.width) - 1
+            sw = hit if f.kind == "RW" else rdhit
+            up = f"(i_{b}_incr ? 40'd{f.incr_step} : 40'd0)" if f.counts_up else "40'd0"
+            dn = f"(i_{b}_decr ? 40'd{f.decrvalue} : 40'd0)" if f.counts_down else "40'd0"
+            a(f"\treg\t[{w - 1}:0]\tm_c_{b};")
+            a(f"\twire\t[39:0]\tm_cur_{b} = {{ {40 - w}'d0, m_c_{b} }};")
+            a(f"\twire\tm_under_{b} = (m_cur_{b} + {up}) < {dn};")
+            a(f"\twire\tm_over_{b} = !m_under_{b} && (m_cur_{b} + {up} - {dn}) > 40'd{top};")
+            a(f"\twire\t[39:0]\tm_raw_{b} = m_cur_{b} + {up} - {dn};")
+            if f.kind == "RW":
+                a(f"\twire\t[31:0]\tm_cw_{b} = ((({_ext(w, 'm_c_' + b)} << {f.lsb}) & ~f_wbytes)"
+                  f" | (f_wdata & f_wbytes)) >> {f.lsb};")
+            swv = f"m_cw_{b}[{w - 1}:0]" if f.kind == "RW" else f"{w}'d0"
+            unv = f"{w}'d0" if f.decrsaturate else f"m_raw_{b}[{w - 1}:0]"
+            ovv = f"{w}'d{top}" if f.incrsaturate else f"m_raw_{b}[{w - 1}:0]"
+            a("\talways @(posedge S_AXI_ACLK)")
+            a(f"\tif (!S_AXI_ARESETN) m_c_{b} <= {w}'d{f.reset};")
+            a(f"\telse m_c_{b} <= {sw} ? {swv} : m_under_{b} ? {unv} : m_over_{b} ? {ovv} : m_raw_{b}[{w - 1}:0];")
+            invariants.append(f"m_c_{b} == c_{b}")
+            for k, cond in (("overflow", f"m_over_{b}"), ("underflow", f"m_under_{b}")):
+                if getattr(f, k):
+                    a(f"\treg\tm_{k}_{b};")
+                    a(f"\talways @(posedge S_AXI_ACLK) if (!S_AXI_ARESETN) m_{k}_{b} <= 0;"
+                      f" else m_{k}_{b} <= !{sw} && {cond};")
+                    outs.append((f"o_{b}_{k}", f"m_{k}_{b}"))
+                    invariants.append(f"m_{k}_{b} == stb_{b}_{k}")
+            if f.incrthreshold is not None:
+                outs.append((f"o_{b}_incrthreshold", f"(m_cur_{b} >= 40'd{f.incrthreshold})"))
+            if f.decrthreshold is not None:
+                outs.append((f"o_{b}_decrthreshold", f"(m_cur_{b} <= 40'd{f.decrthreshold})"))
         parts = []
         for f in sorted(r.fields, key=lambda f: f.lsb):
             b = G.fbase(r, f)
-            if f.kind in G.STORED_KINDS:
+            if f.counter:
+                outs.append((f"o_{b}", f"m_c_{b}"))
+                parts.append((f, f"m_c_{b}"))
+            elif f.kind in G.STORED_KINDS:
                 outs.append((f"o_{b}", f"m_st_{n}{_bits(f)}"))
                 parts.append((f, f"m_st_{n}{_bits(f)}"))
             elif f.kind in G.STICKY_KINDS:

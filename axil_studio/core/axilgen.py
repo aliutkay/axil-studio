@@ -35,7 +35,7 @@ import os
 import random
 import re
 from dataclasses import dataclass, field
-from typing import List
+from typing import List, Optional
 
 from .model import EnumValue, single_line, write_json
 from axil_studio.i18n import tr
@@ -67,6 +67,10 @@ FLAG_KINDS = ("W1C",) + STICKY_KINDS                     # hw = rw, intr type, e
 SWMOD_KINDS = ("RW",) + STORED_KINDS + FLAG_KINDS
 SWACC_KINDS = ("RW", "RO") + STORED_KINDS + FLAG_KINDS
 INTR_TYPES = ("", "posedge", "negedge", "bothedge")     # "" = level (SystemRDL default)
+COUNTER_KINDS = ("RW", "RC")                            # counter: the bus writes it / a read clears it
+COUNTER_FLAGS = ("counter", "incrsaturate", "decrsaturate", "overflow", "underflow")
+COUNTER_INTS = ("incrvalue", "decrvalue")
+COUNTER_THRESHOLDS = ("incrthreshold", "decrthreshold")
 # Kinds whose read changes the field (the Debug Bridge must not poll them)
 READ_SIDE_EFFECT_KINDS = ("RC", "RS")
 # Write actions of an alias register's field on the primary register's field (SystemRDL alias):
@@ -151,6 +155,29 @@ class FieldSpec:
     intr_type: str = ""     # event flag set by: "" level, posedge, negedge, bothedge of i_<f>
     irq_enable: str = ""    # SystemRDL enable: irq only where this field (FIELD or REG.FIELD, same width) is 1
     irq_mask: str = ""      # SystemRDL mask: irq only where this field is 0
+    # SystemRDL counter (3.3b batch C) on an RW field (the bus writes its value) or an RC field (a read
+    # clears it): its own register, o_<f> is its value; the bus has precedence over counting
+    counter: bool = False
+    incrvalue: int = 0      # added on i_<f>_incr (0 = 1, or no increment when decrvalue is set alone)
+    decrvalue: int = 0      # subtracted on i_<f>_decr (0 = no decrement)
+    incrsaturate: bool = False      # stop at the largest value instead of wrapping
+    decrsaturate: bool = False      # stop at 0 instead of wrapping
+    incrthreshold: Optional[int] = None   # o_<f>_incrthreshold: value >= this
+    decrthreshold: Optional[int] = None   # o_<f>_decrthreshold: value <= this
+    overflow: bool = False  # o_<f>_overflow: one clock after the counter wrapped up
+    underflow: bool = False # o_<f>_underflow: one clock after the counter wrapped down
+
+    @property
+    def counts_up(self):
+        return self.counter and (self.incrvalue > 0 or self.decrvalue == 0)
+
+    @property
+    def counts_down(self):
+        return self.counter and self.decrvalue > 0
+
+    @property
+    def incr_step(self):
+        return self.incrvalue or 1
 
     @property
     def msb(self):
@@ -181,6 +208,15 @@ class FieldSpec:
         for k, attr in (("hw", "hw"), ("intr_type", "intr_type"), ("enable", "irq_enable"), ("mask", "irq_mask")):
             if getattr(self, attr):
                 d[k] = getattr(self, attr)
+        for k in COUNTER_FLAGS:
+            if getattr(self, k):
+                d[k] = True
+        for k in COUNTER_INTS:
+            if getattr(self, k):
+                d[k] = getattr(self, k)
+        for k in COUNTER_THRESHOLDS:
+            if getattr(self, k) is not None:
+                d[k] = getattr(self, k)
         return d
 
     @staticmethod
@@ -192,7 +228,10 @@ class FieldSpec:
                          d.get("desc", ""), bool(d.get("irq", False)), bool(d.get("sync", False)),
                          [EnumValue.from_dict(e) for e in d.get("values", [])], d.get("fmt", ""),
                          *(bool(d.get(k, False)) for k in ("hwset", "hwclr", "we", "swmod", "swacc")),
-                         *(str(d.get(k, "")) for k in ("hw", "intr_type", "enable", "mask")))
+                         *(str(d.get(k, "")) for k in ("hw", "intr_type", "enable", "mask")),
+                         **{k: bool(d.get(k, False)) for k in COUNTER_FLAGS},
+                         **{k: parse_int(d.get(k, 0)) for k in COUNTER_INTS},
+                         **{k: (parse_int(d[k]) if d.get(k) is not None else None) for k in COUNTER_THRESHOLDS})
 
 
 @dataclass
@@ -230,7 +269,7 @@ class RegSpec:
         if self.alias:
             return v
         for f in self.fields:
-            if f.kind in ("RW", "CONST") + STORED_KINDS:
+            if f.kind in ("RW", "CONST") + STORED_KINDS or f.counter:
                 v |= (f.reset << f.lsb) & f.mask
         return v
 
@@ -241,7 +280,7 @@ class RegSpec:
         if self.alias:
             return m
         for f in self.fields:
-            if f.kind in kinds:
+            if ("COUNTER" in kinds) if f.counter else (f.kind in kinds):
                 m |= f.mask
         return m
 
@@ -465,6 +504,7 @@ class ModuleSpec:
             errs.append(tr("{0}: hw = rw can only be used on W1C, W0C and RC bit fields").format(where))
         if f.intr_type not in INTR_TYPES or (f.intr_type and (r.alias or f.kind not in FLAG_KINDS)):
             errs.append(tr("{0}: an interrupt type (posedge, negedge, bothedge) can only be used on W1C, W0C and RC bit fields").format(where))
+        errs.extend(self._counter_errors(r, f, where))
         if f.irq_enable or f.irq_mask:
             if f.irq_enable and f.irq_mask:
                 errs.append(tr("{0}: use enable or mask, not both").format(where))
@@ -476,6 +516,41 @@ class ModuleSpec:
                 errs.append(tr("{0}: enable / mask '{1}' is not a bit field").format(where, ref))
             elif hit[0].alias or hit[1].kind not in HW_WRITE_KINDS or hit[1].width != f.width:
                 errs.append(tr("{0}: enable / mask '{1}' must be an RW, W1S, W1T or RS bit field of {2} bits").format(where, ref, f.width))
+        return errs
+
+    def _counter_errors(self, r, f, where):
+        errs = []
+        top = (1 << f.width) - 1
+        used = [k for k in COUNTER_FLAGS[1:] + COUNTER_INTS if getattr(f, k)] + \
+            [k for k in COUNTER_THRESHOLDS if getattr(f, k) is not None]
+        if not f.counter:
+            if used:
+                errs.append(tr("{0}: {1} needs counter").format(where, ", ".join(used)))
+            return errs
+        if r.alias or f.kind not in COUNTER_KINDS:
+            errs.append(tr("{0}: a counter must be an RW or RC bit field").format(where))
+        if f.hwset or f.hwclr or f.we or f.irq or f.sync or f.hw or f.intr_type:
+            errs.append(tr("{0}: a counter cannot use hwset, hwclr, we, irq, sync, hw or an interrupt type").format(where))
+        if f.kind == "RC" and f.reset:
+            errs.append(tr("{0}: a counter cleared by a read starts at 0").format(where))
+        for k in COUNTER_INTS:
+            if not 0 <= getattr(f, k) <= top:
+                errs.append(tr("{0}: {1} must be between 0 and {2}").format(where, k, top))
+        for k in COUNTER_THRESHOLDS:
+            v = getattr(f, k)
+            if v is not None and not 0 <= v <= top:
+                errs.append(tr("{0}: {1} must be between 0 and {2}").format(where, k, top))
+        if (f.incrsaturate or f.overflow or f.incrthreshold is not None) and not f.counts_up:
+            errs.append(tr("{0}: incrsaturate / incrthreshold / overflow need a counter that counts up").format(where))
+        if (f.decrsaturate or f.underflow or f.decrthreshold is not None) and not f.counts_down:
+            errs.append(tr("{0}: decrsaturate / decrthreshold / underflow need decrvalue").format(where))
+        if f.overflow and f.incrsaturate or f.underflow and f.decrsaturate:
+            errs.append(tr("{0}: a saturating counter does not wrap (overflow / underflow)").format(where))
+        for al in self.registers:
+            if al.alias and al.alias.upper() == r.name.upper():
+                af = next((g for g in al.fields if g.name.upper() == f.name.upper()), None)
+                if af is not None and af.kind != "RO":
+                    errs.append(tr("{0}: an alias ({1}) cannot write a counter").format(where, al.name))
         return errs
 
     def ref_field(self, r, text):
@@ -511,6 +586,23 @@ def field_ports(reg, f):
     main = {"RW": [f"o_{base}"], "PULSE": [f"o_{base}"], "RO": [f"i_{base}"],
             "W1C": [f"i_{base}"], "CONST": [], "W1S": [f"o_{base}"], "W1T": [f"o_{base}"],
             "RS": [f"o_{base}"], "W0C": [f"i_{base}"], "RC": [f"i_{base}"]}[f.kind]
+    if f.counter:
+        ports = [(f"o_{base}", f.width, "counter value")]
+        if f.counts_up:
+            ports.append((f"i_{base}_incr", 1, f"counter + {f.incr_step}"))
+        if f.counts_down:
+            ports.append((f"i_{base}_decr", 1, f"counter - {f.decrvalue}"))
+        for k in ("incrthreshold", "decrthreshold"):
+            if getattr(f, k) is not None:
+                ports.append((f"o_{base}_{k}", 1, f"counter {'>=' if k[0] == 'i' else '<='} {getattr(f, k)}"))
+        for k in ("overflow", "underflow"):
+            if getattr(f, k):
+                ports.append((f"o_{base}_{k}", 1, f"{k} strobe"))
+        if f.swmod:
+            ports.append((f"o_{base}_swmod", 1, "swmod strobe"))
+        if f.swacc:
+            ports.append((f"o_{base}_swacc", 1, "swacc strobe"))
+        return ports
     ports = [(p, f.width, "") for p in main]
     if f.kind in FLAG_KINDS and f.hw == "rw":
         ports.append((f"o_{base}", f.width, "flag value"))
@@ -853,7 +945,54 @@ def gen_verilog(spec: ModuleSpec, template=EASYAXIL):
             a("\telse")
             a(f"\t\tk_{n(r)} <= (k_{n(r)} & ~({' | '.join(clr)})) | k_set_{n(r)};")
             a("")
-    syncs =[(r, f) for r in regs for f in r.fields if f.kind == "RO" and f.sync]
+    counters = [(r, f) for r in regs if not r.alias for f in sorted(r.fields, key=lambda f: f.lsb) if f.counter]
+    if counters:
+        a("\t// Counters (SystemRDL counter): + incrvalue on i_<f>_incr, - decrvalue on i_<f>_decr (both in one")
+        a("\t// clock: the difference); the bus has precedence: a write of the register (RW) or a read")
+        a("\t// (RC, rclr) in the same clock replaces the count. c_sum: the count with two more bits, its")
+        a("\t// top bit set below 0 (underflow), the next one above the largest value (overflow)")
+        for r, f in counters:
+            b, w, top = fbase(r, f), f.width, (1 << f.width) - 1
+            expr = f"{{ 2'b00, c_{b} }}"
+            if f.counts_up:
+                expr += f" + (i_{b}_incr ? {w + 2}'d{f.incr_step} : {w + 2}'d0)"
+            if f.counts_down:
+                expr += f" - (i_{b}_decr ? {w + 2}'d{f.decrvalue} : {w + 2}'d0)"
+            sw = wsel(r) if f.kind == "RW" else rsel(r)
+            a(f"\treg\t[{w - 1}:0]\tc_{b};")
+            a(f"\twire\t[{w + 1}:0]\tc_sum_{b} = {expr};")
+            if f.kind == "RW":
+                a(f"\twire\t[31:0]\tc_wr_{b} = apply_wstrb({_concat_kind(r, {f.name: f'c_{b}'})}, wskd_data, wskd_strb);")
+            a(f"\tinitial\tc_{b} = {_hex(w, f.reset)};")
+            a("\talways @(posedge S_AXI_ACLK)")
+            a("\tif (i_reset)")
+            a(f"\t\tc_{b} <= {_hex(w, f.reset)};")
+            a(f"\telse if {sw}")
+            a(f"\t\tc_{b} <= " + (f"c_wr_{b}[{f.msb}:{f.lsb}];" if f.kind == "RW" else f"{w}'d0;"))
+            if f.counts_down and f.decrsaturate:      # else: wrap (the low bits)
+                a(f"\telse if (c_sum_{b}[{w + 1}])")
+                a(f"\t\tc_{b} <= " + (f"{w}'d0;" if f.decrsaturate else f"c_sum_{b}[{w - 1}:0];"))
+            if f.counts_up and f.incrsaturate:
+                a(f"\telse if (c_sum_{b}[{w}])")
+                a(f"\t\tc_{b} <= " + (f"{_hex(w, top)};" if f.incrsaturate else f"c_sum_{b}[{w - 1}:0];"))
+            a("\telse")
+            a(f"\t\tc_{b} <= c_sum_{b}[{w - 1}:0];")
+            for k, cond in (("overflow", f"!c_sum_{b}[{w + 1}] && c_sum_{b}[{w}]"), ("underflow", f"c_sum_{b}[{w + 1}]")):
+                if getattr(f, k):
+                    a(f"\treg\tstb_{b}_{k};")
+                    a(f"\tinitial\tstb_{b}_{k} = 0;")
+                    a("\talways @(posedge S_AXI_ACLK)")
+                    a("\tif (i_reset)")
+                    a(f"\t\tstb_{b}_{k} <= 0;")
+                    a("\telse")
+                    a(f"\t\tstb_{b}_{k} <= !{sw} && {cond};")
+                    a(f"\tassign\to_{b}_{k} = stb_{b}_{k};")
+            if f.incrthreshold is not None:
+                a(f"\tassign\to_{b}_incrthreshold = (c_{b} >= {_hex(w, f.incrthreshold)});")
+            if f.decrthreshold is not None:
+                a(f"\tassign\to_{b}_decrthreshold = (c_{b} <= {_hex(w, f.decrthreshold)});")
+            a("")
+    syncs = [(r, f) for r in regs for f in r.fields if f.kind == "RO" and f.sync]
     if syncs:
         a("\t// RO inputs with a 2-FF synchronizer")
         for r, f in syncs:
@@ -925,7 +1064,10 @@ def gen_verilog(spec: ModuleSpec, template=EASYAXIL):
             continue
         for f in sorted(r.fields, key=lambda f: f.lsb):
             b, sl = fbase(r, f), (f"[{f.msb}:{f.lsb}]" if f.width > 1 else f"[{f.lsb}]")
-            if f.kind in STORED_KINDS:
+            if f.counter:
+                outs.append(f"\tassign\to_{b} = c_{b};")
+                read_val[(r.name, f.name)] = f"c_{b}"
+            elif f.kind in STORED_KINDS:
                 outs.append(f"\tassign\to_{b} = s_{n(r)}{sl};")
                 read_val[(r.name, f.name)] = f"s_{n(r)}{sl}"
             elif f.kind in STICKY_KINDS:
@@ -1093,6 +1235,11 @@ def gen_markdown(spec: ModuleSpec):
             props += [f.intr_type] if f.intr_type else []
             props += [f"enable = {f.irq_enable}"] if f.irq_enable else []
             props += [f"mask = {f.irq_mask}"] if f.irq_mask else []
+            if f.counter:
+                props += ["counter"] + ([f"incrvalue = {f.incr_step}"] if f.counts_up else []) + \
+                    ([f"decrvalue = {f.decrvalue}"] if f.counts_down else []) + \
+                    [k for k in COUNTER_FLAGS[1:] if getattr(f, k)] + \
+                    [f"{k} = {getattr(f, k)}" for k in COUNTER_THRESHOLDS if getattr(f, k) is not None]
             if props:
                 kind += " (" + ", ".join(props) + ")"
             reset = "—" if r.alias else f"0x{f.reset:X}" if f.kind in ("RW", "CONST") + STORED_KINDS else "0"
@@ -1491,9 +1638,13 @@ def gen_testbench(spec: ModuleSpec, seed=1):
                 rd(r, f"{r.name}.{f.name} swacc read")
                 a("        repeat (2) @(posedge clk);")
                 a(f"        check(\"o_{b}_swacc\", cnt_o_{b}_swacc, 1);")
+        # counters
+        for f in sorted(r.fields, key=lambda f: f.lsb):
+            if f.counter and not r.alias:
+                _tb_counter(a, r, f, state, rd, wr, lambda: _rw_bits(r, state, spec))
         # W1C / W0C / RC
         for f in r.fields:
-            if f.kind in ("W1C",) + STICKY_KINDS and not r.alias:
+            if f.kind in ("W1C",) + STICKY_KINDS and not r.alias and not f.counter:
                 s = f"i_{fbase(r, f)}"
                 val = (1 << f.width) - 1
                 gated = bool(f.irq and (f.irq_enable or f.irq_mask))
@@ -1576,6 +1727,77 @@ def gen_testbench(spec: ModuleSpec, seed=1):
     a("endmodule")
     a("`default_nettype wire")
     return "\n".join(L) + "\n"
+
+
+def _tb_counter(a, r, f, state, rd, wr, keep):
+    """Testbench steps of a counter: incr, decr, both in one clock, saturation / wrap, thresholds,
+    overflow / underflow strobes (state: the model, updated here; an RC read clears it in rd)."""
+    b, w, top, key = fbase(r, f), f.width, (1 << f.width) - 1, (r.name, f.name)
+
+    def count(inc, dec):
+        raw = state[key] + (f.incr_step if inc else 0) - (f.decrvalue if dec else 0)
+        if raw < 0:
+            state[key] = 0 if f.decrsaturate else raw & top
+            return 0, 1
+        if raw > top:
+            state[key] = top if f.incrsaturate else raw & top
+            return 1, 0
+        state[key] = raw
+        return 0, 0
+
+    def pulse(inc, dec, n, label):
+        sigs = ([f"i_{b}_incr"] if inc else []) + ([f"i_{b}_decr"] if dec else [])
+        for k in ("overflow", "underflow"):
+            if getattr(f, k):
+                a(f"        cnt_o_{b}_{k} = 0;")
+        a(f"        @(posedge clk) begin {' '.join(s_ + ' <= 1;' for s_ in sigs)} end repeat ({n}) @(posedge clk); "
+          + " ".join(s_ + " <= 0;" for s_ in sigs))
+        a("        repeat (2) @(posedge clk);")
+        flows = [0, 0]
+        for _ in range(n):
+            o, u = count(inc, dec)
+            flows[0] += o
+            flows[1] += u
+        a(f"        check(\"o_{b} {label}\", o_{b}, 32'h{state[key]:X});")
+        if f.incrthreshold is not None:
+            a(f"        check(\"o_{b}_incrthreshold {label}\", o_{b}_incrthreshold, {int(state[key] >= f.incrthreshold)});")
+        if f.decrthreshold is not None:
+            a(f"        check(\"o_{b}_decrthreshold {label}\", o_{b}_decrthreshold, {int(state[key] <= f.decrthreshold)});")
+        for k, v in zip(("overflow", "underflow"), flows):
+            if getattr(f, k):
+                a(f"        check(\"o_{b}_{k} {label}\", cnt_o_{b}_{k}, {v});")
+        rd(r, f"{r.name}.{f.name} {label}")
+
+    def load(v):                       # an RW counter: the bus writes its value
+        wr(r, (keep() & ~f.mask) | (v << f.lsb))
+
+    if f.kind == "RW":                 # thresholds at their boundary values
+        for k, t, near in (("incrthreshold", f.incrthreshold, -1), ("decrthreshold", f.decrthreshold, 1)):
+            if t is None:
+                continue
+            for v in (t + near, t):
+                if 0 <= v <= top:
+                    load(v)
+                    hit = v >= t if k == "incrthreshold" else v <= t
+                    a(f"        check(\"o_{b}_{k} at {v}\", o_{b}_{k}, {int(hit)});")
+    if f.counts_up:
+        pulse(True, False, 3, "incr x3")
+    if f.counts_down:
+        if f.kind == "RW":
+            load(min(top, 3 * f.decrvalue))
+        pulse(False, True, 2, "decr x2")
+    if f.counts_up and f.counts_down:
+        pulse(True, True, 1, "incr + decr")
+    if f.counts_up and (f.incrsaturate or f.overflow):
+        if f.kind == "RW":
+            load(top)
+            pulse(True, False, 1, "incr at the top")
+        elif w <= 10:
+            pulse(True, False, (top - state[key]) // f.incr_step + 1, "incr past the top")
+    if f.counts_down and (f.decrsaturate or f.underflow):
+        if f.kind == "RW":
+            load(0)
+        pulse(False, True, 1, "decr below 0")
 
 
 def _keep_bits(reg, state):

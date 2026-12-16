@@ -134,3 +134,32 @@ def test_hwb_mutation_is_caught(mid, old, new, skid, why):
     assert old in text, f"mutation anchor not found: {old!r}"
     r = V.check(spec, skid, 0, 0, text=text.replace(old, new), timeout=600)
     assert r["status"] == "FAIL", f"{mid} ({why}) was not caught: {r['status']}\n" + r["log"][-2000:]
+
+
+# SystemRDL counters of 3.3b batch C (spec "cnt")
+CNT_MUTATIONS = [
+    ("incr_step_wrong", "(i_cnt0_lvl_incr ? 10'd3", "(i_cnt0_lvl_incr ? 10'd2", 0, "incrvalue"),
+    ("no_incrsaturate", "c_cnt0_lvl <= 8'hFF;", "c_cnt0_lvl <= c_sum_cnt0_lvl[7:0];", 1, "incrsaturate"),
+    ("no_decrsaturate", "c_cnt0_lvl <= 8'd0;", "c_cnt0_lvl <= c_sum_cnt0_lvl[7:0];", 0, "decrsaturate"),
+    ("count_beats_bus_write", "else if (axil_write_ready && awskd_addr[REG_AW-1:0] == 2'd0)\n\t\tc_cnt0_evts",
+     "else if (axil_write_ready && awskd_addr[REG_AW-1:0] == 2'd0 && !i_cnt0_evts_incr)\n\t\tc_cnt0_evts", 1,
+     "software precedence: a bus write wins over counting"),
+    ("rclr_missing", "c_cnt1_hits <= 8'd0;", "c_cnt1_hits <= c_sum_cnt1_hits[7:0];", 0, "a read clears an RC counter"),
+    ("overflow_on_bus_write", "stb_cnt0_evts_overflow <= !(axil_write_ready && awskd_addr[REG_AW-1:0] == 2'd0) && ",
+     "stb_cnt0_evts_overflow <= ", 1, "no overflow when the bus write replaces the count"),
+    ("underflow_missing", "2'd1) && c_sum_cnt1_down[5];", "2'd1) && 1'b0;", 0, "underflow strobe"),
+    ("incrthreshold_off_by_one", "(c_cnt0_evts >= 16'h64)", "(c_cnt0_evts > 16'h64)", 1, "incrthreshold: value >= threshold"),
+    ("decrthreshold_off_by_one", "(c_cnt0_lvl <= 8'h5)", "(c_cnt0_lvl < 8'h5)", 0, "decrthreshold: value <= threshold"),
+    ("wide_step_wrong", "34'd65536", "34'd65535", 1, "32-bit counter step"),
+    ("incr_and_decr_together", "(i_cnt1_wrap_decr ? 10'd7", "(i_cnt1_wrap_decr && !i_cnt1_wrap_incr ? 10'd7", 0,
+     "incr and decr in one clock: the difference"),
+]
+
+
+@pytest.mark.parametrize("mid,old,new,skid,why", CNT_MUTATIONS, ids=[m[0] for m in CNT_MUTATIONS])
+def test_cnt_mutation_is_caught(mid, old, new, skid, why):
+    spec = V.SPECS["cnt"]
+    text = G.gen_verilog(spec)
+    assert text.count(old) == 1, f"mutation anchor not found once: {old!r}"
+    r = V.check(spec, skid, 0, 0, text=text.replace(old, new), timeout=600)
+    assert r["status"] == "FAIL", f"{mid} ({why}) was not caught: {r['status']}\n" + r["log"][-2000:]

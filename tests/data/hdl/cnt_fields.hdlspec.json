@@ -1,0 +1,151 @@
+{
+  "format": "axil-ip-hdlspec",
+  "version": 1,
+  "module": "cnt_fields",
+  "hdl_designer_wrapper": true,
+  "registers": [
+    {
+      "name": "CNT0",
+      "offset": "0x00",
+      "wr_strobe": false,
+      "rd_strobe": false,
+      "fields": [
+        {
+          "name": "EVTS",
+          "lsb": 0,
+          "width": 16,
+          "kind": "RW",
+          "reset": "0x0",
+          "irq": false,
+          "sync": false,
+          "swmod": true,
+          "counter": true,
+          "overflow": true,
+          "incrthreshold": 100
+        },
+        {
+          "name": "LVL",
+          "lsb": 16,
+          "width": 8,
+          "kind": "RW",
+          "reset": "0x10",
+          "irq": false,
+          "sync": false,
+          "counter": true,
+          "incrsaturate": true,
+          "decrsaturate": true,
+          "incrvalue": 3,
+          "decrvalue": 2,
+          "incrthreshold": 200,
+          "decrthreshold": 5
+        }
+      ]
+    },
+    {
+      "name": "CNT1",
+      "offset": "0x04",
+      "wr_strobe": false,
+      "rd_strobe": false,
+      "fields": [
+        {
+          "name": "HITS",
+          "lsb": 0,
+          "width": 8,
+          "kind": "RC",
+          "reset": "0x0",
+          "irq": false,
+          "sync": false,
+          "swacc": true,
+          "counter": true,
+          "overflow": true
+        },
+        {
+          "name": "DOWN",
+          "lsb": 8,
+          "width": 4,
+          "kind": "RC",
+          "reset": "0x0",
+          "irq": false,
+          "sync": false,
+          "swmod": true,
+          "counter": true,
+          "underflow": true,
+          "decrvalue": 1,
+          "decrthreshold": 0
+        },
+        {
+          "name": "WRAP",
+          "lsb": 24,
+          "width": 8,
+          "kind": "RW",
+          "reset": "0x80",
+          "irq": false,
+          "sync": false,
+          "counter": true,
+          "overflow": true,
+          "underflow": true,
+          "incrvalue": 5,
+          "decrvalue": 7
+        }
+      ]
+    },
+    {
+      "name": "MIX",
+      "offset": "0x08",
+      "wr_strobe": false,
+      "rd_strobe": false,
+      "fields": [
+        {
+          "name": "CTRL",
+          "lsb": 0,
+          "width": 4,
+          "kind": "RW",
+          "reset": "0x2",
+          "irq": false,
+          "sync": false,
+          "hwset": true
+        },
+        {
+          "name": "C",
+          "lsb": 8,
+          "width": 8,
+          "kind": "RW",
+          "reset": "0x0",
+          "irq": false,
+          "sync": false,
+          "counter": true
+        },
+        {
+          "name": "PLAIN",
+          "lsb": 16,
+          "width": 4,
+          "kind": "RW",
+          "reset": "0x9",
+          "irq": false,
+          "sync": false
+        }
+      ]
+    },
+    {
+      "name": "W32",
+      "offset": "0x0C",
+      "wr_strobe": false,
+      "rd_strobe": false,
+      "fields": [
+        {
+          "name": "W32",
+          "lsb": 0,
+          "width": 32,
+          "kind": "RW",
+          "reset": "0x0",
+          "irq": false,
+          "sync": false,
+          "counter": true,
+          "overflow": true,
+          "incrvalue": 65536,
+          "decrvalue": 1
+        }
+      ]
+    }
+  ]
+}

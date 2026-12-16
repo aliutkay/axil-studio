@@ -18,6 +18,21 @@ Geliştirme aşamaları: **early-alpha → alpha → beta → release**. AXIL St
 
 
 
+## early-alpha 0.1.112 — axilgen: sayaçlar (3.3b, C grubu)
+
+- SystemRDL `counter`: RW alanda bus sayacı yazar, RC alanda okuma sayacı siler; aynı clock'ta bus
+  sayımdan önce gelir. `i_<alan>_incr` ile `incrvalue` kadar artar, `decrvalue` verilirse
+  `i_<alan>_decr` ile azalır (ikisi aynı clock'ta: fark). `incrsaturate` / `decrsaturate` ile doyar,
+  yoksa döner; `o_<alan>_overflow` / `o_<alan>_underflow` dönüşten bir clock sonra strobe verir;
+  `o_<alan>_incrthreshold` (değer >= eşik) ve `o_<alan>_decrthreshold` (değer <= eşik) çıkışları.
+  Sayacın değeri `o_<alan>` çıkışıdır; her sayacın kendi register'ı vardır.
+- V5: `cnt` haritası (yukarı, yukarı / aşağı, yalnız aşağı, 1'den büyük adımlar, doyma, eşikler, dönme,
+  RC, 32 bit sayaç) 4 / 4 parametre setinde kanıtlandı; 11 mutasyonun hepsi yakalandı, önceki kanıtlar ve
+  mutasyonlar yeniden geçti (139). Icarus testbench (`cnt_fields`, 115 kontrol) 11 mutasyonun 9'unu yakalıyor;
+  sayımla aynı clock'taki bus yazması yalnızca kanıtta.
+- Mevcut haritaların çıktısı birebir aynı (52 golden dosyası); hdlspec / regspec sayaç özelliklerini yalnızca
+  kullanıldıklarında yazar.
+
 ## early-alpha 0.1.111 — axilgen: çekirdeğin yazdığı alanlar, alan strobe'ları, kenar kesmeleri (3.3b, B grubu)
 
 - Alan özellikleri (SystemRDL adlarıyla): `hwset` / `hwclr` / `we` ile çekirdek RW, W1S, W1T veya RS
