@@ -11,6 +11,17 @@ Geliştirme aşamaları: **early-alpha → alpha → beta → release**. AXIL St
 - Her sürüm için bu dosyaya bir bölüm eklenir ve `early-alpha-<hub sürümü>` etiketi atılır.
 - early-alpha boyunca eski dosya biçimleriyle geriye dönük uyumluluk yoktur; alpha'dan itibaren sağlanır.
 
+## early-alpha 0.1.100 — Gemini'nin üçüncü incelemesi
+
+- Siemens EDA AXI Verification IP Suite: 0.1.99'daki "kaldırıldığı doğrulanamadı" notu yanlıştı. Altera
+  kaldırmayı yazılım sürüm notlarında değil, *Altera FPGA Software Installation and Licensing* 26.1
+  dokümanının revizyon tablosunda (2026.07.24) ilan etmiş: "The Siemens EDA® AXI Verification IP Suite
+  (Altera FPGA Edition) is no longer provided. Use the Altera AXI3 and AXI4 BFMs instead." Tablo ve
+  kaynak ([INT7]) buna göre düzeltildi.
+- AXV-05: AXI4'teki "rising ACLK edge after ARESETn is HIGH" ifadesi Arm Figure A3-1 ile açıklandı:
+  `VALID`, reset'i bırakan kenarda değil, bir sonraki kenardan sonra yükselebilir.
+- `RESET_TEMPLATES.md`: T3'te artık atıf almayan [K4] tekrar metne bağlandı; T2'de eksik boş satır eklendi.
+
 ## early-alpha 0.1.99 — Gemini'nin ikinci incelemesi; reset şablonları iki araçta (Quartus + Synplify)
 
 - Reset köprüsü şablonları (`reset_bridge.v` / `.vhd`) artık Quartus `altera_attribute`'un yanında

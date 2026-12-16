@@ -149,6 +149,7 @@ attribute syn_noclockbuf of clk :signal is true;
 T2 applies the same form to `syn_preserve` on `din_s1` and `dreg`. The guide lists `syn_preserve` on a
 VHDL signal as the way to preserve sequential components [K10]. Quartus accepts `syn_preserve` as a
 synonym of `preserve` [K6].
+
 **Verification**, `tests/test_reset_templates.py`:
 - The `.vhd` is proven equivalent to the `.v` for `DEPTH` = 2, 3, 4 and 6 (Yosys with the GHDL plugin).
 - `ghdl -a --std=93 -Wall` passes with no warnings. Strict VHDL-93 rejects characters outside
@@ -204,7 +205,7 @@ What the procedure does:
   PLL lock, `nINIT_DONE`; see T4 and RST-04), not only the external pin.
 - The data path inside the chain (`din_s1` to `dreg`) does not go through `clrn` and stays analysed.
 - During fitting (`quartus_fit`) it uses a multicycle constraint instead of the false path; in timing
-  analysis it is a false path.
+  analysis it is a false path (`set_false_path` options and `-through` semantics: [K4]).
 - The net from the bridge output to the flip-flops of the domain is not touched: recovery / removal is
   analysed on it (RST-17).
 
