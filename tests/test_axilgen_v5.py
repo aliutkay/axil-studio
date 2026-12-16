@@ -94,3 +94,43 @@ def test_rdl_mutation_is_caught(mid, old, new, skid, why):
     assert text.count(old) == 1, f"mutation anchor not found once: {old!r}"
     r = V.check(spec, skid, 0, 0, text=text.replace(old, new), timeout=600)
     assert r["status"] == "FAIL", f"{mid} ({why}) was not caught: {r['status']}\n" + r["log"][-2000:]
+
+
+# SystemRDL properties of 3.3b batch B (spec "hwb"); an anchor may occur more than once (the same
+# field logic in the register's next value and in an alias write): every occurrence is changed
+HWB_MUTATIONS = [
+    ("hwclr_over_hwset", "(i_ctrl_mode_hwset ? 32'hF0 : (i_ctrl_mode_hwclr ? 32'h0 : r_ctrl))",
+     "(i_ctrl_mode_hwclr ? 32'h0 : (i_ctrl_mode_hwset ? 32'hF0 : r_ctrl))", 0, "hwset wins over hwclr"),
+    ("we_ignored", "i_ctrl_mode_we ?", "1'b0 ?", 1, "we loads the hardware value"),
+    ("hwset_wrong_bits", "(i_ctrl_setb_hwset ? 32'hF00", "(i_ctrl_setb_hwset ? 32'h700", 0,
+     "hwset sets every bit of the field"),
+    ("hw_beats_sw", "== 3'd0) ? wskd_r_ctrl",
+     "== 3'd0) ? (i_ctrl_mode_we ? ((wskd_r_ctrl & ~32'hF0) | { 24'h0, i_ctrl_mode, 4'h0 }) : wskd_r_ctrl)", 1,
+     "software precedence: a bus write wins over we in the same clock"),
+    ("swmod_ignores_wstrb",
+     "stb_ctrl_en_swmod <= ((axil_write_ready && awskd_addr[REG_AW-1:0] == 3'd0) && wskd_strb[0])",
+     "stb_ctrl_en_swmod <= ((axil_write_ready && awskd_addr[REG_AW-1:0] == 3'd0) && 1'b1)", 0,
+     "swmod only when a byte of the field is written"),
+    ("swmod_on_read", "stb_ctrl_en_swmod <= ((axil_write_ready",
+     "stb_ctrl_en_swmod <= (axil_read_ready && arskd_addr[REG_AW-1:0] == 3'd0) || ((axil_write_ready", 1,
+     "swmod: a read of an RW field does not change it"),
+    ("rclr_swmod_missing", "stb_evt_c_swmod <= (axil_read_ready", "stb_evt_c_swmod <= 1'b0 && (axil_read_ready", 0,
+     "swmod: a read that clears the field (rclr)"),
+    ("swacc_no_read", "stb_stat_lvl_swacc <= (axil_read_ready", "stb_stat_lvl_swacc <= 1'b0 && (axil_read_ready", 1,
+     "swacc: a read of the field"),
+    ("posedge_is_level", "(i_evt_a & ~e_evt_a)", "i_evt_a", 0, "posedge intr: set at the rising edge only"),
+    ("negedge_is_posedge", "(~i_evt_b & e_evt_b)", "(i_evt_b & ~e_evt_b)", 1, "negedge intr"),
+    ("enable_ignored", "(|(f_evt[3:0] & r_ien[3:0]))", "(|f_evt[3:0])", 0, "enable gates the interrupt"),
+    ("mask_inverted", "(|(k_evt[8] & ~r_ien[8]))", "(|(k_evt[8] & r_ien[8]))", 1, "mask gates the interrupt"),
+    ("flag_out_wrong", "assign\to_evt_c = k_evt[13:12];", "assign\to_evt_c = i_evt_c;", 0,
+     "hw = rw: the flag value is the output"),
+]
+
+
+@pytest.mark.parametrize("mid,old,new,skid,why", HWB_MUTATIONS, ids=[m[0] for m in HWB_MUTATIONS])
+def test_hwb_mutation_is_caught(mid, old, new, skid, why):
+    spec = V.SPECS["hwb"]
+    text = G.gen_verilog(spec)
+    assert old in text, f"mutation anchor not found: {old!r}"
+    r = V.check(spec, skid, 0, 0, text=text.replace(old, new), timeout=600)
+    assert r["status"] == "FAIL", f"{mid} ({why}) was not caught: {r['status']}\n" + r["log"][-2000:]

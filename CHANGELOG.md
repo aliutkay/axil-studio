@@ -18,6 +18,22 @@ Geliştirme aşamaları: **early-alpha → alpha → beta → release**. AXIL St
 
 
 
+## early-alpha 0.1.111 — axilgen: çekirdeğin yazdığı alanlar, alan strobe'ları, kenar kesmeleri (3.3b, B grubu)
+
+- Alan özellikleri (SystemRDL adlarıyla): `hwset` / `hwclr` / `we` ile çekirdek RW, W1S, W1T veya RS
+  alanını da yazar (`i_<alan>_hwset`, `i_<alan>_hwclr`, `i_<alan>_we` + `i_<alan>`). Aynı clock'ta bus
+  yazması kazanır (SystemRDL varsayılanı); çekirdeğin yazmaları arasında we > hwset > hwclr.
+- `swmod` (alan yazıldı veya okuma onu değiştirdi) ve `swacc` (alan okundu veya yazıldı) strobe'ları:
+  `o_<alan>_swmod`, `o_<alan>_swacc`; register strobe'ları gibi erişimden bir clock sonra, alanın yeni
+  değeriyle birlikte gelir.
+- Olay bayraklarında `hw = rw` (bayrağın değeri `o_<alan>` çıkışı), `posedge` / `negedge` / `bothedge`
+  kesme girişi ve başka bir alanla kesme `enable` / `mask`.
+- V5: `hwb` haritası 4 / 4 parametre setinde kanıtlandı, 13 mutasyonun hepsi yakalandı; mevcut kanıtlar ve
+  mutasyonlar yeniden geçti (120). Icarus testbench yeni özellikleri sınıyor (`hwb_props`, 127 kontrol) ve
+  13 mutasyonun 12'sini yakalıyor; aynı clock'ta bus yazması + `we` yalnızca kanıtta.
+- Mevcut haritaların Verilog ve testbench çıktısı birebir aynı (47 golden dosyası). hdlspec ve regspec yeni
+  özellikleri yalnızca kullanıldıklarında yazar; Markdown çıktısı alan türünün yanında gösterir.
+
 ## early-alpha 0.1.110 — axilgen: SystemRDL erişim türleri ve alias register'lar (3.3b, A grubu)
 
 - Yeni alan türleri: `W1S` (woset, 1 yazılan bit set), `W1T` (wot, 1 yazılan bit terslenir), `RS`

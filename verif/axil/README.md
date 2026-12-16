@@ -41,12 +41,23 @@ reading something else, woset inverting, wot setting, rset not set by a read, wz
 clearing, an event lost in the clearing clock, the pulse field shadowing the RO value); all are caught, and
 the generated Icarus testbench (`tests/data/hdl/rdl_kinds.hdlspec.json`) catches all ten as well.
 
+Step 3.3b, second batch (SystemRDL field properties): `hwset` / `hwclr` / `we` (the core also writes an RW, W1S,
+W1T or RS field; software has precedence in the same clock, SystemRDL's default; among the core's writes we >
+hwset > hwclr, hwset over hwclr as PeakRDL-regblock), `swmod` / `swacc` strobes, `hw = rw` on an event flag (its
+value as an output), `posedge` / `negedge` / `bothedge` interrupt inputs, and `enable` / `mask` of a flag's
+interrupt by another field. The strobes come one clock after the access, as the register strobes already do, so
+the core sees the new value with them (PeakRDL-regblock gives them in the access clock). The map `hwb` holds all
+of them, with an alias writing fields the core also writes. Thirteen mutations (`HWB_MUTATIONS`) are all caught;
+the Icarus testbench (`hwb_props`) catches twelve: a bus write and `we` in the very same clock is left to the
+proof.
+
 | Register map | Contents | Parameter sets | Result |
 |---|---|---|---|
 | `allkinds` | every field kind and both strobes, all kinds in one register, an unused offset | 4 | 4 / 4 proven |
 | `single` | one 32-bit RW register (REG_AW = 1) | 4 | 4 / 4 proven |
 | `readonly` | CONST, RO, RO sync with a read strobe | 4 | 4 / 4 proven |
 | `sparse` | full-width W1C / PULSE / RW at offsets 0x00, 0x24, 0x3C (REG_AW = 4) | 4 | 4 / 4 proven |
+| `hwb` | we / hwset / hwclr on RW, W1S, W1T, RS fields, swmod / swacc, hw = rw flags, edge interrupts, enable / mask, an alias writing those fields | 4 | 4 / 4 proven |
 | `rdl` | W1S / W1T / RS and RW in one register, W0C / RC / W1C flags with irq, PULSE + RO on the same bits, SET / CLEAR / TOGGLE / read-only aliases of an RW register, an alias writing W1S / W1T / RS fields | 4 | 4 / 4 proven |
 
 Parameter sets: `OPT_SKIDBUFFER` / `OPT_LOWPOWER` 0/0, 0/1, 1/0, 1/1, with 0 to 2 address bits above the

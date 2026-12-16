@@ -90,6 +90,23 @@ SPECS = {
         R("CTRLA", 0x24, alias="CTRL", fields=[F("TOG", 8, 4, "RW"), F("SETB", 1, 4, "W1C"), F("SEM", 16, 1, "W1S"),
                                                F("DATA", 24, 8, "W1T")]),
     ]),
+    # SystemRDL properties of 3.3b batch B: fields the IP also writes (we / hwset / hwclr, sw has
+    # precedence), swmod / swacc strobes, flag value outputs (hw = rw), edge interrupts and enable /
+    # mask, an alias writing fields the IP also writes
+    "hwb": ModuleSpec("v5_hwb", "", [
+        R("CTRL", 0x00, fields=[F("EN", 0, 1, "RW", 1, hwclr=True, swmod=True),
+                                F("MODE", 4, 4, "RW", 3, we=True, hwset=True, hwclr=True, swacc=True),
+                                F("SETB", 8, 4, "W1S", hwset=True), F("TOG", 12, 4, "W1T", 5, hwclr=True, swmod=True),
+                                F("SEM", 16, 1, "RS", we=True, swmod=True), F("DATA", 24, 8, "RW", swacc=True)]),
+        R("EVT", 0x04, fields=[F("A", 0, 4, "W1C", irq=True, intr_type="posedge", irq_enable="IEN.A", hw="rw", swmod=True),
+                               F("B", 8, 1, "W0C", irq=True, intr_type="negedge", irq_mask="IEN.MB"),
+                               F("C", 12, 2, "RC", irq=True, intr_type="bothedge", hw="rw", swmod=True, swacc=True),
+                               F("D", 16, 1, "W1C", irq=True, irq_enable="IEN.D", swacc=True)]),
+        R("IEN", 0x08, fields=[F("A", 0, 4, "RW"), F("MB", 8, 1, "RW"), F("D", 16, 1, "W1S")]),
+        R("STAT", 0x0C, fields=[F("LVL", 0, 8, "RO", swacc=True)]),
+        R("CTRLA", 0x10, alias="CTRL", fields=[F("MODE", 4, 4, "W1S"), F("EN", 0, 1, "W1C"), F("TOG", 12, 4, "W1T"),
+                                               F("SEM", 16, 1, "RW")]),
+    ]),
     # a sparse map with a high offset (REG_AW = 4) and full-width W1C / PULSE registers
     "sparse": ModuleSpec("v5_sparse", "", [
         R("FLAGS", 0x00, fields=[F("FLAGS", 0, 32, "W1C", irq=True)]),
@@ -220,6 +237,51 @@ def harness(spec: ModuleSpec):
                 e += f" : {hits(al)} ? {w}"
         return e + f" : {x}"
 
+    def lanes(f):
+        lo, hi = f.lsb // 8, f.msb // 8
+        return f"f_wstrb[{lo}]" if lo == hi else f"(|f_wstrb[{hi}:{lo}])"
+
+    def has_hw(r, kinds):
+        return any(f.kind in kinds and (f.hwset or f.hwclr or f.we) for f in r.fields)
+
+    def field_next(r, f, x):
+        """Next value of field f (its bits, in a 32-bit word) of a register with fields the IP
+        writes: a write of the register, else a write through an alias that writes f, else the IP's
+        write (we, else hwset, else hwclr), else the value it has."""
+        M = f.mask
+        own = {"RW": act(x, val=M), "RS": act(x, val=M), "W1S": act(x, st=M), "W1T": act(x, tg=M)}[f.kind]
+        b = "i_" + G.fbase(r, f)
+        hw = x
+        if f.hwclr:
+            hw = f"({b}_hwclr ? 32'h0 : {hw})"
+        if f.hwset:
+            hw = f"({b}_hwset ? 32'h{M:08X} : {hw})"
+        if f.we:
+            hw = f"({b}_we ? ({_ext(f.width, b)} << {f.lsb}) : {hw})"
+        e = f"{hits(r)} ? {own}"
+        for al in regs:
+            if al.alias and spec.primary(al) is r:
+                af = next((g for g in al.fields if g.name.upper() == f.name.upper()), None)
+                if af is not None and af.kind != "RO":
+                    w = {"RW": act(x, val=M), "W1S": act(x, st=M), "W1C": act(x, cl=M), "W1T": act(x, tg=M)}[af.kind]
+                    e += f" : {hits(al)} ? {w}"
+        return f"(({e} : {hw}) & 32'h{M:08X})"
+
+    def flag_src(r, f):
+        b = G.fbase(r, f)
+        return {"": f"i_{b}", "posedge": f"(i_{b} & ~m_e_{b})", "negedge": f"(~i_{b} & m_e_{b})",
+                "bothedge": f"(i_{b} ^ m_e_{b})"}[f.intr_type]
+
+    irq_flags = []    # (register, field, flag expression)
+    for r in regs:
+        if r.alias:
+            continue
+        for f in r.fields:
+            if f.kind in G.FLAG_KINDS and f.intr_type:
+                b = G.fbase(r, f)
+                a(f"\treg\t[{f.width-1}:0]\tm_e_{b};")
+                a(f"\talways @(posedge S_AXI_ACLK) if (!S_AXI_ARESETN) m_e_{b} <= 0; else m_e_{b} <= i_{b};")
+                invariants.append(f"m_e_{b} == e_{b}")
     for r in regs:
         if r.alias:
             continue
@@ -233,20 +295,28 @@ def harness(spec: ModuleSpec):
             a(f"\treg\t[31:0]\tm_rw_{n};")
             a("\talways @(posedge S_AXI_ACLK)")
             a(f"\tif (!S_AXI_ARESETN) m_rw_{n} <= 32'h{rst:08X};")
-            a(f"\telse m_rw_{n} <= ({writers(r, 'm_rw_' + n, act('m_rw_' + n, rw_m))}) & 32'h{rw_m:08X};")
+            if has_hw(r, ("RW",)):
+                a(f"\telse m_rw_{n} <= " + " | ".join(field_next(r, f, 'm_rw_' + n) for f in r.fields
+                                                     if f.kind == "RW") + ";")
+            else:
+                a(f"\telse m_rw_{n} <= ({writers(r, 'm_rw_' + n, act('m_rw_' + n, rw_m))}) & 32'h{rw_m:08X};")
             invariants.append(f"m_rw_{n} == r_{n}")
         if st_m:
             rst = r.reset_value & st_m
             rs_m = r.mask_of("RS")
             own = act(f"m_st_{n}", rs_m, r.mask_of("W1S"), 0, r.mask_of("W1T"))
             a(f"\treg\t[31:0]\tm_st_{n};")
-            a(f"\twire\t[31:0]\tm_stw_{n} = {writers(r, 'm_st_' + n, own)};")
+            if has_hw(r, G.STORED_KINDS):
+                a(f"\twire\t[31:0]\tm_stw_{n} = " + " | ".join(field_next(r, f, 'm_st_' + n) for f in r.fields
+                                                              if f.kind in G.STORED_KINDS) + ";")
+            else:
+                a(f"\twire\t[31:0]\tm_stw_{n} = {writers(r, 'm_st_' + n, own)};")
             a("\talways @(posedge S_AXI_ACLK)")
             a(f"\tif (!S_AXI_ARESETN) m_st_{n} <= 32'h{rst:08X};")
             a(f"\telse m_st_{n} <= (m_stw_{n} | ({rdhit} ? 32'h{rs_m:08X} : 32'h0)) & 32'h{st_m:08X};")
             invariants.append(f"m_st_{n} == s_{n}")
         if sk_m:
-            sets = [f"({_ext(f.width, 'i_' + G.fbase(r, f))} << {f.lsb})"
+            sets = [f"({_ext(f.width, flag_src(r, f))} << {f.lsb})"
                     for f in sorted(r.fields, key=lambda f: f.lsb) if f.kind in G.STICKY_KINDS]
             w0, rc = r.mask_of("W0C"), r.mask_of("RC")
             a(f"\treg\t[31:0]\tm_sk_{n};")
@@ -265,7 +335,7 @@ def harness(spec: ModuleSpec):
             sets = []
             for f in sorted(r.fields, key=lambda f: f.lsb):
                 if f.kind == "W1C":
-                    sets.append(f"({_ext(f.width, 'i_' + G.fbase(r, f))} << {f.lsb})")
+                    sets.append(f"({_ext(f.width, flag_src(r, f))} << {f.lsb})")
             a(f"\twire\t[31:0]\tm_set_{n} = " + " | ".join(sets) + ";")
             a(f"\treg\t[31:0]\tm_w1_{n};")
             a("\talways @(posedge S_AXI_ACLK)")
@@ -291,7 +361,7 @@ def harness(spec: ModuleSpec):
             elif f.kind in G.STICKY_KINDS:
                 parts.append((f, f"m_sk_{n}{_bits(f)}"))
                 if f.irq:
-                    irq.append(f"(|m_sk_{n}{_bits(f)})")
+                    irq_flags.append((r, f, f"m_sk_{n}{_bits(f)}"))
             elif f.kind == "RW":
                 outs.append((f"o_{b}", f"m_rw_{n}{_bits(f)}"))
                 parts.append((f, f"m_rw_{n}{_bits(f)}"))
@@ -300,7 +370,7 @@ def harness(spec: ModuleSpec):
             elif f.kind == "W1C":
                 parts.append((f, f"m_w1_{n}{_bits(f)}"))
                 if f.irq:
-                    irq.append(f"(|m_w1_{n}{_bits(f)})")
+                    irq_flags.append((r, f, f"m_w1_{n}{_bits(f)}"))
             elif f.kind == "RO":
                 if f.sync:
                     a(f"\treg\t[{f.width-1}:0]\tm_s1_{b} = 0, m_s2_{b} = 0;")
@@ -311,10 +381,43 @@ def harness(spec: ModuleSpec):
                     parts.append((f, f"i_{b}"))
             elif f.kind == "CONST":
                 parts.append((f, f"{f.width}'h{f.reset & ((1 << f.width) - 1):X}"))
+            if f.kind in G.FLAG_KINDS and f.hw == "rw":
+                outs.append((f"o_{b}", parts[-1][1]))
+            # swmod: a write of the field (register or an alias writing it, a byte of it strobed), or a
+            # read that changes it; swacc: any read or write of the field (register or alias)
+            for k, on in (("swmod", f.swmod), ("swacc", f.swacc)):
+                if not on:
+                    continue
+                c = []
+                if f.kind not in ("RO", "RC"):      # a write of a field the bus can write
+                    c.append(f"({hit} && {lanes(f)})")
+                for al in regs:
+                    if al.alias and spec.primary(al) is r:
+                        af = next((g for g in al.fields if g.name.upper() == f.name.upper()), None)
+                        if af is not None and (af.kind != "RO"):
+                            c.append(f"({hits(al)} && {lanes(f)})")
+                        if af is not None and k == "swacc":
+                            c.append(f"(f_rc && f_ridx == {aw}'d{al.index})")
+                if k == "swacc" or f.kind in ("RC", "RS"):
+                    c.append(rdhit)
+                a(f"\treg\tm_{k}_{b};")
+                a("\talways @(posedge S_AXI_ACLK)")
+                a(f"\tif (!S_AXI_ARESETN) m_{k}_{b} <= 0;")
+                a(f"\telse m_{k}_{b} <= " + " || ".join(c) + ";")
+                outs.append((f"o_{b}_{k}", f"m_{k}_{b}"))
+                invariants.append(f"m_{k}_{b} == stb_{b}_{k}")
         model_rd[r.name] = " | ".join(f"({_ext(f.width, e)} << {f.lsb})" for f, e in parts) \
             if parts else "32'h0"
         for f, e in parts:
             part[(r.name.upper(), f.name.upper())] = e
+    for r, f, v in irq_flags:          # enable / mask gate a flag's interrupt
+        ref = f.irq_enable or f.irq_mask
+        if not ref:
+            irq.append(f"(|{v})")
+            continue
+        rr, rf = spec.ref_field(r, ref)
+        g = part[(rr.name.upper(), rf.name.upper())]
+        irq.append(f"(|({v} & {g}))" if f.irq_enable else f"(|({v} & ~{g}))")
     for al in regs:                    # an alias reads the primary's fields
         if al.alias:
             p = spec.primary(al).name.upper()

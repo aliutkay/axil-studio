@@ -61,6 +61,12 @@ EDITOR_KINDS = ("RW", "RO", "PULSE", "W1C", "CONST")
 STORED_KINDS = ("W1S", "W1T", "RS")
 # IP event flags (i_ sets them, held until the bus clears them), besides W1C
 STICKY_KINDS = ("W0C", "RC")
+# SystemRDL field properties of step 3.3b batch B and the kinds they apply to
+HW_WRITE_KINDS = ("RW",) + STORED_KINDS                 # hwset / hwclr / we: the IP also writes the field
+FLAG_KINDS = ("W1C",) + STICKY_KINDS                     # hw = rw, intr type, enable / mask
+SWMOD_KINDS = ("RW",) + STORED_KINDS + FLAG_KINDS
+SWACC_KINDS = ("RW", "RO") + STORED_KINDS + FLAG_KINDS
+INTR_TYPES = ("", "posedge", "negedge", "bothedge")     # "" = level (SystemRDL default)
 # Kinds whose read changes the field (the Debug Bridge must not poll them)
 READ_SIDE_EFFECT_KINDS = ("RC", "RS")
 # Write actions of an alias register's field on the primary register's field (SystemRDL alias):
@@ -135,6 +141,16 @@ class FieldSpec:
     sync: bool = False      # RO: 2-FF synchronizer
     values: list = field(default_factory=list)   # model.EnumValue: value meanings
     fmt: str = ""           # data type / display format (numfmt.py); "" = auto
+    # SystemRDL properties (3.3b batch B); software has precedence over the IP in the same clock
+    hwset: bool = False     # i_<f>_hwset sets every bit of the field
+    hwclr: bool = False     # i_<f>_hwclr clears it (hwset wins over hwclr)
+    we: bool = False        # i_<f>_we loads i_<f> (wins over hwset / hwclr)
+    swmod: bool = False     # o_<f>_swmod: one clock after a bus write (or a rclr / rset read) of the field
+    swacc: bool = False     # o_<f>_swacc: one clock after a bus read or write of the field
+    hw: str = ""            # "rw" on an event flag: its value is also an output (o_<f>)
+    intr_type: str = ""     # event flag set by: "" level, posedge, negedge, bothedge of i_<f>
+    irq_enable: str = ""    # SystemRDL enable: irq only where this field (FIELD or REG.FIELD, same width) is 1
+    irq_mask: str = ""      # SystemRDL mask: irq only where this field is 0
 
     @property
     def msb(self):
@@ -159,6 +175,12 @@ class FieldSpec:
             d["values"] = [e.to_dict() for e in sorted(self.values, key=lambda e: e.value)]
         if self.fmt:
             d["fmt"] = self.fmt
+        for k in ("hwset", "hwclr", "we", "swmod", "swacc"):
+            if getattr(self, k):
+                d[k] = True
+        for k, attr in (("hw", "hw"), ("intr_type", "intr_type"), ("enable", "irq_enable"), ("mask", "irq_mask")):
+            if getattr(self, attr):
+                d[k] = getattr(self, attr)
         return d
 
     @staticmethod
@@ -168,7 +190,9 @@ class FieldSpec:
         return FieldSpec(d["name"], int(d["lsb"]), int(d.get("width", 1)),
                          d.get("kind", "RW").upper(), parse_int(d.get("reset", 0)),
                          d.get("desc", ""), bool(d.get("irq", False)), bool(d.get("sync", False)),
-                         [EnumValue.from_dict(e) for e in d.get("values", [])], d.get("fmt", ""))
+                         [EnumValue.from_dict(e) for e in d.get("values", [])], d.get("fmt", ""),
+                         *(bool(d.get(k, False)) for k in ("hwset", "hwclr", "we", "swmod", "swacc")),
+                         *(str(d.get(k, "")) for k in ("hw", "intr_type", "enable", "mask")))
 
 
 @dataclass
@@ -385,6 +409,7 @@ class ModuleSpec:
                     errs.append(tr("{0}: IRQ can only be used on W1C, W0C and RC bit fields").format(where))
                 if f.sync and f.kind != "RO":
                     errs.append(tr("{0}: a synchronizer can only be used on RO bit fields").format(where))
+                errs.extend(self._property_errors(r, f, where))
                 seen_v = set()
                 for e in f.values:
                     if e.value < 0 or e.value >> f.width:
@@ -427,6 +452,41 @@ class ModuleSpec:
                 errs.append(tr("{0}: an alias can only write a field of type RW, W1S, W1T or RS").format(where))
         return errs
 
+    def _property_errors(self, r, f, where):
+        """The SystemRDL properties of batch B on field f of register r."""
+        errs = []
+        if (f.hwset or f.hwclr or f.we) and (r.alias or f.kind not in HW_WRITE_KINDS):
+            errs.append(tr("{0}: hwset / hwclr / we can only be used on RW, W1S, W1T and RS bit fields").format(where))
+        if f.swmod and (r.alias or f.kind not in SWMOD_KINDS):
+            errs.append(tr("{0}: swmod can only be used on bit fields the bus writes or a read changes").format(where))
+        if f.swacc and (r.alias or f.kind not in SWACC_KINDS):
+            errs.append(tr("{0}: swacc cannot be used on PULSE and CONST bit fields").format(where))
+        if f.hw not in ("", "rw") or (f.hw and (r.alias or f.kind not in FLAG_KINDS)):
+            errs.append(tr("{0}: hw = rw can only be used on W1C, W0C and RC bit fields").format(where))
+        if f.intr_type not in INTR_TYPES or (f.intr_type and (r.alias or f.kind not in FLAG_KINDS)):
+            errs.append(tr("{0}: an interrupt type (posedge, negedge, bothedge) can only be used on W1C, W0C and RC bit fields").format(where))
+        if f.irq_enable or f.irq_mask:
+            if f.irq_enable and f.irq_mask:
+                errs.append(tr("{0}: use enable or mask, not both").format(where))
+            if not f.irq:
+                errs.append(tr("{0}: enable / mask need IRQ").format(where))
+            ref = f.irq_enable or f.irq_mask
+            hit = self.ref_field(r, ref)
+            if hit is None:
+                errs.append(tr("{0}: enable / mask '{1}' is not a bit field").format(where, ref))
+            elif hit[0].alias or hit[1].kind not in HW_WRITE_KINDS or hit[1].width != f.width:
+                errs.append(tr("{0}: enable / mask '{1}' must be an RW, W1S, W1T or RS bit field of {2} bits").format(where, ref, f.width))
+        return errs
+
+    def ref_field(self, r, text):
+        """(register, field) named by FIELD (in register r) or REG.FIELD, or None."""
+        reg_name, _, f_name = text.rpartition(".")
+        reg = r if not reg_name else next((p for p in self.registers if p.name.upper() == reg_name.upper()), None)
+        if reg is None:
+            return None
+        f = next((g for g in reg.fields if g.name.upper() == f_name.upper()), None)
+        return (reg, f) if f is not None else None
+
     def primary(self, r):
         """The primary register of an alias register."""
         return next(p for p in self.registers if p.name.upper() == r.alias.upper())
@@ -440,12 +500,32 @@ def fbase(reg, f):
 
 
 def port_names(reg, f):
+    return [p for p, _w, _c in field_ports(reg, f)]
+
+
+def field_ports(reg, f):
+    """(name, width, comment) of the IP-side ports of a field (an alias register has none)."""
     if reg.alias:
         return []
     base = fbase(reg, f)
-    return {"RW": [f"o_{base}"], "PULSE": [f"o_{base}"], "RO": [f"i_{base}"],
+    main = {"RW": [f"o_{base}"], "PULSE": [f"o_{base}"], "RO": [f"i_{base}"],
             "W1C": [f"i_{base}"], "CONST": [], "W1S": [f"o_{base}"], "W1T": [f"o_{base}"],
             "RS": [f"o_{base}"], "W0C": [f"i_{base}"], "RC": [f"i_{base}"]}[f.kind]
+    ports = [(p, f.width, "") for p in main]
+    if f.kind in FLAG_KINDS and f.hw == "rw":
+        ports.append((f"o_{base}", f.width, "flag value"))
+    if f.kind in HW_WRITE_KINDS:
+        if f.we:
+            ports += [(f"i_{base}", f.width, "value loaded by we"), (f"i_{base}_we", 1, "hardware write enable")]
+        if f.hwset:
+            ports.append((f"i_{base}_hwset", 1, "hardware set"))
+        if f.hwclr:
+            ports.append((f"i_{base}_hwclr", 1, "hardware clear"))
+    if f.swmod:
+        ports.append((f"o_{base}_swmod", 1, "swmod strobe"))
+    if f.swacc:
+        ports.append((f"o_{base}_swacc", 1, "swacc strobe"))
+    return ports
 
 
 def _vw(width):
@@ -592,11 +672,42 @@ def gen_verilog(spec: ModuleSpec, template=EASYAXIL):
 
     def alias_writes(prim, mask):
         return [al for al in aliases if spec.primary(al) is prim and al.alias_mask("RW", "W1S", "W1C", "W1T") & mask]
+
+    def hw_fields(r, kinds):
+        return [f for f in sorted(r.fields, key=lambda f: f.lsb)
+                if f.kind in kinds and (f.hwset or f.hwclr or f.we) and not r.alias]
+
+    def hw_expr(r, x, kinds):
+        """x after the IP's writes (we > hwset > hwclr) of the fields of r in kinds."""
+        e = x
+        for f in hw_fields(r, kinds):
+            b, m = fbase(r, f), _hex(32, f.mask)
+            v = x
+            if f.hwclr:
+                v = f"(i_{b}_hwclr ? 32'h0 : {v})"
+            if f.hwset:
+                v = f"(i_{b}_hwset ? {m} : {v})"
+            if f.we:
+                v = f"(i_{b}_we ? {_concat_kind(r, {f.name: f'i_{b}'})} : {v})"
+            e = f"(({e} & ~{m}) | ({v} & {m}))"
+        return e
+
+    def alias_hw_expr(x, al, mask, r, kinds):
+        """A write through alias al: the alias action on the fields it writes, the IP's writes on the others."""
+        if not hw_fields(r, kinds):
+            return alias_expr(x, al, mask)
+        wm = _hex(32, al.alias_mask("RW", "W1S", "W1C", "W1T") & mask)
+        return f"(({alias_expr(x, al, mask)} & {wm}) | ({hw_expr(r, x, kinds)} & ~{wm}))"
+
+    rw_hw = [r for r in rw if hw_fields(r, ("RW",))]
+    rw_plain = [r for r in rw if r not in rw_hw]
+    if rw_hw:
+        D.append("\twire\t[31:0]\t" + ", ".join(f"r_next_{n(r)}" for r in rw_hw) + ";")
     t = _template_replace(t, "\treg\t[31:0]\tr0, r1, r2, r3;\n\twire\t[31:0]\twskd_r0, wskd_r1, wskd_r2, wskd_r3;\n",
                           "\n".join(D) + "\n", "r0..r3 declarations")
 
     # ---------------------------------------------------------------- register logic
-    read_val, irq_terms, L = {}, [], []
+    read_val, irq_terms, irq_flags, L = {}, [], [], []
     a = L.append
     if rw:
         a("\t// RW fields: one word per register, written with apply_wstrb()")
@@ -606,22 +717,41 @@ def gen_verilog(spec: ModuleSpec, template=EASYAXIL):
         a("")
         for r in rw:
             a(f"\tinitial\tr_{n(r)} = {_hex(32, r.reset_value & r.mask_of('RW'))};")
-        a("\talways @(posedge S_AXI_ACLK)")
-        a("\tif (i_reset)")
-        a("\tbegin")
-        for r in rw:
-            a(f"\t\tr_{n(r)} <= {_hex(32, r.reset_value & r.mask_of('RW'))};")
-        a("\tend else if (axil_write_ready)")
-        a("\tbegin")
-        a(f"\t\tcase({sel('awskd_addr')})")
-        for r in rw:
-            a(f"\t\t{idx(r)}:\tr_{n(r)} <= wskd_r_{n(r)} & {_hex(32, r.mask_of('RW'))};")
-        for r in rw:
+        if rw_plain:
+            a("\talways @(posedge S_AXI_ACLK)")
+            a("\tif (i_reset)")
+            a("\tbegin")
+            for r in rw_plain:
+                a(f"\t\tr_{n(r)} <= {_hex(32, r.reset_value & r.mask_of('RW'))};")
+            a("\tend else if (axil_write_ready)")
+            a("\tbegin")
+            a(f"\t\tcase({sel('awskd_addr')})")
+            for r in rw_plain:
+                a(f"\t\t{idx(r)}:\tr_{n(r)} <= wskd_r_{n(r)} & {_hex(32, r.mask_of('RW'))};")
+            for r in rw_plain:
+                m = r.mask_of("RW")
+                for al in alias_writes(r, m):
+                    a(f"\t\t{idx(al)}:\tr_{n(r)} <= {alias_expr(f'r_{n(r)}', al, m)} & {_hex(32, m)};\t// alias {al.name}")
+            a("\t\tendcase")
+            a("\tend")
+        a("")
+    if rw_hw:
+        a("\t// RW registers with fields the IP also writes (we > hwset > hwclr); in the same clock the")
+        a("\t// bus wins (SystemRDL precedence = sw): a write of the register replaces the IP's writes")
+        for r in rw_hw:
             m = r.mask_of("RW")
+            x = f"r_{n(r)}"
+            e = f"\t\t{wsel(r)} ? wskd_r_{n(r)}"
             for al in alias_writes(r, m):
-                a(f"\t\t{idx(al)}:\tr_{n(r)} <= {alias_expr(f'r_{n(r)}', al, m)} & {_hex(32, m)};\t// alias {al.name}")
-        a("\t\tendcase")
-        a("\tend")
+                e += f"\n\t\t: {wsel(al)} ? {alias_hw_expr(x, al, m, r, ('RW',))}"
+            a(f"\tassign\tr_next_{n(r)} =")
+            a(e + f"\n\t\t: {hw_expr(r, x, ('RW',))};")
+        for r in rw_hw:
+            a("\talways @(posedge S_AXI_ACLK)")
+            a("\tif (i_reset)")
+            a(f"\t\tr_{n(r)} <= {_hex(32, r.reset_value & r.mask_of('RW'))};")
+            a("\telse")
+            a(f"\t\tr_{n(r)} <= r_next_{n(r)} & {_hex(32, r.mask_of('RW'))};")
         a("")
     if pulse:
         a("\t// PULSE fields: a 1 written gives a pulse of one clock")
@@ -642,10 +772,29 @@ def gen_verilog(spec: ModuleSpec, template=EASYAXIL):
         a("\t\tendcase")
         a("\tend")
         a("")
+    edges = [(r, f) for r in regs for f in r.fields if f.kind in FLAG_KINDS and f.intr_type and not r.alias]
+    if edges:
+        a("\t// Flag inputs that set at an edge (SystemRDL posedge / negedge / bothedge intr): previous value")
+        for r, f in edges:
+            b = fbase(r, f)
+            a(f"\treg\t{_vw(f.width).strip()}\te_{b};")
+            a(f"\tinitial\te_{b} = 0;")
+            a("\talways @(posedge S_AXI_ACLK)")
+            a("\tif (i_reset)")
+            a(f"\t\te_{b} <= 0;")
+            a("\telse")
+            a(f"\t\te_{b} <= i_{b};")
+        a("")
+
+    def flag_src(r, f):
+        b = fbase(r, f)
+        return {"": f"i_{b}", "posedge": f"(i_{b} & ~e_{b})", "negedge": f"(~i_{b} & e_{b})",
+                "bothedge": f"(i_{b} ^ e_{b})"}[f.intr_type]
+
     if w1c:
         a("\t// W1C flags: set by the IP input, cleared by writing 1 (set wins)")
         for r in w1c:
-            src = {f.name: f"i_{fbase(r, f)}" for f in r.fields if f.kind == "W1C"}
+            src = {f.name: flag_src(r, f) for f in r.fields if f.kind == "W1C"}
             a(f"\tassign\tw1c_set_{n(r)} = " + _concat_kind(r, src) + ";")
         for r in w1c:
             a(f"\tinitial\tf_{n(r)} = 0;")
@@ -668,9 +817,9 @@ def gen_verilog(spec: ModuleSpec, template=EASYAXIL):
             x = f"s_{n(r)}"
             e = f"\t\t{wsel(r)} ? {write_expr(x, r.mask_of('RS'), r.mask_of('W1S'), 0, r.mask_of('W1T'))}"
             for al in alias_writes(r, m):
-                e += f"\n\t\t: {wsel(al)} ? {alias_expr(x, al, m)}"
+                e += f"\n\t\t: {wsel(al)} ? {alias_hw_expr(x, al, m, r, STORED_KINDS)}"
             a(f"\tassign\ts_next_{n(r)} =")
-            a(e + f"\n\t\t: {x};")
+            a(e + f"\n\t\t: {hw_expr(r, x, STORED_KINDS)};")
         for r in stored:
             a(f"\tinitial\ts_{n(r)} = {_hex(32, r.reset_value & r.mask_of(*STORED_KINDS))};")
         for r in stored:
@@ -688,7 +837,7 @@ def gen_verilog(spec: ModuleSpec, template=EASYAXIL):
         a("\t// W0C / RC flags: set by the IP input, cleared by writing 0 (W0C, written bytes only) or by")
         a("\t// reading the register (RC); set wins")
         for r in sticky:
-            src = {f.name: f"i_{fbase(r, f)}" for f in r.fields if f.kind in STICKY_KINDS}
+            src = {f.name: flag_src(r, f) for f in r.fields if f.kind in STICKY_KINDS}
             a(f"\tassign\tk_set_{n(r)} = " + _concat_kind(r, src) + ";")
         for r in sticky:
             a(f"\tinitial\tk_{n(r)} = 0;")
@@ -730,6 +879,46 @@ def gen_verilog(spec: ModuleSpec, template=EASYAXIL):
                 a(f"\t\tstb_{n(r)}_{k} <= axil_read_ready && ({sel('arskd_addr')} == {idx(r)});")
             a(f"\tassign\to_{n(r)}_{k} = stb_{n(r)}_{k};")
         a("")
+
+    def lanes(f):
+        lo, hi = f.lsb // 8, f.msb // 8
+        return f"wskd_strb[{lo}]" if lo == hi else f"(|wskd_strb[{hi}:{lo}])"
+
+    def field_access(r, f, k):
+        """Condition of a swmod / swacc strobe: a write of the field (its register or an alias writing
+        it, a byte of the field strobed), a read changing it (swmod) or any read (swacc)."""
+        c = []
+        if f.kind not in ("RO", "RC"):      # a write of a field the bus can write
+            c.append(f"({wsel(r)} && {lanes(f)})")
+        for al in aliases:
+            if spec.primary(al) is r:
+                af = next((g for g in al.fields if g.name.upper() == f.name.upper()), None)
+                if af is not None and af.kind != "RO":
+                    c.append(f"({wsel(al)} && {lanes(f)})")
+        if k == "swacc" or f.kind in READ_SIDE_EFFECT_KINDS:
+            c.append(rsel(r))
+        if k == "swacc":
+            for al in aliases:
+                if spec.primary(al) is r and any(g.name.upper() == f.name.upper() for g in al.fields):
+                    c.append(rsel(al))
+        return " || ".join(c)
+
+    fstrobes = [(r, f, k) for r in regs if not r.alias for f in sorted(r.fields, key=lambda f: f.lsb)
+                for k, on in (("swmod", f.swmod), ("swacc", f.swacc)) if on]
+    if fstrobes:
+        a("\t// Field strobes (SystemRDL swmod: written, or changed by a read; swacc: read or written): one")
+        a("\t// clock, the clock after the bus access, when the field already has its new value")
+        for r, f, k in fstrobes:
+            b = fbase(r, f)
+            a(f"\treg\tstb_{b}_{k};")
+            a(f"\tinitial\tstb_{b}_{k} = 0;")
+            a("\talways @(posedge S_AXI_ACLK)")
+            a("\tif (i_reset)")
+            a(f"\t\tstb_{b}_{k} <= 0;")
+            a("\telse")
+            a(f"\t\tstb_{b}_{k} <= {field_access(r, f, k)};")
+            a(f"\tassign\to_{b}_{k} = stb_{b}_{k};")
+        a("")
     outs = []
     for r in regs:
         if r.alias:
@@ -742,7 +931,7 @@ def gen_verilog(spec: ModuleSpec, template=EASYAXIL):
             elif f.kind in STICKY_KINDS:
                 read_val[(r.name, f.name)] = f"k_{n(r)}{sl}"
                 if f.irq:
-                    irq_terms.append(f"(|k_{n(r)}{sl})")
+                    irq_flags.append((r, f, f"k_{n(r)}{sl}"))
             elif f.kind == "RW":
                 outs.append(f"\tassign\to_{b} = r_{n(r)}{sl};")
                 read_val[(r.name, f.name)] = f"r_{n(r)}{sl}"
@@ -752,11 +941,20 @@ def gen_verilog(spec: ModuleSpec, template=EASYAXIL):
             elif f.kind == "W1C":
                 read_val[(r.name, f.name)] = f"f_{n(r)}{sl}"
                 if f.irq:
-                    irq_terms.append(f"(|f_{n(r)}{sl})")
+                    irq_flags.append((r, f, f"f_{n(r)}{sl}"))
             elif f.kind == "RO":
                 read_val[(r.name, f.name)] = f"s2_{b}" if f.sync else f"i_{b}"
             elif f.kind == "CONST":
                 read_val[(r.name, f.name)] = _hex(f.width, f.reset)
+            if f.kind in FLAG_KINDS and f.hw == "rw":
+                outs.append(f"\tassign\to_{b} = {read_val[(r.name, f.name)]};")
+    for r, f, v in irq_flags:          # enable / mask: another field gates the flag's interrupt
+        hit = spec.ref_field(r, f.irq_enable or f.irq_mask) if (f.irq_enable or f.irq_mask) else None
+        if hit is None:
+            irq_terms.append(f"(|{v})")
+        else:
+            g = read_val[(hit[0].name, hit[1].name)]
+            irq_terms.append(f"(|({v} & {g}))" if f.irq_enable else f"(|({v} & ~{g}))")
     for al in aliases:                 # an alias reads the primary's fields
         prim = spec.primary(al)
         for f in al.fields:
@@ -832,11 +1030,12 @@ def _user_ports(spec):
     ports = []
     for r in spec.regs:
         for f in sorted(r.fields, key=lambda f: f.lsb):
-            for p in port_names(r, f):
+            for p, w, extra in field_ports(r, f):
                 d = "output" if p.startswith("o_") else "input"
-                comment = f"{r.name}.{f.name} {f.kind}" + (f" sync" if f.sync else "") + \
-                          (" (set pulse)" if f.kind in ("W1C",) + STICKY_KINDS else "")
-                ports.append((d, f.width, p, comment))
+                note = f" {extra}" if extra else \
+                    (" (set pulse)" if not f.intr_type else f" ({f.intr_type} sets)") if f.kind in FLAG_KINDS else ""
+                comment = f"{r.name}.{f.name} {f.kind}" + (f" sync" if f.sync else "") + note
+                ports.append((d, w, p, comment))
         if r.wr_strobe:
             ports.append(("output", 1, f"o_{r.name.lower()}_wr", f"{r.name} write strobe"))
         if r.rd_strobe:
@@ -889,6 +1088,13 @@ def gen_markdown(spec: ModuleSpec):
         for f in sorted(r.fields, key=lambda f: -f.lsb):
             port = ", ".join(port_names(r, f)) or "—"
             kind = f.kind + (" (irq)" if f.irq else "") + (" (sync)" if f.sync else "")
+            props = [k for k in ("hwset", "hwclr", "we", "swmod", "swacc") if getattr(f, k)]
+            props += [f"hw = {f.hw}"] if f.hw else []
+            props += [f.intr_type] if f.intr_type else []
+            props += [f"enable = {f.irq_enable}"] if f.irq_enable else []
+            props += [f"mask = {f.irq_mask}"] if f.irq_mask else []
+            if props:
+                kind += " (" + ", ".join(props) + ")"
             reset = "—" if r.alias else f"0x{f.reset:X}" if f.kind in ("RW", "CONST") + STORED_KINDS else "0"
             L.append(f"| {f.bits} | {f.name} | {kind} | {reset} | `{port}` | {_md(f.desc)} |")
         enum_fields = [f for f in sorted(r.fields, key=lambda f: -f.lsb) if f.values]
@@ -1124,6 +1330,38 @@ def gen_testbench(spec: ModuleSpec, seed=1):
         a(f"        axi_write(32'h{base_addr + r.offset:08X}, 32'h{data:08X}, 4'h{strb});")
         written(r, data, int(strb, 16))
 
+    def gate_value(r, f):
+        """Value of the enable / mask field of flag f (all ones where the flag may interrupt)."""
+        ref = f.irq_enable or f.irq_mask
+        if not ref:
+            return (1 << f.width) - 1
+        er, ef = spec.ref_field(r, ref)
+        v = state[(er.name, ef.name)]
+        return v if f.irq_enable else ~v & ((1 << f.width) - 1)
+
+    def irq_now():
+        return int(any(state[(r.name, f.name)] & gate_value(r, f) for r in regs if not r.alias
+                       for f in r.fields if f.irq))
+
+    def gate(r, f, on):
+        """Write the enable / mask field of flag f so that the flag may (on) or may not interrupt;
+        False when its kind cannot get that value by a write."""
+        er, ef = spec.ref_field(r, f.irq_enable or f.irq_mask)
+        ones = (1 << ef.width) - 1
+        want = ones if on == bool(f.irq_enable) else 0
+        cur = state[(er.name, ef.name)]
+        keep = _rw_bits(er, state, spec) & ~ef.mask
+        if ef.kind in ("RW", "RS"):
+            data = keep | (want << ef.lsb)
+        elif ef.kind == "W1S":
+            if want != ones and cur != want:
+                return False
+            data = keep | (want << ef.lsb)
+        else:                                  # W1T: invert the bits that differ
+            data = keep | ((cur ^ want) << ef.lsb)
+        wr(er, data)
+        return True
+
     for r in regs:
         for f in r.fields:
             if f.kind in ("RW",) + STORED_KINDS:
@@ -1201,27 +1439,108 @@ def gen_testbench(spec: ModuleSpec, seed=1):
                 a(f"        check(\"{p} one pulse\", cnt_{p}, 1);")
                 a(f"        check(\"{p} value\", last_{p}, 32'h{val:X});")
                 a(f"        check(\"{p} idle\", {p}, 0);")
+        # fields the IP also writes: hwset, hwclr, we
+        for f in sorted(r.fields, key=lambda f: f.lsb):
+            if f.kind in HW_WRITE_KINDS and not r.alias and (f.hwset or f.hwclr or f.we):
+                b = fbase(r, f)
+                steps = []
+                if f.hwset:
+                    steps.append(("hwset", f"@(posedge clk) i_{b}_hwset <= 1; @(posedge clk) i_{b}_hwset <= 0;",
+                                  (1 << f.width) - 1))
+                if f.hwclr:
+                    steps.append(("hwclr", f"@(posedge clk) i_{b}_hwclr <= 1; @(posedge clk) i_{b}_hwclr <= 0;", 0))
+                if f.hwset and f.hwclr:           # both in one clock: hwset wins
+                    steps.append(("hwset+hwclr", f"@(posedge clk) begin i_{b}_hwset <= 1; i_{b}_hwclr <= 1; end "
+                                                 f"@(posedge clk) begin i_{b}_hwset <= 0; i_{b}_hwclr <= 0; end",
+                                  (1 << f.width) - 1))
+                if f.we:
+                    v = rnd.getrandbits(f.width) or 1
+                    steps.append(("we", f"i_{b} = {_hex(f.width, v)}; @(posedge clk) i_{b}_we <= 1; "
+                                        f"@(posedge clk) i_{b}_we <= 0;", v))
+                for k, line, v in steps:
+                    a(f"        {line}")
+                    state[(r.name, f.name)] = v
+                    rd(r, f"{r.name}.{f.name} {k}")
+                    a(f"        check(\"o_{b} after {k}\", o_{b}, 32'h{state[(r.name, f.name)]:X});")
+        # field strobes: swmod (a write, or a read that changes the field), swacc (a read)
+        for f in sorted(r.fields, key=lambda f: f.lsb):
+            if r.alias:
+                break
+            b = fbase(r, f)
+            if f.swmod:
+                a(f"        cnt_o_{b}_swmod = 0;")
+                if f.kind == "RC":
+                    rd(r, f"{r.name}.{f.name} swmod read")
+                else:
+                    wr(r, _rw_bits(r, state, spec))
+                a("        repeat (2) @(posedge clk);")
+                a(f"        check(\"o_{b}_swmod\", cnt_o_{b}_swmod, 1);")
+                lanes = sum(1 << i for i in range(f.lsb // 8, f.msb // 8 + 1))
+                if f.kind != "RC" and lanes != 0xF:       # a write of the other bytes only
+                    a(f"        cnt_o_{b}_swmod = 0;")
+                    wr(r, _rw_bits(r, state, spec), f"{~lanes & 0xF:X}")
+                    a("        repeat (2) @(posedge clk);")
+                    a(f"        check(\"o_{b}_swmod, other bytes written\", cnt_o_{b}_swmod, 0);")
+                if f.kind not in READ_SIDE_EFFECT_KINDS:  # a read does not change the field
+                    a(f"        cnt_o_{b}_swmod = 0;")
+                    rd(r, f"{r.name}.{f.name} read, no swmod")
+                    a("        repeat (2) @(posedge clk);")
+                    a(f"        check(\"o_{b}_swmod after a read\", cnt_o_{b}_swmod, 0);")
+            if f.swacc:
+                a(f"        cnt_o_{b}_swacc = 0;")
+                rd(r, f"{r.name}.{f.name} swacc read")
+                a("        repeat (2) @(posedge clk);")
+                a(f"        check(\"o_{b}_swacc\", cnt_o_{b}_swacc, 1);")
         # W1C / W0C / RC
         for f in r.fields:
             if f.kind in ("W1C",) + STICKY_KINDS and not r.alias:
                 s = f"i_{fbase(r, f)}"
                 val = (1 << f.width) - 1
+                gated = bool(f.irq and (f.irq_enable or f.irq_mask))
+                newstyle = bool(f.intr_type or f.hw == "rw" or gated)
+                if gated:
+                    gate(r, f, True)
                 a(f"        @(posedge clk) {s} <= {_hex(f.width, val)}; @(posedge clk) {s} <= 0;")
                 state[(r.name, f.name)] = val
-                if f.kind != "W1C":
+                if newstyle:
+                    # an edge input sets the flag up to a clock later
+                    a("        repeat (2) @(posedge clk);")
+                    if f.irq:
+                        a(f"        check(\"o_irq set by {f.name}\", o_irq, {irq_now()});")
+                    if f.hw == "rw":
+                        a(f"        check(\"o_{fbase(r, f)} set\", o_{fbase(r, f)}, 32'h{val:X});")
+                    if gated and gate(r, f, False):
+                        a(f"        check(\"o_irq gated off ({f.name})\", o_irq, {irq_now()});")
+                        gate(r, f, True)
+                elif f.kind != "W1C":
                     a("        @(posedge clk);")
                     if f.irq:
-                        a(f"        check(\"o_irq set by {f.name}\", o_irq, 1);")
+                        a(f"        check(\"o_irq set by {f.name}\", o_irq, {irq_now()});")
                 rd(r, f"{r.name}.{f.name} set")
-                if f.irq and f.kind == "W1C":
-                    a(f"        check(\"o_irq set by {f.name}\", o_irq, 1);")
+                if f.irq and f.kind == "W1C" and not newstyle:
+                    a(f"        check(\"o_irq set by {f.name}\", o_irq, {irq_now()});")
                 if f.kind == "W1C":
                     wr(r, (val << f.lsb) | _rw_bits(r, state, spec))
                 elif f.kind == "W0C":
                     wr(r, _rw_bits(r, state, spec) & ~f.mask)
                 rd(r, f"{r.name}.{f.name} {f.kind}")
                 if f.irq:
-                    a(f"        check(\"o_irq cleared\", o_irq, 0);")
+                    a(f"        check(\"o_irq cleared\", o_irq, {irq_now()});")
+                if f.hw == "rw":
+                    a(f"        check(\"o_{fbase(r, f)} cleared\", o_{fbase(r, f)}, 32'h{state[(r.name, f.name)]:X});")
+                if f.intr_type:
+                    # an input held high: only its edges set the flag (a level flag would set again)
+                    def clear():
+                        if f.kind == "W1C":
+                            wr(r, (val << f.lsb) | _rw_bits(r, state, spec))
+                        elif f.kind == "W0C":
+                            wr(r, _rw_bits(r, state, spec) & ~f.mask)
+                    for level, sets in ((val, ("posedge", "bothedge")), (0, ("negedge", "bothedge"))):
+                        a(f"        @(posedge clk) {s} <= {_hex(f.width, level)}; repeat (3) @(posedge clk);")
+                        state[(r.name, f.name)] = val if f.intr_type in sets else 0
+                        rd(r, f"{r.name}.{f.name} input {'high' if level else 'low'} ({f.intr_type})")
+                        clear()
+                        rd(r, f"{r.name}.{f.name} cleared, input still {'high' if level else 'low'}")
         # strobes
         if r.wr_strobe:
             a(f"        cnt_o_{n}_wr = 0;")

@@ -16,7 +16,10 @@ IP wrapper (<module>.hdlspec.json, "axil-ip-hdlspec"):
     registers[]             name, offset, wr_strobe, rd_strobe, alias (only on an alias register:
                             the primary register's name),
       fields[]              name, lsb, width, kind (RW RO PULSE W1C CONST W1S W1T W0C RC RS),
-                            reset (RW / CONST / W1S / W1T / RS), irq (W1C / W0C / RC), sync (RO)
+                            reset (RW / CONST / W1S / W1T / RS), irq (W1C / W0C / RC), sync (RO);
+                            only when used: hwset, hwclr, we (RW / W1S / W1T / RS), swmod, swacc,
+                            hw ("rw": flag value output), intr_type (posedge / negedge / bothedge),
+                            enable / mask (FIELD or REG.FIELD gating the flag's interrupt)
 
 Interconnect (<module>.hdlspec.json, "axil-xbar-hdlspec"):
     module                  Verilog module name
@@ -48,13 +51,20 @@ class HdlSpecError(ValueError):
     pass
 
 
+# SystemRDL field properties of 3.3b batch B: written only when used (older files stay valid)
+FIELD_FLAGS = ("hwset", "hwclr", "we", "swmod", "swacc")
+FIELD_TEXTS = (("hw", "hw"), ("intr_type", "intr_type"), ("enable", "irq_enable"), ("mask", "irq_mask"))
+
+
 # ============================================================================ part 1: spec -> HDL spec
 def ip_hdlspec(spec: "G.ModuleSpec"):
     """The HDL spec of a register map (axilgen.ModuleSpec): registers, fields and their kinds."""
     regs = []
     for r in sorted(spec.registers, key=lambda r: r.offset):
         fields = [{"name": f.name, "lsb": f.lsb, "width": f.width, "kind": f.kind,
-                   "reset": f"0x{f.reset:X}", "irq": bool(f.irq), "sync": bool(f.sync)}
+                   "reset": f"0x{f.reset:X}", "irq": bool(f.irq), "sync": bool(f.sync),
+                   **{k: True for k in FIELD_FLAGS if getattr(f, k)},
+                   **{k: getattr(f, a) for k, a in FIELD_TEXTS if getattr(f, a)}}
                   for f in sorted(r.fields, key=lambda f: f.lsb)]
         regs.append({"name": r.name, "offset": f"0x{r.offset:02X}", "wr_strobe": bool(r.wr_strobe),
                      "rd_strobe": bool(r.rd_strobe), "fields": fields})
@@ -129,7 +139,9 @@ def _ip_spec(d):
     for r in d.get("registers", []):
         fields = [G.FieldSpec(str(f["name"]), int(f["lsb"]), int(f.get("width", 1)), str(f.get("kind", "RW")),
                               parse_int(f.get("reset", 0)), "", bool(f.get("irq", False)),
-                              bool(f.get("sync", False)))
+                              bool(f.get("sync", False)),
+                              **{k: bool(f.get(k, False)) for k in FIELD_FLAGS},
+                              **{a: str(f.get(k, "")) for k, a in FIELD_TEXTS})
                   for f in r.get("fields", [])]
         regs.append(G.RegSpec(str(r["name"]), parse_int(r["offset"]), "", bool(r.get("wr_strobe", False)),
                               bool(r.get("rd_strobe", False)), fields, alias=str(r.get("alias", ""))))

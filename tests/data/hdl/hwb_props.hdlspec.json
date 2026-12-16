@@ -1,0 +1,236 @@
+{
+  "format": "axil-ip-hdlspec",
+  "version": 1,
+  "module": "hwb_props",
+  "hdl_designer_wrapper": true,
+  "registers": [
+    {
+      "name": "CTRL",
+      "offset": "0x00",
+      "wr_strobe": false,
+      "rd_strobe": false,
+      "fields": [
+        {
+          "name": "EN",
+          "lsb": 0,
+          "width": 1,
+          "kind": "RW",
+          "reset": "0x1",
+          "irq": false,
+          "sync": false,
+          "hwclr": true,
+          "swmod": true
+        },
+        {
+          "name": "MODE",
+          "lsb": 4,
+          "width": 4,
+          "kind": "RW",
+          "reset": "0x3",
+          "irq": false,
+          "sync": false,
+          "hwset": true,
+          "hwclr": true,
+          "we": true,
+          "swacc": true
+        },
+        {
+          "name": "SETB",
+          "lsb": 8,
+          "width": 4,
+          "kind": "W1S",
+          "reset": "0x0",
+          "irq": false,
+          "sync": false,
+          "hwset": true
+        },
+        {
+          "name": "TOG",
+          "lsb": 12,
+          "width": 4,
+          "kind": "W1T",
+          "reset": "0x5",
+          "irq": false,
+          "sync": false,
+          "hwclr": true,
+          "swmod": true
+        },
+        {
+          "name": "SEM",
+          "lsb": 16,
+          "width": 1,
+          "kind": "RS",
+          "reset": "0x0",
+          "irq": false,
+          "sync": false,
+          "we": true,
+          "swmod": true
+        },
+        {
+          "name": "DATA",
+          "lsb": 24,
+          "width": 8,
+          "kind": "RW",
+          "reset": "0x0",
+          "irq": false,
+          "sync": false,
+          "swacc": true
+        }
+      ]
+    },
+    {
+      "name": "EVT",
+      "offset": "0x04",
+      "wr_strobe": false,
+      "rd_strobe": false,
+      "fields": [
+        {
+          "name": "A",
+          "lsb": 0,
+          "width": 4,
+          "kind": "W1C",
+          "reset": "0x0",
+          "irq": true,
+          "sync": false,
+          "swmod": true,
+          "hw": "rw",
+          "intr_type": "posedge",
+          "enable": "IEN.A"
+        },
+        {
+          "name": "B",
+          "lsb": 8,
+          "width": 1,
+          "kind": "W0C",
+          "reset": "0x0",
+          "irq": true,
+          "sync": false,
+          "intr_type": "negedge",
+          "mask": "IEN.MB"
+        },
+        {
+          "name": "C",
+          "lsb": 12,
+          "width": 2,
+          "kind": "RC",
+          "reset": "0x0",
+          "irq": true,
+          "sync": false,
+          "swmod": true,
+          "swacc": true,
+          "hw": "rw",
+          "intr_type": "bothedge"
+        },
+        {
+          "name": "D",
+          "lsb": 16,
+          "width": 1,
+          "kind": "W1C",
+          "reset": "0x0",
+          "irq": true,
+          "sync": false,
+          "swacc": true,
+          "enable": "IEN.D"
+        }
+      ]
+    },
+    {
+      "name": "IEN",
+      "offset": "0x08",
+      "wr_strobe": false,
+      "rd_strobe": false,
+      "fields": [
+        {
+          "name": "A",
+          "lsb": 0,
+          "width": 4,
+          "kind": "RW",
+          "reset": "0x0",
+          "irq": false,
+          "sync": false
+        },
+        {
+          "name": "MB",
+          "lsb": 8,
+          "width": 1,
+          "kind": "RW",
+          "reset": "0x0",
+          "irq": false,
+          "sync": false
+        },
+        {
+          "name": "D",
+          "lsb": 16,
+          "width": 1,
+          "kind": "W1S",
+          "reset": "0x0",
+          "irq": false,
+          "sync": false
+        }
+      ]
+    },
+    {
+      "name": "STAT",
+      "offset": "0x0C",
+      "wr_strobe": false,
+      "rd_strobe": false,
+      "fields": [
+        {
+          "name": "LVL",
+          "lsb": 0,
+          "width": 8,
+          "kind": "RO",
+          "reset": "0x0",
+          "irq": false,
+          "sync": false,
+          "swacc": true
+        }
+      ]
+    },
+    {
+      "name": "CTRLA",
+      "offset": "0x10",
+      "wr_strobe": false,
+      "rd_strobe": false,
+      "fields": [
+        {
+          "name": "EN",
+          "lsb": 0,
+          "width": 1,
+          "kind": "W1C",
+          "reset": "0x0",
+          "irq": false,
+          "sync": false
+        },
+        {
+          "name": "MODE",
+          "lsb": 4,
+          "width": 4,
+          "kind": "W1S",
+          "reset": "0x0",
+          "irq": false,
+          "sync": false
+        },
+        {
+          "name": "TOG",
+          "lsb": 12,
+          "width": 4,
+          "kind": "W1T",
+          "reset": "0x0",
+          "irq": false,
+          "sync": false
+        },
+        {
+          "name": "SEM",
+          "lsb": 16,
+          "width": 1,
+          "kind": "RW",
+          "reset": "0x0",
+          "irq": false,
+          "sync": false
+        }
+      ],
+      "alias": "CTRL"
+    }
+  ]
+}
