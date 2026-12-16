@@ -5,30 +5,24 @@
     python3 ips/uart/vhdl/equiv.py txuart_v2    # one module
     python3 ips/uart/vhdl/equiv.py --sweep      # axiluart_phy with every FIFO depth x pin set (288)
 
-For each module and parameter set, Yosys reads the Verilog original (gold) and the VHDL
-translation through GHDL (gate) with the same parameter values, and:
-
-1. equiv_make / equiv_simple / equiv_induct: every output and every register that has the same
-   name in both is proven equal by induction (from any state in which the matched registers are
-   equal, they stay equal and the outputs are equal). A register found in only one of the two is
-   left free, so the proof holds whatever it holds.
-2. The initial values (Verilog `initial`, VHDL signal defaults) of the registers found in both
-   are compared: with 1. this makes the two designs equal from power-up on.
-3. synth_xilinx: LUT / FF / CARRY / RAM counts of both, side by side.
-
+Thin wrapper over `scripts/hdlproof.py` (V1 equivalence + V2 parallel resumable sweep).
 Needs Yosys with the GHDL plugin (`yosys -m ghdl`). Exit code 0 = every proof passed.
 """
-import json
+import functools
 import os
-import re
-import subprocess
+import random
 import sys
-import tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 IP = os.path.dirname(HERE)
 ROOT = os.path.dirname(os.path.dirname(IP))
 V = os.path.join(ROOT, "hdl", "v2005")
+SCRIPTS = os.path.join(ROOT, "scripts")
+if SCRIPTS not in sys.path:
+    sys.path.insert(0, SCRIPTS)
+
+import hdlproof  # noqa: E402
+from hdlproof import B, N, U  # noqa: E402
 
 
 def _v(*names):
@@ -42,20 +36,6 @@ def _v(*names):
 
 def _h(*names):
     return [os.path.join(HERE, n) for n in names]
-
-
-# A parameter value: (Verilog value, VHDL value). B(x) for a boolean generic, U(x, w) for a
-# std_logic_vector generic of width w, N(x) for a natural.
-def B(x):
-    return (int(bool(x)), "true" if x else "false")
-
-
-def U(x, w):
-    return (x, format(x, f"0{w}b"))
-
-
-def N(x):
-    return (x, str(x))
 
 
 MODULES = {
@@ -103,132 +83,16 @@ MODULES = {
 }
 
 
-def _generics(params):
-    return " ".join(f"-g{k}={v[1]}" for k, v in params.items())
-
-
-def _chparams(top, params):
-    return "\n".join(f"chparam -set {k} {v[0]} {top}" for k, v in params.items())
-
-
-def _read_gold(top, mod, params):
-    return "\n".join([f"read_verilog -D SYNTHESIS {' '.join(mod['verilog'])}",
-                      _chparams(top, params), f"hierarchy -top {top}"])
-
-
-def _read_gate(top, mod, params):
-    return f"ghdl --std=93c {_generics(params)} {' '.join(mod['vhdl'])} -e {top}"
-
-
-def _yosys(script, work, tries=4):
-    """Run a Yosys script. GHDL 4.1 now and then stops with an internal error ("GHDL Bug occurred",
-    CONSTRAINT_ERROR in elab-vhdl_annotations) on the big FIFOs and works when run again: such a
-    run is repeated. It cannot make a proof pass: a netlist GHDL got wrong would not be equivalent."""
-    path = os.path.join(work, "run.ys")
-    with open(path, "w") as fh:
-        fh.write(script)
-    for _ in range(tries):
-        r = subprocess.run(["yosys", "-m", "ghdl", "-q", "-l", os.path.join(work, "log.txt"), "-s", path],
-                           capture_output=True, text=True)
-        with open(os.path.join(work, "log.txt")) as fh:
-            log = fh.read() + r.stderr
-        if r.returncode == 0 or "GHDL Bug occurred" not in log:
-            break
-    return r.returncode == 0, log
-
-
-def _inits(path, top):
-    with open(path) as fh:
-        m = json.load(fh)["modules"][top]
-    q = set()                                     # bits driven by a flip-flop
-    for c in m["cells"].values():
-        if "dff" in c["type"] or "dlatch" in c["type"]:
-            q.update(b for b in c["connections"].get("Q", []) if isinstance(b, int))
-    bit_init = {}                                 # an initial value belongs to the bits, whatever wire names them
-    for v in m["netnames"].values():
-        init = v["attributes"].get("init")
-        if init:
-            init = init if isinstance(init, str) else format(init, f"0{len(v['bits'])}b")
-            for b, x in zip(reversed(v["bits"]), init):
-                if isinstance(b, int) and x in "01":   # an alias may hold 'x' where another holds the value
-                    bit_init[b] = x
-    out = {}
-    for n, v in m["netnames"].items():
-        if not n.startswith("$") and v["bits"] and all(b in q for b in v["bits"]):
-            bits = [bit_init.get(b) for b in reversed(v["bits"])]
-            out[n.lower()] = None if any(x is None for x in bits) else "".join(bits)
-    return out
-
-
-def _stat(log):
-    cells = {}
-    for name, count in re.findall(r"^\s+(LUT\d|FD\w+|CARRY\d|RAM\w+|MUXF\d|SRL\w+)\s+(\d+)\s*$", log, re.M):
-        cells[name] = cells.get(name, 0) + int(count)
-    cells["LUT"] = sum(v for k, v in cells.items() if re.fullmatch(r"LUT\d", k))
-    cells["FF"] = sum(v for k, v in cells.items() if k.startswith("FD"))
-    return cells
-
-
-def _names(path, top):
-    with open(path) as fh:
-        return [n for n in json.load(fh)["modules"][top]["netnames"] if not n.startswith("$")]
-
-
-def _esc(name):
-    return "\\" + name if not name.startswith("\\") else name
-
-
 def check(top, params, synth=True):
     """Prove one module with one parameter set; returns dict(ok, proven, unproven, inits, gold, gate, log)."""
     mod = MODULES[top]
-    with tempfile.TemporaryDirectory(prefix="uart_equiv_") as work:
-        gj, hj = os.path.join(work, "gold.json"), os.path.join(work, "gate.json")
-        gr, hr = os.path.join(work, "gold.il"), os.path.join(work, "gate.il")
-        # pass 1: both designs as flat netlists (memories as flip-flops)
-        for read, js, il in ((_read_gold(top, mod, params), gj, gr), (_read_gate(top, mod, params), hj, hr)):
-            ok, log = _yosys(f"{read}\nprep -top {top} -flatten\nmemory_map\nopt_clean\n"
-                             f"write_json {js}\nwrite_rtlil {il}\n", work)
-            if not ok:
-                return dict(ok=False, proven=0, unproven=-1, inits=[], gold={}, gate={}, log=log)
-        # GHDL writes every VHDL name in lower case: give the VHDL wires the Verilog spelling
-        gold_names = {n.lower(): n for n in _names(gj, top)}
-        renames = [(n, gold_names[n.lower()]) for n in _names(hj, top)
-                   if n.lower() in gold_names and gold_names[n.lower()] != n]
-        rename = "\n".join(f"rename {_esc(a)} {_esc(b)}" for a, b in renames)
-        # pass 2: match the registers and outputs by name, prove them equal by induction
-        ok, log = _yosys(f"""
-read_rtlil {gr}
-rename {top} gold
-read_rtlil {hr}
-rename {top} gate
-cd gate
-{rename}
-cd ..
-equiv_make gold gate equiv
-hierarchy -top equiv
-equiv_simple -seq 5
-equiv_induct -seq 5
-tee -o {work}/status.txt equiv_status
-""", work)
-        status = open(os.path.join(work, "status.txt")).read() if os.path.exists(os.path.join(work, "status.txt")) else ""
-        m = re.search(r"Of those cells (\d+) are proven and (\d+) are unproven", status)
-        proven, unproven = (int(m.group(1)), int(m.group(2))) if m else (0, -1)
-        gi, hi = _inits(gj, top), _inits(hj, top)
-        # a register with an initial value in the Verilog must have the same one in the VHDL
-        bad_init = [(n, gi[n], hi[n]) for n in sorted(set(gi) & set(hi)) if gi[n] is not None and gi[n] != hi[n]]
-        res = dict(ok=ok and unproven == 0 and proven > 0 and not bad_init, proven=proven, unproven=unproven,
-                   inits=bad_init, gold={}, gate={}, log=log if not ok else status)
-        if synth and res["ok"]:
-            for side, read in (("gold", _read_gold(top, mod, params)), ("gate", _read_gate(top, mod, params))):
-                _yosys(f"{read}\nsynth_xilinx -top {top} -flatten -noiopad\ntee -o {work}/{side}.txt stat\n", work)
-                res[side] = _stat(open(os.path.join(work, f"{side}.txt")).read())
-        return res
+    return hdlproof.check_v1(top, mod["verilog"], mod["vhdl"], params, synth=synth)
 
 
 def main(tops=None):
     failed = []
     for top in tops or MODULES:
-        for i, params in enumerate(MODULES[top]["params"]):
+        for params in MODULES[top]["params"]:
             r = check(top, params)
             label = ", ".join(f"{k}={v[0]:#x}" if isinstance(v[0], int) and v[0] > 9 else f"{k}={v[0]}"
                               for k, v in params.items()) or "defaults"
@@ -254,7 +118,6 @@ PRESETS = (0xC0, 0xC1, 0xC2, 0xC6, 0xCE)
 
 
 def sweep_sets(seed=1):
-    import random
     rnd = random.Random(seed)
     out = []
     for lg in range(2, 11):
@@ -274,73 +137,21 @@ def sweep_sets(seed=1):
     return out
 
 
-def _sweep_one(params):
-    r = check("axiluart_phy", params)
-    return params, r
+_HEX_KEYS = ("INITIAL_SETUP", "DEF_CTRL", "DEF_TIMING")
 
 
 def _label(params):
-    return " ".join(f"{k}={v[0]:#x}" if k in ("INITIAL_SETUP", "DEF_CTRL", "DEF_TIMING") else f"{k}={v[0]}"
-                    for k, v in params.items())
+    return hdlproof.format_label(params, hex_keys=_HEX_KEYS)
 
 
 def _done_labels(log):
-    # Sets with a finished result in an earlier log (Yosys crashes, "0/-1", are run again).
-    import re
-    done = set()
-    if log and os.path.exists(log):
-        for line in open(log):
-            m = re.match(r"\[\S+\] (PROVEN|FAILED) -?\d+/(-?\d+) .*\| (.*)$", line.strip())
-            if m and int(m.group(2)) >= 0:
-                done.add(m.group(3))
-    return done
+    return hdlproof.done_labels(log)
 
 
 def sweep(jobs=None, log=None, resume=False):
-    from multiprocessing import Pool
-    sets = sweep_sets()
-    total = len(sets)
-    done = _done_labels(log) if resume else set()
-    sets = [p for p in sets if _label(p) not in done]
-    print(f"sweep: {total} sets, {len(done)} already in {log}, {len(sets)} to run", flush=True)
-    failed, differ, worst = [], [], 0.0
-    out = open(log, "a" if resume else "w") if log else None
-
-    def results():
-        crashed = []                # Yosys stopped (out of memory with several big FIFOs at once)
-        with Pool(jobs or os.cpu_count()) as pool:
-            for params, r in pool.imap_unordered(_sweep_one, sets):
-                if r["unproven"] < 0:
-                    crashed.append(params)
-                else:
-                    yield params, r
-        for params in crashed:      # again, one at a time
-            yield _sweep_one(params)
-
-    for n, (params, r) in enumerate(results(), 1):
-        label = _label(params)
-        v, h = r["gold"] or {}, r["gate"] or {}
-        same = all(v.get(k, 0) == h.get(k, 0) for k in ("FF", "CARRY4", "RAM32M", "RAM64M"))
-        d = (h.get("LUT", 0) - v.get("LUT", 0)) / max(v.get("LUT", 1), 1) * 100
-        worst = max(worst, d)
-        line = (f"[{n}/{len(sets)}] {'PROVEN' if r['ok'] else 'FAILED'} {r['proven']}/{r['unproven']} "
-                f"LUT {v.get('LUT')}->{h.get('LUT')} ({d:+.1f}%) FF {v.get('FF')}->{h.get('FF')}"
-                f"{'' if same else ' RESOURCES DIFFER'} | {label}")
-        print(line, flush=True)
-        if out:
-            out.write(line + "\n")
-            out.flush()
-        if not r["ok"]:
-            failed.append(label)
-        elif not same:              # proven equal: the synthesis merged flip-flops in one and not the other
-            differ.append(label)
-    print(f"sweep: {len(sets) - len(failed)}/{len(sets)} proven in this run, worst LUT difference {worst:+.1f}%, "
-          f"FF / CARRY / LUTRAM counts differ in {len(differ)}")
-    for f in differ:
-        print("RESOURCES DIFFER:", f)
-    for f in failed:
-        print("FAILED:", f)
-    return 1 if failed else 0
+    worker = functools.partial(check, "axiluart_phy")
+    res = hdlproof.sweep(worker, sweep_sets(), label_fn=_label, jobs=jobs, log=log, resume=resume)
+    return 0 if res["ok"] else 1
 
 
 if __name__ == "__main__":

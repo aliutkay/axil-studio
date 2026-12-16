@@ -16,6 +16,18 @@ Geliştirme aşamaları: **early-alpha → alpha → beta → release**. AXIL St
   bölümü eklenir.
 - early-alpha boyunca eski dosya biçimleriyle geriye dönük uyumluluk yoktur; alpha'dan itibaren sağlanır.
 
+## early-alpha 0.1.105 — Ortak HDL doğrulama aracı
+
+- Yeni `scripts/hdlproof.py` modülü ve komut satırı aracı (yol haritası adım 0.3):
+  - **V1**: Verilog (gold) ile VHDL (gate) arasında 1:1 denklik ispatı (`equiv_make` / `equiv_induct` + başlangıç değerleri veya `miter -equiv` + `sat -verify -tempinduct`).
+  - **V2**: Paralel (`--jobs`), kaldığı yerden devam edebilen (`--sweep LOG --resume`), çöken setleri (`0/-1`) tek tek yeniden deneyen ve mevcut `sweep.log` biçimini koruyan parametre taraması.
+  - **V3**: Senkron reset + başlangıç değerli 1:1 VHDL (gold) ile asenkron reset + başlangıç değersiz VHDL (gate) arasında reset-değişim miter'ı (`check_v3`); gate başlangıç değerleri temizlenip rastgele durumdan başlatılır, reset en az 2 saat tutulur ve daha sonra da yeniden uygulanabilir, çıkışlar yalnızca reset'in hem bu saatte hem önceki saatte bırakıldığı saatlerde karşılaştırılır.
+  - Yosys komutlarında dosya yolları tırnaklanır; boşluklu yollar `ghdl` eklentisi için çalışma dizininde güvenli alt klasör üzerinden aktarılır; `stat` ayrıştırıcısı hem Yosys 0.33 hem Yosys 0.72 çıktı biçimini destekler.
+- `ips/uart/vhdl/equiv.py` dosyası `scripts/hdlproof.py` üzerinde ince bir sarmalayıcıya dönüştürüldü (mevcut CLI ve `ips/uart/vhdl/sweep.log` uyumu korundu).
+- `tests/hdlproof_examples/` altına V3 geçen (`tiny_reg_gate_pass.vhd`) ve reset'siz bırakılmış bozuk (`tiny_reg_gate_fail.vhd`) VHDL-93 örnekleri ile `tests/test_hdlproof.py` eklendi.
+- `tests/test_uart_vhdl.py` içinde Yosys 0.72 `synth_xilinx` çıktısının gerçek LUT sayılarını okumasıyla ortaya çıkan `txuart_v2` LUT farkı (112 ↔ 99 LUT, FF ve CARRY4 özdeş) için tolerans `1.05 + 4` yerine `1.15 + 4` olarak güncellendi.
+- `docs/ROADMAP_VHDL.md` 7. bölüm durum tablosu güncellendi (`0.3` → `done`, `0.4` ve `0.5` ayrı satırlarda `not started`).
+
 ## early-alpha 0.1.104 — UART VHDL simülasyon çatısı (cocotb ve VHDL-93 testbench)
 
 - Yol haritası adım 0.4 (`docs/ROADMAP_VHDL.md`, karar D2 — çifte doğrulama) kapsamında UART VHDL-93

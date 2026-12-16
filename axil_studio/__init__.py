@@ -15,7 +15,7 @@ import os
 
 APP_NAME = "AXIL Studio"
 RELEASE_STAGE = "early-alpha"     # early-alpha → alpha → beta → release
-APP_VERSION = "0.1.104"
+APP_VERSION = "0.1.105"
 ORG_NAME = "AXIL"
 
 
