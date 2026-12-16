@@ -3,6 +3,7 @@
 - reset_bridge.v (DEPTH = 3) is equivalent to Intel's original reset synchronizer (vendor/intel),
   with the active-low ports this standard uses.
 - reset_bridge.vhd is equivalent to reset_bridge.v for every DEPTH tested.
+- hdl/vhdl/common/reset_bridge.vhd is byte-identical to docs/reset_templates/reset_bridge.vhd.
 - The VHDL analyses under strict VHDL-93.
 
 Equivalence: both designs start from an arbitrary state, reset is asserted on the first step,
@@ -18,6 +19,7 @@ import pytest
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 TPL = os.path.join(ROOT, "docs", "reset_templates")
 INTEL = os.path.join(TPL, "vendor", "intel")
+SHIPPED_VHD = os.path.join(ROOT, "hdl", "vhdl", "common", "reset_bridge.vhd")
 
 GOLD_WRAP = """
 module gold(input clk, input arst_n, output rst_n);
@@ -116,3 +118,11 @@ def test_templates_carry_quartus_and_synplify_attributes():
     assert v.count("altera_attribute") == 2 and v.count("/* synthesis syn_preserve = 1 */") == 2
     assert vhd.count("attribute altera_attribute of") == 2
     assert vhd.count("attribute syn_preserve of") == 2
+
+
+def test_shipped_vhdl_matches_template():
+    # Roadmap step 0.2: the shipped Studio copy stays byte-identical to the verified template.
+    tpl = os.path.join(TPL, "reset_bridge.vhd")
+    assert os.path.isfile(SHIPPED_VHD), f"Missing shipped reset bridge: {SHIPPED_VHD}"
+    with open(tpl, "rb") as f_tpl, open(SHIPPED_VHD, "rb") as f_ship:
+        assert f_ship.read() == f_tpl.read()

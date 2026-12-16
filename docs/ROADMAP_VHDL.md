@@ -298,7 +298,8 @@ the generic editor records. Do this after Phase 1, when the generic editor exist
 | Step | State | Commit / note |
 |---|---|---|
 | 0.1 | written, awaiting owner review | `docs/VHDL_CODING_RULES.md` |
-| 0.2 – 0.5 | not started | |
+| 0.2 | done | `hdl/vhdl/common/reset_bridge.vhd` |
+| 0.3 – 0.5 | not started | |
 | 1.1 | 268 / 288 proven | `ips/uart/vhdl/sweep.log` |
 | 1.2 – 1.6 | not started | |
 | 2.x | not started | |

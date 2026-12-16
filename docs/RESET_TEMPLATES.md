@@ -155,6 +155,7 @@ synonym of `preserve` [K6].
 - `ghdl -a --std=93 -Wall` passes with no warnings. Strict VHDL-93 rejects characters outside
   ISO-8859-1 even in comments, so the template comments are plain ASCII.
 - Elaboration with `DEPTH = 1` fails (generic out of range).
+- The shipped copy lives at `hdl/vhdl/common/reset_bridge.vhd`; `tests/test_reset_templates.py` checks that it stays byte-identical to `docs/reset_templates/reset_bridge.vhd`.
 
 ## T3 — Timing constraint (Quartus SDC)
 

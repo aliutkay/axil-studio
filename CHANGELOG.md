@@ -16,6 +16,16 @@ Geliştirme aşamaları: **early-alpha → alpha → beta → release**. AXIL St
   bölümü eklenir.
 - early-alpha boyunca eski dosya biçimleriyle geriye dönük uyumluluk yoktur; alpha'dan itibaren sağlanır.
 
+## early-alpha 0.1.102 — Ortak VHDL reset köprüsü
+
+- `docs/reset_templates/reset_bridge.vhd` şablonu bayt düzeyinde birebir kopyalanarak
+  `hdl/vhdl/common/reset_bridge.vhd` konumuna eklendi (yol haritası adım 0.2).
+- `tests/test_reset_templates.py` dosyasına `hdl/vhdl/common/reset_bridge.vhd` kopyasının
+  `docs/reset_templates/reset_bridge.vhd` şablonuyla bayt düzeyinde özdeş olduğunu doğrulayan
+  test eklendi.
+- `docs/ROADMAP_VHDL.md` 7. bölüm durum tablosunda adım `0.2` durumu `done` yapıldı;
+  `docs/RESET_TEMPLATES.md` (T2) içine dağıtılan kopyanın konumu ve özdeşlik testi notu eklendi.
+
 ## (sürüm değişmedi) — Sürüm artırma kuralı: yalnızca uygulama değişikliklerinde
 
 - `scripts/bump_version.py` (`--hook`) güncellendi: yalnızca uygulama yollarından (`axil_studio/`, `studio.py`,
