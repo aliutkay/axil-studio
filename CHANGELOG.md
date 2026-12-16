@@ -16,6 +16,17 @@ Geliştirme aşamaları: **early-alpha → alpha → beta → release**. AXIL St
   bölümü eklenir.
 - early-alpha boyunca eski dosya biçimleriyle geriye dönük uyumluluk yoktur; alpha'dan itibaren sağlanır.
 
+## (sürüm değişmedi) — UART LUT toleransı: istisna açıkça işaretlendi
+
+- `tests/test_uart_vhdl.py`: 0.3 adımında `txuart_v2` için genel LUT toleransı %5'ten %15'e çıkarılmıştı; bu
+  tüm modüllerdeki %5–15 farkları gizliyordu. Genel tolerans yeniden %5 (+4 LUT). Bilinen fark
+  `LUT_KNOWN_DIFF` tablosunda nedeniyle tutuluyor: Yosys 0.72 `synth_xilinx`, `txuart_v2` VHDL'ini
+  Verilog'dan yaklaşık %13 fazla LUT'a eşliyor (99 → 112; FF ve CARRY4 eşit, mantık eşdeğerliği ispatlı;
+  Yosys 0.33'te fark %5 içindeydi). Bu durum her çalıştırmada beklenen hata (xfail) olarak görünür;
+  istisna sınırını aşan veya listede olmayan bir modül testi kırar.
+- WSL'de (Yosys 0.72 + GHDL) `skidbuffer`, `rxuart`, `txuart_v2` eşdeğerlik testleri: 11 geçti, 3 xfail
+  (`txuart_v2`).
+
 ## early-alpha 0.1.105 — Ortak HDL doğrulama aracı
 
 - Yeni `scripts/hdlproof.py` modülü ve komut satırı aracı (yol haritası adım 0.3):

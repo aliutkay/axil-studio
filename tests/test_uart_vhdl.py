@@ -41,6 +41,17 @@ needs_plugin = pytest.mark.skipif(not HAS_PLUGIN, reason="Yosys with the GHDL pl
 
 CASES = [(top, i) for top in equiv.MODULES for i in range(len(equiv.MODULES[top]["params"]))]
 
+# LUT tolerance for every module: the VHDL may use at most 5 % (+4) more LUTs than the Verilog.
+LUT_TOLERANCE = 1.05
+# Known, reported exceptions: module -> (largest accepted ratio, reason). A case inside the
+# exception bound is reported as an expected failure (xfail), so the difference stays visible
+# in every test run; a case above it fails. Do not raise LUT_TOLERANCE instead.
+LUT_KNOWN_DIFF = {
+    "txuart_v2": (1.15, "Yosys 0.72 synth_xilinx maps the VHDL to about 13 % more LUTs (112 vs 99) "
+                        "than the Verilog; FF and CARRY4 counts are equal and the logic is proven "
+                        "equivalent. With Yosys 0.33 the difference was within 5 %."),
+}
+
 
 @needs_plugin
 @pytest.mark.parametrize("top, i", CASES, ids=[f"{t}-{i}" for t, i in CASES])
@@ -50,8 +61,13 @@ def test_vhdl_is_equivalent_to_verilog(top, i):
     v, h = r["gold"], r["gate"]
     for k in ("FF", "CARRY4", "RAM32M", "RAM64M"):
         assert h.get(k, 0) == v.get(k, 0), (k, v, h)
-    # Yosys 0.72 synth_xilinx maps txuart_v2 VHDL at 112 vs 99 LUTs (+13.1%) with identical FF/CARRY4.
-    assert h["LUT"] <= v["LUT"] * 1.15 + 4, (v, h)
+    if h["LUT"] <= v["LUT"] * LUT_TOLERANCE + 4:
+        return
+    if top in LUT_KNOWN_DIFF:
+        bound, reason = LUT_KNOWN_DIFF[top]
+        assert h["LUT"] <= v["LUT"] * bound + 4, (v, h)
+        pytest.xfail(f"LUT {v['LUT']} -> {h['LUT']}: {reason}")
+    assert False, (v, h)
 
 
 @pytest.mark.skipif(not shutil.which("ghdl"), reason="ghdl not installed")
