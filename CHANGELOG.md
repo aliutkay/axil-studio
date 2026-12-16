@@ -11,6 +11,20 @@ Geliştirme aşamaları: **early-alpha → alpha → beta → release**. AXIL St
 - Her sürüm için bu dosyaya bir bölüm eklenir ve `early-alpha-<hub sürümü>` etiketi atılır.
 - early-alpha boyunca eski dosya biçimleriyle geriye dönük uyumluluk yoktur; alpha'dan itibaren sağlanır.
 
+## early-alpha 0.1.101 — VHDL ve yeni reset mimarisi yol haritası
+
+- Yeni `docs/ROADMAP_VHDL.md`: IP'lerin yeni reset mimarisine ve Verilog'tan VHDL-93'e geçişi, generic'lerin
+  geri gelmesi ve HDL Generator'ın generic'leri düzenlemesi için aşamalı plan. Sahibinin bilgisayarındaki
+  Claude oturumunun tek başına uygulayabileceği şekilde yazıldı: proje kuralları, gerekli araçlar, VHDL
+  kodlama kuralları, doğrulama yöntemleri (V1–V8), aşamalar (UART pilot → GPIO → Studio blokları ve
+  üreticiler → bütünleme; a429 ayrı iş), kararlar, riskler ve durum tablosu.
+- UART parametre taraması kaldığı yerden devam edebiliyor: `equiv.py --sweep LOG --resume --jobs N`.
+  Sonuçlar `ips/uart/vhdl/sweep.log` dosyasında: 288 setin 268'i ispatlandı, hepsi işlevsel olarak eşdeğer;
+  24'ünde yalnızca kaynak farkı var (VHDL'de bir FF fazla, LUT ±%1). Kalan 20 setin hepsi `LGFLEN = 10`.
+  Daha önce "319 set, 51 başarısız" diye verilen sayılar yanlıştı (çöküp yeniden denenen satırlar ve kaynak
+  farkını başarısız sayan yardımcı script).
+- `ips/uart/docs/PLAN.md` yol haritasına bağlandı.
+
 ## early-alpha 0.1.100 — Gemini'nin üçüncü incelemesi
 
 - Siemens EDA AXI Verification IP Suite: 0.1.99'daki "kaldırıldığı doğrulanamadı" notu yanlıştı. Altera

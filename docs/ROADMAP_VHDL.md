@@ -1,0 +1,301 @@
+# Roadmap: IPs to the new reset architecture and from Verilog to VHDL-93
+
+| | |
+|---|---|
+| Audience | A Claude Code session (or a designer) running on the owner's computer. This file is self-contained: read it fully before the first step. |
+| Owner's goals | 1. System Builder and Register Map Editor stay as they are; only the HDL they emit changes. 2. Every IP follows `docs/RESET_STANDARD.md`. 3. All HDL moves from Verilog to VHDL-93. 4. IPs become parametric again (VHDL generics) and the HDL Generator edits those generics. |
+| Status | Not started, except the UART 1:1 translation (see Phase 1, step 1.1). Update the status table at the end of this file as work lands. |
+| Repository state when written | `main` at `d7e909e` (early-alpha 0.1.100), plus the commit that adds this file. |
+
+---
+
+## 0. Read first
+
+### 0.1 Project rules (they apply to every commit)
+
+- Talk to the owner in **Turkish**. Write code, comments and the documents under `docs/` in **English**
+  (written originally in English, not translated). `CHANGELOG.md` entries are **Turkish**.
+- Every commit:
+  1. runs `python scripts/bump_version.py` (raises `APP_VERSION` by 0.0.1);
+  2. adds a section `## early-alpha 0.1.xx — <title>` to `CHANGELOG.md`, above the previous section;
+  3. passes the tests it touches (`python -m pytest tests/<file>.py -q`); run the full suite
+     (`python -m pytest -q`, about 10 minutes) before pushing.
+- Branches: work on a feature branch. Push to `main` **only** when the owner says so ("maine gönder").
+  Do not open pull requests unless asked.
+- No backward compatibility during early-alpha: no conversion code for old projects or old files.
+- **UI changes:** design the change, show it to the owner as screenshots, and change the application only
+  after the owner approves ("pythonda tasarla, görsel olarak ilet, onaylamadan sisteme geçirme"). Use the
+  application's theme colours. This applies to the HDL Generator generic editor (Phase 1, step 1.5) and
+  to every other window that changes.
+- Standards (`docs/*_STANDARD.md`) contain only sourced facts; code goes into separate template files.
+- Code that comes from a vendor or from a published project is taken from the official source and its
+  licence header is kept. ZipCPU files are GPL-3.0 / LGPL: the VHDL translations are derived works and
+  keep the original copyright lines.
+
+### 0.2 Documents this plan depends on
+
+| File | Why |
+|---|---|
+| `docs/RESET_STANDARD.md` | The reset rules (RST-01 … RST-24). Key rules for IPs: RST-01, RST-07, RST-09, RST-11, RST-12, RST-13, RST-21. |
+| `docs/RESET_TEMPLATES.md`, `docs/reset_templates/reset_bridge.vhd` | The reset bridge (T2) and its proof (`tests/test_reset_templates.py`). |
+| `docs/AXI_VERIFICATION_STANDARD.md`, `docs/AXI_VERIFICATION_TEMPLATES.md` | AXI verification rules (AXV-xx) and the wb2axip formal templates. |
+| `ips/README.md` | IP package layout (`axil-ip.json`, `hdl/`, `generator/`, …). |
+| `ips/uart/docs/README.md`, `ips/uart/docs/PLAN.md` | UART IP, its VHDL translation and the later multi-channel plan. |
+| `axil_studio/core/generators.py` | Generator protocol (`--in/--out/--batch`, `params`, `<instance>_pk.v`). |
+| `axil_studio/core/axilpack.py` | Writes `_pk` wrappers. Its header explains why parameters were removed (see 0.4). |
+
+### 0.3 Tools on the owner's computer
+
+| Tool | Used for | Note |
+|---|---|---|
+| Python 3.11+ and `pip install -r requirements.txt` | the application and the tests | |
+| Yosys with the GHDL plugin (`yosys -m ghdl`) | equivalence proofs, resource counts | The proofs in this repository were run with Yosys 0.33 and GHDL 4.1.0. The YosysHQ **OSS CAD Suite** ships Yosys, GHDL, the GHDL plugin, Icarus Verilog and SymbiYosys for Windows, macOS and Linux. |
+| GHDL | VHDL analysis (`--std=93`), simulation | |
+| Icarus Verilog | the existing Verilog testbenches (reference until they are replaced) | |
+| SymbiYosys (`sby`) | AXI formal checks with the wb2axip property sets | It could not be run in the cloud session that wrote this plan; on the owner's computer it can. `docs/AXI_VERIFICATION_TEMPLATES.md` is marked "not run" until then. |
+| cocotb (optional, `pip install cocotb`) | Python testbenches on GHDL | Proposed in step 0.4; decide there. |
+| Libero SoC, Quartus Prime | synthesis checks, board tests | Phase 4. |
+
+Before step 0.1, check every tool: `yosys -V`, `yosys -m ghdl -p "help ghdl"`, `ghdl --version`,
+`iverilog -V`, `sby --help`, then run `python -m pytest tests/test_reset_templates.py tests/test_uart_vhdl.py -q`.
+If a tool is missing, tell the owner which one and stop.
+
+### 0.4 Why the IPs lost their parameters, and why they can have them again
+
+HDL Designer and Libero designs use a VHDL top level. A VHDL top passes Verilog parameters as
+`integer` generics, and 32-bit values such as address masks (`32'hFFFF_F000`) overflow a VHDL
+`integer`. So every `_pk` wrapper got its parameter values written in as numbers (0.1.42), and generator
+blocks got a plain `<instance>_axi.v` with values built in (0.1.56).
+
+When the IP itself is VHDL, there is no mixed-language boundary. 32-bit values travel as
+`std_logic_vector` generics, so nothing overflows. The IP entity keeps its generics, the `_pk` wrapper
+passes them through, and the generator writes a `generic map` instead of editing code.
+
+### 0.5 What the current HDL looks like (survey at `d7e909e`)
+
+- Every IP and Studio HDL file uses the ZipCPU style: synchronous reset (`always @(posedge clk)` with
+  `if (!S_AXI_ARESETN)`) plus `initial` values. No file uses an asynchronous reset. This breaks RST-01 and
+  RST-07.
+- VHDL exists only for the UART: `ips/uart/vhdl/*.vhd`, a 1:1 translation proven equivalent
+  (`ips/uart/vhdl/equiv.py`, `tests/test_uart_vhdl.py`). Its parameter sweep is 268 / 288 sets done.
+- Still Verilog only:
+  - IP `axilgpio` (`ips/axilgpio/hdl/`);
+  - Studio blocks: `hdl/v2005/common/skidbuffer.v`, `hdl/v2005/interconnect/{addrdecode,axilxbar}.v`,
+    `hdl/v2005/wbuart32/*.v`, `hdl/v2005/hexbus/*.v`, `hdl/cmd_seq/rtl/*.v`;
+  - generators that emit Verilog: `axil_studio/core/axilgen.py` (register-map slave),
+    `axil_studio/core/xbargen.py` (interconnect), `axil_studio/core/axilpack.py` (`_pk`),
+    `axil_studio/core/cmdseq.py`, and the IP generators under `ips/*/generator/`.
+- The ARINC 429 IP (separate repository `a429`) is already VHDL with a reset synchronizer
+  (`a429_rst_sync.vhd`) and record generics, but its modules use synchronous reset (`process (clk)`).
+
+---
+
+## 1. Principles
+
+1. **Translate first, then change the reset; never both in one step.** A 1:1 translation is proven
+   equivalent to the Verilog. The reset change is then made in VHDL and proven against the 1:1 VHDL. If
+   both changed at once, a difference could not be traced to either cause.
+2. **The Verilog stays untouched until its VHDL replacement is proven and tested on the board.** Then
+   the Verilog moves to an archive folder (or is deleted; ask the owner) and is no longer exported.
+3. **Every step leaves a proof in `tests/`.** Any later change to the VHDL is proven again
+   automatically.
+4. **One clock domain per IP needs no bridge inside the IP.** The IP's reset input (`S_AXI_ARESETN`)
+   comes from the bridge of its clock domain, which belongs to the system level (RST-02). An IP that has a
+   second clock domain inside carries a bridge for that domain only.
+5. **Generators compute generic values; they do not write logic.** The only exceptions stay as today:
+   the register-map slave (`axilgen`) and the interconnect (`xbargen`) are generated code.
+
+---
+
+## 2. VHDL-93 coding rules for this project
+
+Write these into `docs/VHDL_CODING_RULES.md` in step 0.1, with the RST / AXV rule each one implements.
+
+| Topic | Rule |
+|---|---|
+| Language | VHDL-93 (`ghdl -a --std=93 -Wall` clean). No VHDL-2008 features: no `process(all)`, no reading `out` ports, no conditional assignment inside a process, no `?:`-style operators. ASCII only, even in comments (strict VHDL-93 rejects other characters). |
+| Reset | Control registers: `process (clk, rst_n)` with `if rst_n = '0' then … elsif rising_edge(clk) then … end if;`. The reset branch tests only the reset (RST-13). Every register in one process is reset, or none is (RST-12). |
+| Initial values | No `:=` initial value on any signal that is synthesised (RST-07). Constants and generics may have defaults. |
+| What is reset | Control path: yes (RST-09). Pure datapath and RAM contents: no (RST-10, RST-11). Registers that drive pins: yes, asynchronously (RST-19). AXI `xVALID` outputs are low during reset (RST-21, AXV-05). |
+| Generics | `integer` / `natural` / `positive` with a `range` for counts and widths; `boolean` for options; `std_logic_vector` for any value that can reach 32 bits (masks, addresses, register reset words). Ranges reject impossible values at elaboration, as `reset_bridge.vhd` does for `DEPTH`. |
+| Names | Entity, generic and port names stay as in the Verilog original, so registers maps, constraints and documentation keep working. |
+| Attributes | Tool attributes side by side (Quartus and Synplify Pro), as in `reset_bridge.vhd` (RST-24). Only on synchronizers and bridges. |
+| Formal code | ZipCPU `ifdef FORMAL` blocks are not translated; the Verilog originals stay as the reference for them. |
+
+---
+
+## 3. Verification methods (used by every phase)
+
+| ID | Proves | How |
+|---|---|---|
+| V1 | 1:1 translation: same outputs on every clock | Yosys + GHDL plugin. Read the Verilog (gold) and the VHDL (gate) with the same parameters, `prep -flatten; async2sync`, `miter -equiv -flatten -make_assert`, `sat -verify -tempinduct -prove-asserts -set-init-undef` with reset asserted on the first step. Module by module, then the top. `ips/uart/vhdl/equiv.py` is the working example. |
+| V2 | V1 for every parameter value that matters | A parameter matrix: every option combination, and seeded random values for wide words. Use representative sets for slow modules (big FIFOs take tens of minutes each). The sweep must resume after an interruption (`equiv.py --sweep LOG --resume`). |
+| V3 | Reset change: after reset, behaviour is unchanged, and nothing depends on an initial value | Miter between the 1:1 VHDL (gold, synchronous reset, initial values kept) and the reset-refactored VHDL (gate, asynchronous reset, no initial values). The gate starts from an arbitrary state. Reset is held for at least two clocks at the start and may be asserted again later (at the same time in both designs). Outputs are compared on every clock where reset was released at this clock and the previous one. A control register the gate forgets to reset makes the proof fail: this checks RST-07 and RST-09 automatically. Registers that only had an initial value in the gold get that value as their reset value in the gate. |
+| V4 | Coding rules | A static test over every `.vhd`: no `:=` on signals, reset branch tests only the reset, strict VHDL-93 analysis. |
+| V5 | AXI protocol | wb2axip `faxil_slave` bound to the VHDL design (Yosys reads both), `F_OPT_ASYNC_RESET = 1`, `F_OPT_INITIAL = 0`, `async2sync`; run with SymbiYosys (`docs/AXI_VERIFICATION_TEMPLATES.md`, F1–F4). Proof and cover tasks for each parameter set. |
+| V6 | Function | Simulation on GHDL: the scenarios of the existing Verilog testbenches (UART: 40-format loopback, parity, adapter defaults; GPIO; crossbar). |
+| V7 | Resources | Yosys synthesis, LUT / FF / carry / LUTRAM counts, Verilog vs VHDL. For V1 the counts should match closely; for V3 a difference is expected (no initial values, asynchronous reset) and is reported, not hidden. |
+| V8 | Vendor tools and hardware | Libero and Quartus: the export synthesises without errors and with the expected attributes; the board passes the Debug Bridge self-test. |
+
+---
+
+## 4. Phases
+
+Each step lists what to do, what to deliver and when it is done. Do the steps in order unless a step says
+otherwise. One commit per step is a good size.
+
+### Phase 0 — Foundations
+
+**0.1 VHDL coding rules.** Write `docs/VHDL_CODING_RULES.md` from section 2 (English, sourced to the RST
+and AXV rules). *Done when* the owner has read it.
+
+**0.2 Shared reset bridge.** Copy `docs/reset_templates/reset_bridge.vhd` to the Studio HDL tree (for
+example `hdl/vhdl/common/reset_bridge.vhd`) so the export can ship it. Keep the template and the copy
+identical (a test compares them). *Done when* `tests/test_reset_templates.py` covers the copy.
+
+**0.3 Shared verification tool.** Turn `ips/uart/vhdl/equiv.py` into a reusable module (for example
+`scripts/hdlproof.py`) offering V1, V2 (parallel, resumable, crash retry, log file) and V3. Keep the UART
+proof working through it. *Done when* `tests/test_uart_vhdl.py` passes on the new tool and a V3 example
+(a small module with one register changed from initial value to asynchronous reset) passes, and a
+deliberately broken V3 example (a register left without reset) fails.
+
+**0.4 Simulation harness.** Decide with the owner: cocotb on GHDL (Python testbenches, reuses the Python
+models the tests already have) or plain VHDL testbenches. Port one existing UART testbench as the
+example. *Done when* that testbench passes on the UART VHDL and is run by pytest.
+
+**0.5 Static rule check (V4).** A pytest that scans every `.vhd` under `ips/` and `hdl/vhdl/`. During
+the transition it lists files that are not converted yet as expected failures, so progress is visible.
+
+### Phase 1 — UART (pilot: the whole flow end to end)
+
+**1.1 Finish the 1:1 sweep (V2).** 268 of 288 parameter sets are proven; all 268 are functionally
+equivalent; 24 of them show a resource-only difference (one FF more in the VHDL, LUT within ±1 %). The
+remaining 20 sets all have `LGFLEN = 10` (the largest FIFO) and are slow (about 2 hours for 9 sets with
+4 workers in the cloud session).
+
+    cd ips/uart/vhdl
+    python equiv.py --sweep sweep.log --resume --jobs 4
+
+The log `ips/uart/vhdl/sweep.log` is in the repository; the run appends to it. Lower `--jobs` if Yosys
+runs out of memory (crashed sets, `0/-1`, are retried one at a time). *Done when* 288 / 288 sets are
+proven; record the summary (proven sets, worst LUT difference, sets with resource differences and why) in
+`ips/uart/docs/README.md`, section *VHDL-93*.
+
+**1.2 Reset refactor (V3, V4).** In `ips/uart/vhdl/` only: asynchronous reset from `S_AXI_ARESETN`, no
+initial values, datapath and FIFO memory not reset, line outputs (TX, DE, /RE, RTS) reset asynchronously
+to their idle levels. Keep the 1:1 VHDL as the V3 gold (for example in `ips/uart/vhdl/ref/`, not
+exported). *Done when* V3 passes for the top and every module, V4 passes, and V7 is reported.
+
+**1.3 Generics on the UART entity.** `axiluart_phy` keeps `INITIAL_SETUP`, `LGFLEN`, `HAS_TX`, `HAS_RX`,
+`HAS_DE`, `HAS_RE`, `HAS_FLOW`, `DEF_CTRL`, `DEF_TIMING` as generics with the types from section 2
+(32-bit words as `std_logic_vector`, `LGFLEN` as a ranged integer). A VHDL `_pk` wrapper
+(`axiluart_phy_pk.vhd`) passes them through. *Done when* the V2 matrix passes on the refactored design
+against itself through the wrapper, and GHDL elaborates the wrapper with non-default generics.
+
+**1.4 Generator writes generics.** The generator protocol (`axil_studio/core/generators.py`) gets VHDL
+output: `params` become a `generic map` on the instance in the generated top / `_pk`, typed per
+generic. Values must be written as VHDL literals of the right type (`x"0001B200"`, `true`, `10`). *Done
+when* the UART generator's batch output elaborates in GHDL for the defaults and for a few non-default
+settings, and `tests/test_ip_generator.py` / `tests/test_hdl_generator.py` cover it.
+
+**1.5 HDL Generator: edit generics.** The owner's requirement: the HDL Generator application edits the
+generic structure. Proposal to show the owner:
+- the generator window keeps its meaningful fields (clock, baud, line type …) and computes generics as
+  today;
+- a *Generics* view lists every generic of the instance with type, range, default, computed value and
+  an override cell; an override is validated against the generic's type and range, kept in the project
+  (`hdl_gen`), and marked as overriding the computed value;
+- generics are read from the VHDL entity (a small VHDL entity / generic parser in `axil_studio/core/`,
+  next to `portparse.py`).
+Design it, send screenshots, and implement only after approval. *Done when* approved, implemented, and
+covered by tests (parser, validation, round trip through the project file).
+
+**1.6 Export and board.** HDL export (`axil_studio/core/export.py`) ships the UART VHDL, its `_pk`, the
+reset bridge and a `files.f` in compile order. Synthesise in Libero and Quartus (V8); run the Debug
+Bridge UART self-test on the board. *Done when* both tools synthesise without errors and the self-test
+passes. Then archive the UART Verilog (ask the owner where) and drop it from the export.
+
+### Phase 2 — GPIO (`ips/axilgpio`)
+
+Same flow, smaller: **2.1** 1:1 VHDL with V1 / V2 (`NOUT`, `NIN`, `DEFAULT_OUTPUT`), **2.2** reset
+refactor with V3 / V4, **2.3** generics and VHDL `_pk`, **2.4** generator writes generics, **2.5** V5 with
+`faxil_slave`, **2.6** export and board.
+
+### Phase 3 — Studio blocks and the generated HDL
+
+System Builder and Register Map Editor keep their windows and project files; only their HDL output
+changes.
+
+**3.1 `skidbuffer`, `addrdecode`, `axilxbar`.** 1:1 VHDL with V1 / V2, then reset refactor with V3. The
+crossbar parameter matrix: number of masters and slaves, address map, options; address and mask generics
+as `std_logic_vector`.
+
+**3.2 `xbargen` emits VHDL.** The interconnect wrapper and its `_pk` become VHDL with a `generic map`
+(address map as generics). *Done when* the System Builder tests and the example projects generate VHDL
+that elaborates in GHDL and V1 passes against the Verilog crossbar for the example projects' address maps.
+
+**3.3 `axilgen` emits VHDL.** The register-map slave is generated directly in the new reset style (it
+is generated code, so there is no 1:1 step). Per field type (RW, RO, constant, pulse, W1C / W1S, access
+strobes) a template test, a V5 run and the AXV-24 checks. *Done when* the golden files under
+`tests/golden/` are replaced by VHDL ones and V5 passes for a register map that has every field type.
+
+**3.4 `cmd_seq`.** 1:1 VHDL with V1 / V2, reset refactor with V3, `cmdseq.py` emits VHDL. Its existing
+formal and simulation benches (`hdl/cmd_seq/formal`, `hdl/cmd_seq/verif`) are ported or rerun against
+the VHDL.
+
+**3.5 hexbus Debug Bridge master and wbuart32.** 1:1 VHDL with V1 / V2, reset refactor with V3. The
+Debug Bridge must keep working with the PC application unchanged (the example projects' simulations).
+
+### Phase 4 — Integration
+
+**4.1** The whole export is VHDL: `files.f`, every `_pk`, the system top of the examples
+(`hdl/v2005/example/` becomes VHDL). **4.2** Libero and Quartus synthesis of every example project (V8).
+**4.3** Board tests of the example projects (`examples/`). **4.4** Remove the Verilog from the export and
+from the IP packages' `sources` lists; update `ips/README.md`, the IP READMEs and the Studio docs. **4.5**
+Re-check `docs/RESET_STANDARD.md` checklist (section 7) for every IP.
+
+### Separate track — ARINC 429 (`a429` repository)
+
+Already VHDL with generics. Work: change the modules from synchronous to asynchronous reset (V3 against
+the current VHDL), remove initial values (V4), and decide with the owner how the HDL Generator edits its
+**record** generics (`G_PRESET_HS`, `G_PRESET_LS`): flatten them into scalar generics at the top, or teach
+the generic editor records. Do this after Phase 1, when the generic editor exists.
+
+---
+
+## 5. Decisions to take with the owner
+
+| ID | Question | Recommendation |
+|---|---|---|
+| D1 | Where are the reset bridges instantiated? | At system level, one per clock domain (RST-02): the export ships `reset_bridge.vhd` and the example tops instantiate it. IPs with one clock domain contain no bridge. |
+| D2 | Simulation harness | cocotb on GHDL (step 0.4). |
+| D3 | What happens to the Verilog after a block is converted? | Keep it in an archive folder as the V1 reference until Phase 4, then delete it from the IP packages. |
+| D4 | VHDL file location in IP packages | `ips/<id>/hdl/` holds the VHDL (the folder the package manifest names); the 1:1 reference goes to `ips/<id>/hdl/ref/` and is not exported. |
+| D5 | How far does the V2 matrix go for slow modules? | Every option combination at small sizes, plus the largest size for a few seeded sets. |
+
+---
+
+## 6. Risks
+
+- **GHDL internal errors** on large FIFOs ("GHDL Bug occurred"): `equiv.py` already retries such runs; a
+  retry cannot make a proof pass.
+- **Memory:** several large-FIFO proofs at once can exhaust memory; lower the number of workers.
+- **`std_logic_vector` generics in Libero / Synplify:** confirm in step 1.6 on the UART before other
+  blocks depend on it.
+- **Resource changes from the reset refactor:** asynchronous reset and no initial values can change LUT
+  and FF counts (for example, SRL / shift-register inference is blocked on reset registers). Report V7 at
+  every V3 step.
+
+---
+
+## 7. Status
+
+| Step | State | Commit / note |
+|---|---|---|
+| 0.1 – 0.5 | not started | |
+| 1.1 | 268 / 288 proven | `ips/uart/vhdl/sweep.log` |
+| 1.2 – 1.6 | not started | |
+| 2.x | not started | |
+| 3.x | not started | |
+| 4.x | not started | |
+| a429 | not started | |

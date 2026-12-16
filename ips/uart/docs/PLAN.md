@@ -1,6 +1,7 @@
 # uart IP — yol haritası
 
-Bu dosya, konuşulup kararlaştırılan ama henüz yapılmamış işleri tutar. Sırayla:
+Bu dosya, konuşulup kararlaştırılan ama henüz yapılmamış işleri tutar. Bütün IP'lerin VHDL'e ve yeni
+reset mimarisine geçişi `docs/ROADMAP_VHDL.md` içinde; bu dosya UART'a özgü kısmı tutar. Sırayla:
 1. Verilog → VHDL-93 dönüşümü (önce bu yapılır)
 2. Bloklu (çok kanallı / çok portlu) UART
 

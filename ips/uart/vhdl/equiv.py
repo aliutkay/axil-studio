@@ -279,11 +279,32 @@ def _sweep_one(params):
     return params, r
 
 
-def sweep(jobs=None, log=None):
+def _label(params):
+    return " ".join(f"{k}={v[0]:#x}" if k in ("INITIAL_SETUP", "DEF_CTRL", "DEF_TIMING") else f"{k}={v[0]}"
+                    for k, v in params.items())
+
+
+def _done_labels(log):
+    # Sets with a finished result in an earlier log (Yosys crashes, "0/-1", are run again).
+    import re
+    done = set()
+    if log and os.path.exists(log):
+        for line in open(log):
+            m = re.match(r"\[\S+\] (PROVEN|FAILED) -?\d+/(-?\d+) .*\| (.*)$", line.strip())
+            if m and int(m.group(2)) >= 0:
+                done.add(m.group(3))
+    return done
+
+
+def sweep(jobs=None, log=None, resume=False):
     from multiprocessing import Pool
     sets = sweep_sets()
+    total = len(sets)
+    done = _done_labels(log) if resume else set()
+    sets = [p for p in sets if _label(p) not in done]
+    print(f"sweep: {total} sets, {len(done)} already in {log}, {len(sets)} to run", flush=True)
     failed, differ, worst = [], [], 0.0
-    out = open(log, "w") if log else None
+    out = open(log, "a" if resume else "w") if log else None
 
     def results():
         crashed = []                # Yosys stopped (out of memory with several big FIFOs at once)
@@ -297,8 +318,7 @@ def sweep(jobs=None, log=None):
             yield _sweep_one(params)
 
     for n, (params, r) in enumerate(results(), 1):
-        label = " ".join(f"{k}={v[0]:#x}" if k in ("INITIAL_SETUP", "DEF_CTRL", "DEF_TIMING") else f"{k}={v[0]}"
-                         for k, v in params.items())
+        label = _label(params)
         v, h = r["gold"] or {}, r["gate"] or {}
         same = all(v.get(k, 0) == h.get(k, 0) for k in ("FF", "CARRY4", "RAM32M", "RAM64M"))
         d = (h.get("LUT", 0) - v.get("LUT", 0)) / max(v.get("LUT", 1), 1) * 100
@@ -314,7 +334,7 @@ def sweep(jobs=None, log=None):
             failed.append(label)
         elif not same:              # proven equal: the synthesis merged flip-flops in one and not the other
             differ.append(label)
-    print(f"sweep: {len(sets) - len(failed)}/{len(sets)} proven, worst LUT difference {worst:+.1f}%, "
+    print(f"sweep: {len(sets) - len(failed)}/{len(sets)} proven in this run, worst LUT difference {worst:+.1f}%, "
           f"FF / CARRY / LUTRAM counts differ in {len(differ)}")
     for f in differ:
         print("RESOURCES DIFFER:", f)
@@ -325,5 +345,9 @@ def sweep(jobs=None, log=None):
 
 if __name__ == "__main__":
     if sys.argv[1:2] == ["--sweep"]:
-        sys.exit(sweep(log=sys.argv[2] if len(sys.argv) > 2 else None))
+        # equiv.py --sweep [LOG] [--resume] [--jobs N]
+        a = sys.argv[2:]
+        jobs = int(a[a.index("--jobs") + 1]) if "--jobs" in a else None
+        pos = [x for i, x in enumerate(a) if not x.startswith("--") and (i == 0 or a[i - 1] != "--jobs")]
+        sys.exit(sweep(jobs=jobs, log=pos[0] if pos else None, resume="--resume" in a))
     sys.exit(main(sys.argv[1:] or None))
