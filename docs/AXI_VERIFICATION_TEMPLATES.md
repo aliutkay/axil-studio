@@ -64,8 +64,11 @@ faxil_register.v
 synchronous deassert, no initial values):
 - Add Yosys `async2sync` after `prep` so asynchronous flip-flops are modelled synchronously
   (Section 4.2 of the standard).
-- Set `F_OPT_ASYNC_RESET = 1` and `F_OPT_INITIAL = 0` on the property instance (F2, F3).
-- Keep one task per parameter set, and one cover task next to each proof task.
+- Set `F_OPT_ASYNC_RESET = 1` and `F_OPT_INITIAL = 0` on the property instance (F2, F4).
+- Keep one task per parameter set, and one cover task next to each proof task. The vendor file above
+  has no cover task for the two low-power sets (`prfreglp`, `prfskdlp`); add them.
+- `depth 3` is the depth that proves this small design. A design with deeper pipelines or longer
+  counters needs a larger proof depth, or more induction invariants (F3), before induction closes.
 
 ## F2 — Binding the AXI4-Lite property set to the design
 
@@ -182,6 +185,14 @@ original comments:
 **Application (this document):** for a design under `RESET_STANDARD.md`, override
 `F_OPT_ASYNC_RESET` to `1` and `F_OPT_INITIAL` to `0` in the instance of F2. The defaults above assume
 a synchronous reset and registers with initial values.
+
+`F_OPT_NO_RESET` has no comment in the source; its effect is read from the code of `faxil_slave.v`:
+- With `F_OPT_ASSUME_RESET = 1`, reset is assumed low on the first step in every case.
+- With `F_OPT_NO_RESET = 1` (the default), nothing more is required of reset: once released it may
+  return at any time and for any length.
+- With `F_OPT_NO_RESET = 0`, a reset, once asserted, must stay low for at least 16 clocks; this is
+  assumed if `F_OPT_ASSUME_RESET = 1` and asserted otherwise. The AXI specification sets no minimum
+  reset length, so the default is kept.
 
 ---
 

@@ -88,6 +88,9 @@ little extra logic as possible. That goal drives the following decisions:
 
 ## 2. Rules
 
+Rule IDs are stable identifiers. The rules are grouped by topic, so the IDs are not in numerical order
+(RST-24 sits with the synthesis rules, before RST-22 and RST-23).
+
 ### Reset structure
 
 **RST-01 — Asynchronous assert, synchronous deassert. MUST.**
@@ -231,11 +234,14 @@ Every register in a fan-out cone is reset from the same bridge output.
 ### Timing and distribution
 
 **RST-17 — Only the bridge's asynchronous input is excluded from timing. MUST.**
-The path from the external reset port to the bridge is a false path (its relation to the clock is
-unknown). The net from the bridge output to the flip-flops is analysed: recovery / removal is checked on
-that net.
+The paths into the asynchronous clear inputs of the bridge flip-flops are false paths (their relation to
+the clock is unknown). This covers every static source combined at the bridge input (RST-04), not only
+the external reset pin. The data path inside the chain and the net from the bridge output to the
+flip-flops of the domain are analysed: recovery / removal is checked on that net.
 *Rationale:* Intel recommends excluding the external reset input with `set_false_path` [I6]; recovery /
-removal analysis in [I15]. Intel `RES-50101` separately flags a false path inside a bridge [I16].
+removal analysis in [I15]. Intel's published constraint for a reset synchronizer cuts the paths through
+the `clrn` pins of the chain registers (`RESET_TEMPLATES.md`, T3) [I37]. Intel `RES-50101` separately
+flags a false path inside a bridge [I16].
 
 **RST-18 — The reset net uses global routing; duplicate the bridge if needed. SHOULD.**
 A high-fan-out reset net goes on global routing (Quartus and Libero do this by themselves). If a single
@@ -263,7 +269,10 @@ the standard polarity, and internal blocks use the same polarity (`*_n` names).
 **RST-24 — Bridge flip-flops are preserved and identified as a synchronizer. MUST.**
 - Synthesis must not merge the bridge chain, turn it into a shift register (SRL / MLAB) or retime it.
   Use the tool's preservation attribute: `preserve` in Quartus (Quartus also accepts `syn_preserve`),
-  `syn_preserve` in Synplify Pro (Libero), `ASYNC_REG` on AMD [I34][M15][A1].
+  `syn_preserve` in Synplify Pro (Libero), `ASYNC_REG` on AMD [I34][M15][M17][A1]. Synplify Pro does not
+  retime flip-flops that carry `syn_preserve` [M17].
+- Vendor-independent RTL carries the attribute of every target tool side by side on the same registers;
+  each tool reads its own (`RESET_TEMPLATES.md`, T1 and T2).
 - In Quartus the chain is identified to timing analysis as a synchronizer: the
   `SYNCHRONIZER_IDENTIFICATION` assignment is given either to the chain's flip-flops with the value
   `FORCED IF ASYNCHRONOUS`, or only to the first flip-flop of the chain with the value `FORCED`. Intel's
@@ -272,7 +281,7 @@ the standard polarity, and internal blocks use the same polarity (`*_n` names).
 - The preservation attribute goes only on the bridge and on real synchronizers; applying it design-wide
   breaks memory and DSP inference. Synplify Pro can add preservation to clock domain crossings by
   itself; `syn_safe_cdc` turns that behaviour off [M15].
-- The false-path rule for the external reset port is RST-17.
+- The false-path rule for the asynchronous inputs of the bridge is RST-17.
 *Rationale:* without preservation, synthesis can merge chain flip-flops that share an input or turn them
 into a shift register, and the chain length and its MTBF are lost. Synchronizer identification lets the
 Quartus metastability analysis measure the chain correctly [I33][I34].
@@ -426,7 +435,7 @@ Tools:
       families, `CORERESET_PF` / `CoreResetP` on Microchip flash families, global reset net on RTG4 /
       ProASIC3 families, RST-23 choice recorded on CPLDs / SPLDs).
 - [ ] Libero / Synplify: initial-value and reset warnings clean.
-- [ ] Timing: false path only on the external reset input; recovery / removal report clean (RST-17).
+- [ ] Timing: false path only on the asynchronous clear inputs of the bridge; recovery / removal report clean (RST-17).
 
 Simulation:
 
@@ -521,6 +530,9 @@ current version. Section numbers are not given for that reason.
   https://intel.com/content/www/us/en/docs/programmable/683423/24-2/asynchronous-clear-and-synchronous-clear.html
 - [I36] Agilex 7 Embedded Memory User Guide, *Asynchronous Clear and Synchronous Clear*.
   https://intel.com/content/www/us/en/docs/programmable/683241/24-3/asynchronous-clear-and-synchronous-clear.html
+- [I37] Altera / Intel, OFS `ofs-fim-common` (MIT), commit `147cae890b7d1245301cf5cde229f761b287b70d`,
+  `src/common/mem_tg/tg_axi_mem/mem_ss_tg/mem_ss_tg_axi_100/src/mem_ss_tg_axi.sdc`.
+  https://github.com/OFS/ofs-fim-common
 
 **Microchip**
 - [M1] PolarFire Family Power-Up and Resets User Guide, *User Reset Generation Scheme*.
@@ -560,6 +572,9 @@ current version. Section numbers are not given for that reason.
   https://onlinedocs.microchip.com/oxy/GUID-6D5A3EB1-09CD-431F-A7E9-7BD72B0D029B-en-US-4/GUID-931ED28B-B7E9-4CC9-B8A1-7D5326B9A9E0.html
 - [M16] AN4829, *RTG4 Radiation Mitigated Clock and Reset Network Usage* (formerly AC463).
   https://microchip.com/en-us/application-notes/an4829
+- [M17] Synopsys, *Synplify Pro for Microchip Edition User Guide*, October 2021, published by Microchip
+  (attribute syntax pp. 93–96; retiming p. 411; preservation p. 413).
+  https://ww1.microchip.com/downloads/aemdocuments/documents/FPGA/core-docs/synnplifypro-me/synplify_pro_me_2021-03sp1/fpga_user_guide_Synplify_Pro_ME_2021.03SP1.pdf
 
 **AMD / Xilinx**
 - [A1] UltraFast Design Methodology Guide (UG949), *Synchronous Reset vs. Asynchronous Reset*.

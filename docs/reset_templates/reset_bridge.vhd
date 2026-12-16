@@ -5,7 +5,8 @@
 --               (RST-01, RST-03, RST-24 in docs/RESET_STANDARD.md).
 -- Translated  : from reset_bridge.v; the Intel / Altera source and the changes made
 --               to it are listed in that file's header. The altera_attribute syntax is
---               from the Quartus help page "altera_attribute VHDL Synthesis Attribute".
+--               from the Quartus help page "altera_attribute VHDL Synthesis Attribute";
+--               the syn_preserve syntax is from the Synplify Pro for Microchip User Guide.
 --               tests/test_reset_templates.py proves it equivalent to reset_bridge.v.
 --------------------------------------------------------------------------------
 
@@ -14,7 +15,7 @@ use ieee.std_logic_1164.all;
 
 entity reset_bridge is
     generic (
-        DEPTH : positive := 3                 -- chain length, >= 2 (RST-03)
+        DEPTH : integer range 2 to integer'high := 3   -- chain length, >= 2 (RST-03)
     );
     port (
         clk    : in  std_logic;               -- target clock domain
@@ -34,6 +35,12 @@ architecture rtl of reset_bridge is
         "-name ADV_NETLIST_OPT_ALLOWED NEVER_ALLOW; -name SYNCHRONIZER_IDENTIFICATION FORCED; -name DONT_MERGE_REGISTER ON; -name PRESERVE_REGISTER ON";
     attribute altera_attribute of dreg : signal is
         "-name ADV_NETLIST_OPT_ALLOWED NEVER_ALLOW; -name DONT_MERGE_REGISTER ON; -name PRESERVE_REGISTER ON";
+
+    -- Synplify Pro (Libero): keep the registers and do not retime them (RST-24).
+    -- Each tool reads its own attribute; Quartus also accepts syn_preserve as a synonym of preserve.
+    attribute syn_preserve : boolean;
+    attribute syn_preserve of din_s1 : signal is true;
+    attribute syn_preserve of dreg   : signal is true;
 
 begin
 

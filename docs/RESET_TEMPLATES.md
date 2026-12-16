@@ -3,7 +3,8 @@
 | | |
 |---|---|
 | Standard | [`RESET_STANDARD.md`](RESET_STANDARD.md). Each template names the RST rules it implements. |
-| Where the code comes from | Only code published by the vendors: the MIT-licensed GitHub repositories of Intel / Altera and Microchip, and the vendors' help and documentation pages. The source files sit unmodified under `reset_templates/vendor/`. |
+| Where the code comes from | Only code published by the vendors: the MIT-licensed GitHub repositories of Intel / Altera and Microchip, and the vendors' help and documentation pages (including the Synplify Pro for Microchip user guide). The source files sit unmodified under `reset_templates/vendor/`. |
+| Vendor independence | The bridge logic is plain HDL with no vendor primitive or IP; any synthesis tool builds the same circuit. Only the attributes are tool-specific: each template carries the Quartus attribute and the Synplify Pro attribute side by side, and each tool reads its own. T3 to T5 are tool or family integration and do not go into IP source. |
 | Derived code | `reset_templates/reset_bridge.v` and `.vhd`, derived from the Intel code. Their equivalence to the Intel code is proven formally by `tests/test_reset_templates.py`. |
 | Audience | Mainly AI agents that write or review RTL; also designers. |
 
@@ -18,6 +19,7 @@ Every template marks two kinds of code separately:
 |---|---|---|
 | `reset_templates/vendor/intel/eth_f_reset_synchronizer.v` | Intel reset synchronizer | OFS `ofs-fim-common` [K1] |
 | `reset_templates/vendor/intel/eth_f_altera_std_synchronizer_nocut.v` | Intel synchronizer chain (carries the attributes) | OFS `ofs-fim-common` [K1] |
+| `reset_templates/vendor/intel/mem_ss_tg_axi.sdc` | Intel timing constraints for a reset synchronizer built from the same chain | OFS `ofs-fim-common` [K1] |
 | `reset_templates/vendor/intel/LICENSE.txt` | MIT licence (Intel / Altera) | [K1] |
 | `reset_templates/vendor/microchip/CORERESET.tcl` | Creates `CORERESET_PF` | PolarFire SoC Icicle Kit reference design [K2] |
 | `reset_templates/vendor/microchip/CLOCKS_AND_RESETS.tcl` | One `CORERESET_PF` per clock domain, input gating | [K2] |
@@ -27,9 +29,10 @@ Every template marks two kinds of code separately:
 
 ---
 
-## T1 — Reset bridge, Verilog (Intel)
+## T1 — Reset bridge, Verilog
 
-Rules: RST-01, RST-02, RST-03, RST-13, RST-21, RST-24.
+Rules: RST-01, RST-03, RST-13, RST-21, RST-24. One instance per clock domain (RST-02) is a system-level
+rule; see T4 and T5.
 
 **Vendor code (verbatim)**, `eth_f_reset_synchronizer.v` [K1]. The head of the chain takes a constant
 `1'b1`, the reset clears the whole chain, and the output is inverted to give an active-high reset:
@@ -79,9 +82,34 @@ with these differences:
 | The simulation-only metastability injection (`__ALTERA_STD__METASTABLE_SIM`) is removed | It does not change the synthesised hardware. |
 | The `rst_value = 1` branch is removed | The Intel reset synchronizer does not use it (`rst_value(1'b0)`). |
 | The `depth` parameter is named `DEPTH` | Default 3, same as Intel. |
+| A Synplify Pro `syn_preserve` comment is added to each register | RST-24 in the Microchip flow: Synplify Pro does not read `altera_attribute`. |
 
 The register names (`din_s1`, `dreg`) and the `altera_attribute` strings are unchanged, so Quartus
 assignments and timing constraints written for the Intel code find the same names.
+
+**Vendor syntax (verbatim)**, Synplify Pro for Microchip user guide [K10]: a Verilog attribute is a block
+comment placed after the object and before the semicolon,
+
+```verilog
+/* synthesis attributeName = value */
+```
+
+and the guide's own `syn_preserve` example is
+
+```verilog
+reg [5:0] q, q_a, q_b, q_c, q_d /* synthesis syn_preserve=1 */;
+```
+
+The guide adds that in this example the attribute applies only to the last register of the statement
+(`q_d`), so each register gets its own `reg` statement; T1 declares `din_s1` and `dreg` separately. Intel
+uses the same comment form next to an `altera_attribute` in its own MIT-licensed code [K1]:
+
+```verilog
+   (* altera_attribute = {"-name MAX_FANOUT 1; -name ADV_NETLIST_OPT_ALLOWED ALWAYS_ALLOW"}*) logic core_zero_tieoff_r /* synthesis dont_merge syn_preserve = 1*/;
+```
+
+Quartus reads `syn_preserve` as a synonym of `preserve` [K5], so the added comment does not change the
+Quartus result; T1 already sets `PRESERVE_REGISTER ON`.
 
 **Verification**, `tests/test_reset_templates.py`:
 - `reset_bridge` (`DEPTH = 3`) is proven equivalent to Intel's `eth_f_reset_synchronizer`, wrapped with
@@ -89,13 +117,19 @@ assignments and timing constraints written for the Intel code find the same name
   arbitrary state, reset is asserted on the first step, and the outputs are equal on every later step.
 - The same proof must fail for `DEPTH = 4`. The test checks this too, which shows the proof does catch
   a difference.
+- Scope: Yosys `async2sync` models the asynchronous clear as a synchronous one, so the proof shows
+  equivalence at every clock edge (reset value, release latency, steady state). Behaviour between clock
+  edges, such as the moment of asynchronous assertion, is outside this proof; both designs use the same
+  asynchronous-clear flip-flop description for it.
 
 ## T2 — Reset bridge, VHDL-93
 
 Rules: same as T1.
 
-**Template**, `reset_templates/reset_bridge.vhd`, a line-by-line translation of T1. The VHDL syntax of
-`altera_attribute` comes from the Quartus help [K3]:
+**Template**, `reset_templates/reset_bridge.vhd`, a line-by-line translation of T1, with one addition:
+the generic is declared `integer range 2 to integer'high`, so a chain shorter than two flip-flops
+(RST-03) is rejected when the design is elaborated. The VHDL syntax of `altera_attribute` comes from the
+Quartus help [K3]:
 
 **Vendor code (verbatim)** [K3]:
 
@@ -104,33 +138,90 @@ attribute altera_attribute : string;
 attribute altera_attribute of my_reg : signal is "-name POWER_UP_LEVEL HIGH";
 ```
 
+The Synplify Pro VHDL form is an attribute declaration followed by an attribute specification.
+**Vendor code (verbatim)**, Synplify Pro for Microchip user guide [K10]:
+
+```vhdl
+attribute syn_noclockbuf : boolean;
+attribute syn_noclockbuf of clk :signal is true;
+```
+
+T2 applies the same form to `syn_preserve` on `din_s1` and `dreg`. The guide lists `syn_preserve` on a
+VHDL signal as the way to preserve sequential components [K10]. Quartus accepts `syn_preserve` as a
+synonym of `preserve` [K6].
 **Verification**, `tests/test_reset_templates.py`:
 - The `.vhd` is proven equivalent to the `.v` for `DEPTH` = 2, 3, 4 and 6 (Yosys with the GHDL plugin).
 - `ghdl -a --std=93 -Wall` passes with no warnings. Strict VHDL-93 rejects characters outside
   ISO-8859-1 even in comments, so the template comments are plain ASCII.
+- Elaboration with `DEPTH = 1` fails (generic out of range).
 
 ## T3 — Timing constraint (Quartus SDC)
 
 Rules: RST-17.
 
-**Vendor code (verbatim)**, the examples on the Quartus `set_false_path` help page [K4]:
+**Vendor code (verbatim)**, `mem_ss_tg_axi.sdc` [K1]. Intel applies it to `reset_n_int_sync_inst`, an
+`altera_std_synchronizer_nocut` used as a reset synchronizer: the same chain (`din_s1`, `dreg`) that T1 is
+built from.
 
 ```tcl
-# Set a false-path between two unrelated clocks
-set_false_path -from [get_clocks clkA] -to [get_clocks clkB]
-# Set a false-path for a specific path
-set_false_path -from [get_pins regA|clk] -to [get_pins regB|aclr]
-```
+set ::syn_flow 0
+set ::sta_flow 0
+set ::fit_flow 0
+set ::pow_flow 0
 
-**Application (this document)**: the path from the external reset port to the asynchronous clear of
-the bridge flip-flops is cut from timing analysis. Port and hierarchy names depend on the design:
+if { $::TimeQuestInfo(nameofexecutable) == "quartus_map" || $::TimeQuestInfo(nameofexecutable) == "quartus_syn" } {
+    set ::syn_flow 1
+} elseif { $::TimeQuestInfo(nameofexecutable) == "quartus_sta" } {
+    set ::sta_flow 1
+} elseif { $::TimeQuestInfo(nameofexecutable) == "quartus_fit" } {
+    set ::fit_flow 1
+} elseif { $::TimeQuestInfo(nameofexecutable) == "quartus_pow" } {
+    set ::pow_flow 1
+}
+
+proc apply_sdc_reset_synchronizer {hier_path} {
+    global ::fit_flow
+
+    set tmp_pin [get_pins -nowarn ${hier_path}|clrn]
+    if {[get_collection_size $tmp_pin] > 0} {
+        if {$::fit_flow == 1} {
+            set_multicycle_path -through $tmp_pin -to $hier_path -setup 7 -end
+            set_multicycle_path -through $tmp_pin -to $hier_path -hold 6 -end
+        } else {
+            set_false_path -through $tmp_pin -to $hier_path
+        }
+    }
+}
+```
 
 ```tcl
-set_false_path -from [get_ports {ext_rst_n}] -to [get_registers {*|reset_bridge:*|din_s1 *|reset_bridge:*|dreg[*]}]
+apply_sdc_reset_synchronizer "reset_n_int_sync_inst|*"
 ```
 
-- Only the bridge **input** is a false path. The net from the bridge output to the flip-flops of the
-  domain is analysed (recovery / removal) and gets no false path (RST-17).
+What the procedure does:
+- It cuts every path that goes **through the asynchronous clear pin** (`clrn`) of the chain's
+  registers. The cut therefore covers every reset source combined at the bridge input (external pin,
+  PLL lock, `nINIT_DONE`; see T4 and RST-04), not only the external pin.
+- The data path inside the chain (`din_s1` to `dreg`) does not go through `clrn` and stays analysed.
+- During fitting (`quartus_fit`) it uses a multicycle constraint instead of the false path; in timing
+  analysis it is a false path.
+- The net from the bridge output to the flip-flops of the domain is not touched: recovery / removal is
+  analysed on it (RST-17).
+
+**Application (this document)**: the same procedure called for a T1 / T2 instance. The argument is the
+instance path of the bridge followed by `|*`:
+
+```tcl
+apply_sdc_reset_synchronizer "u_rst_core|*"
+```
+
+- In the default matching scheme of `get_pins`, the pattern is matched against the full hierarchical
+  name, level by level, and a wildcard covers **one** hierarchy level only [K9]. The path is therefore
+  written from the top, with one name per level: `u_rst_core|*` for a bridge instantiated in the top
+  level, `u_sys|u_rst_core|*` for a bridge one level down. A leading `*|` would require at least one level
+  above the bridge and would match nothing for a bridge in the top level.
+- `-nowarn` hides an empty match: after adding the constraint, check in the Timing Analyzer that the
+  `clrn` pins of the bridge are found.
 - When the reset comes from a vendor reset IP (Reset Release, `CORERESET_PF`), use the IP's own
   constraints.
 
@@ -257,8 +348,10 @@ begin
 end
 ```
 
-The exact syntax of `syn_preserve` is in Microchip's Synplify Pro reference manual. The manual could
-not be downloaded for this work, so no example is given here.
+**Synplify Pro (Libero), vendor syntax (verbatim)**, `syn_preserve`: see T1 (Verilog) and T2 (VHDL)
+[K10]. The same guide states that the retiming feature does not retime flip-flops that have
+`syn_preserve` set [K10], which is the RST-24 requirement. `syn_safe_cdc` does the opposite on a CDC
+path: Synplify Pro no longer adds `syn_preserve` there [M15], so it is not used on the bridge.
 
 ---
 
@@ -266,7 +359,7 @@ not be downloaded for this work, so no example is given here.
 
 | Topic | Reason |
 |---|---|
-| Code on Intel's *Use Synchronized Asynchronous Reset* page [I1] | intel.com refuses automated downloads (HTTP 403), so the code could not be copied verbatim. T1 is Intel's published, MIT-licensed code for the same structure. |
+| Code on Intel's *Use Synchronized Asynchronous Reset* page [I1] | intel.com refuses automated downloads (HTTP 403). The same documents are now also served from docs.altera.com, but those pages are built by script in the browser and could not be copied verbatim for this work. T1 is Intel's published, MIT-licensed code for the same structure. |
 | Hyperflex synchronous reset code (AN 917, RST-22) [I20] | Same reason. |
 | Soft reset and priority examples (RST-14, RST-15) [I2] | Same reason. |
 | SmartFusion2 / IGLOO2 `CoreResetP` connection | No MIT-licensed vendor example found. |
@@ -277,7 +370,9 @@ not be downloaded for this work, so no example is given here.
 - [K1] Altera / Intel, OFS `ofs-fim-common` (MIT), commit `147cae890b7d1245301cf5cde229f761b287b70d`:
   `src/common/he_hssi/pkt_client_mac_seg/eth_f_reset_synchronizer.v`,
   `src/common/he_hssi/pkt_client_mac_seg/eth_f_altera_std_synchronizer_nocut.v`,
-  `src/fpga_family/agilex/port_gasket/port_gasket.sv`.
+  `src/fpga_family/agilex/port_gasket/port_gasket.sv`,
+  `src/common/mem_tg/tg_axi_mem/mem_ss_tg/mem_ss_tg_axi_100/src/mem_ss_tg_axi.sdc`,
+  `src/common/mem_tg/tg_axi_mem/mem_ss_tg/mem_ss_tg_axi_100/src/altera_emif_avl_tg_2_top.sv`.
   https://github.com/OFS/ofs-fim-common
 - [K2] Microchip, PolarFire SoC Icicle Kit Reference Design (MIT), commit
   `1f713c5700e271414d4d3a525d457c8f08e6147f`: `script_support/components/CORERESET.tcl`,
@@ -295,4 +390,10 @@ not be downloaded for this work, so no example is given here.
   https://resources.altera.com/quartushelp/17.1/hdl/vlog/vlog_file_dir_attribute.htm
 - [K8] Quartus Help, *Synchronizer Identification logic option*.
   https://resources.altera.com/quartushelp/18.1/logicops/logicops/def_analyze_metastability.htm
+- [K9] Quartus Help, *get_pins* (SDC 1.5), matching schemes.
+  https://resources.altera.com/quartushelp/24.1/tafs/tafs/tcl_pkg_sdc_ver_1.5_cmd_get_pins.htm
+- [K10] Synopsys, *Synplify Pro for Microchip Edition User Guide*, October 2021 (version R-2021.03M-SP1),
+  published by Microchip: *Specifying Attributes and Directives in VHDL* and *in Verilog* (pp. 93–96),
+  *How Retiming Works* (p. 411), *Preserving Objects from Being Optimized Away* (p. 413).
+  https://ww1.microchip.com/downloads/aemdocuments/documents/FPGA/core-docs/synnplifypro-me/synplify_pro_me_2021-03sp1/fpga_user_guide_Synplify_Pro_ME_2021.03SP1.pdf
 - [I1], [I2], [I11], [I20], [I21], [M1], [M2], [M15], [M16]: see `RESET_STANDARD.md`, section 8.

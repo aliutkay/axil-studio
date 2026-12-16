@@ -11,6 +11,32 @@ Geliştirme aşamaları: **early-alpha → alpha → beta → release**. AXIL St
 - Her sürüm için bu dosyaya bir bölüm eklenir ve `early-alpha-<hub sürümü>` etiketi atılır.
 - early-alpha boyunca eski dosya biçimleriyle geriye dönük uyumluluk yoktur; alpha'dan itibaren sağlanır.
 
+## early-alpha 0.1.99 — Gemini'nin ikinci incelemesi; reset şablonları iki araçta (Quartus + Synplify)
+
+- Reset köprüsü şablonları (`reset_bridge.v` / `.vhd`) artık Quartus `altera_attribute`'un yanında
+  Synplify Pro `syn_preserve` de taşıyor; her araç kendi özniteliğini okur (RST-24, Seçenek B). Söz dizimi
+  Microchip'in yayımladığı *Synplify Pro for Microchip User Guide*'dan (Ekim 2021); Intel'in MIT kodunda da
+  aynı kalıp var. Mantık değişmedi, eşdeğerlik ispatları geçiyor.
+- VHDL şablonunda `DEPTH` artık `integer range 2 to integer'high`; `DEPTH = 1` derlemede reddediliyor
+  (RST-03). Yeni test eklendi.
+- T3 (Quartus SDC) yeniden yazıldı: Intel'in MIT lisanslı `mem_ss_tg_axi.sdc` dosyasındaki
+  `apply_sdc_reset_synchronizer` prosedürü aynen alındı (`vendor/intel/` altına eklendi). Yol `clrn`
+  pinlerinden kesiliyor; böylece PLL lock ve `nINIT_DONE` dahil köprü girişindeki tüm kaynaklar kapsanıyor.
+  Eski `*|reset_bridge:*|...` kalıbı köprü en üst seviyedeyken hiçbir şeyle eşleşmiyordu (Quartus
+  `get_pins` yardımı: joker karakter tek hiyerarşi seviyesini eşler).
+- RST-17 buna göre güncellendi; RST-24'e araçların yan yana öznitelik kuralı ve Synplify'ın
+  `syn_preserve`'lü flip-flop'ları retime etmediği bilgisi eklendi; kural kimliklerinin konu sırasına göre
+  dizildiği notu eklendi.
+- T1'de kanıtın kapsamı (`async2sync` altında saat kenarı düzeyinde denklik) yazıldı; RST-02 T1'den çıkarıldı
+  (sistem düzeyi kuralı).
+- AXI şablonları: F1'deki yanlış bölüm atfı (F3 → F4) düzeltildi; low-power görevlerinde cover olmadığı ve
+  `depth 3`'ün bu küçük tasarıma özel olduğu yazıldı; F4'e `F_OPT_NO_RESET`'in kaynaktaki davranışı eklendi.
+- AXI standardı: AXV-05'e AXI4-Stream `TVALID` çıkış kuralı (IHI 0051B §2.8.2) eklendi; AXV-23'te
+  AXI4 → AXI4-Lite hata birleştirmesinde `DECERR` durumu tanımlandı (spesifikasyonda kural yok; tasarım
+  kararı olarak belgelenir ve test edilir).
+- Gemini'nin "Siemens AXI VIP Quartus Pro 26.1'de tamamen kaldırıldı" iddiası doğrulanamadı: 26.1 ve 26.1.1
+  sürüm notları kaldırılan özellik listelemiyor. Bu bilgi kaynağıyla birlikte eklendi ([INT6]).
+
 ## early-alpha 0.1.98 — Standartlar İngilizce; Gemini AXI incelemesi; AXI doğrulama şablonları
 
 - `docs/RESET_STANDARD.md` ve `docs/AXI_VERIFICATION_STANDARD.md` sıfırdan, doğrudan İngilizce yazıldı

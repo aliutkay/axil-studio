@@ -95,3 +95,24 @@ def test_vhdl_template_is_strict_vhdl93(tmp_path):
     r = subprocess.run(["ghdl", "-a", "--std=93", "-Wall", f"--workdir={tmp_path}",
                         os.path.join(TPL, "reset_bridge.vhd")], capture_output=True, text=True)
     assert r.returncode == 0 and not r.stderr.strip(), r.stderr
+
+
+@pytest.mark.skipif(not shutil.which("ghdl"), reason="ghdl not installed")
+def test_vhdl_template_rejects_depth_1(tmp_path):
+    # RST-03: the generic range makes a one-flip-flop chain a compile-time error.
+    vhd = os.path.join(TPL, "reset_bridge.vhd")
+    a = subprocess.run(["ghdl", "-a", "--std=93", f"--workdir={tmp_path}", vhd],
+                       capture_output=True, text=True)
+    assert a.returncode == 0, a.stderr
+    e = subprocess.run(["ghdl", "--elab-run", "--std=93", f"--workdir={tmp_path}", "-gDEPTH=1",
+                        "reset_bridge", "--no-run"], capture_output=True, text=True, cwd=tmp_path)
+    assert e.returncode != 0
+
+
+def test_templates_carry_quartus_and_synplify_attributes():
+    # RST-24: each HDL template carries the Quartus and the Synplify Pro preservation attribute.
+    v = open(os.path.join(TPL, "reset_bridge.v")).read()
+    vhd = open(os.path.join(TPL, "reset_bridge.vhd")).read()
+    assert v.count("altera_attribute") == 2 and v.count("/* synthesis syn_preserve = 1 */") == 2
+    assert vhd.count("attribute altera_attribute of") == 2
+    assert vhd.count("attribute syn_preserve of") == 2
