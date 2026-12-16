@@ -1,0 +1,355 @@
+"""
+axilgen_v5.py - V5 (AXI protocol + register function) proof of the slaves axilgen generates
+
+docs/ROADMAP_VHDL.md, V5 and steps 3.3 / 3.3b; docs/AXI_VERIFICATION_STANDARD.md AXV-01..12, 24, 25, 26.
+
+For a register map (axilgen.ModuleSpec) and a parameter set (OPT_SKIDBUFFER, OPT_LOWPOWER,
+C_AXI_ADDR_WIDTH) this script
+  1. generates the slave with axilgen.gen_verilog (the code that is shipped, unchanged),
+  2. replaces its (unused) ZipCPU `ifdef FORMAL` section in a temporary copy by a harness:
+       - verif/axil/faxil_slave_props.v on the AXI port: protocol rules AXV-01..11, the
+         accepted-but-unanswered transfers kept oldest first;
+       - the link to the bus: every write the slave carries out ("write commit",
+         axil_write_ready) uses the address / data / strobes of the oldest AW and W on the bus that
+         it has not answered yet, every read ("read commit", axil_read_ready) the oldest AR;
+       - a reference model of the register map, written here from the spec and not from
+         gen_verilog's code: per field kind (RW, RO, RO sync, PULSE, W1C, W1C irq, CONST) and per
+         access strobe (wr_strobe, rd_strobe) the value of every IP-side output in every clock and
+         the read data of every read (AXV-24); unused offsets read 0, writes to them change
+         nothing, only address bits [REG_AW+1:2] are decoded;
+       - with OPT_LOWPOWER: RDATA is 0 while RVALID is low;
+  3. runs SymbiYosys (k-induction, `mode prove`) on it.
+The harness reads internal signals of the easyaxil template (axil_write_ready, axil_read_ready),
+which is why it sits inside a temporary copy of the module; the logic of the copy is the shipped one.
+
+Mutation tests (AXV-26, tests/test_axilgen_v5.py) change the generated text in small ways and
+check that the proof fails.
+
+Usage (WSL, oss-cad-suite on PATH):
+  python3 scripts/axilgen_v5.py               all register maps of SPECS x parameter matrix
+  python3 scripts/axilgen_v5.py allkinds      one register map
+"""
+
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, ROOT)
+
+from axil_studio.core import axilgen as G               # noqa: E402
+from axil_studio.core.axilgen import FieldSpec as F, ModuleSpec, RegSpec as R   # noqa: E402
+
+PROPS = os.path.join(ROOT, "verif", "axil", "faxil_slave_props.v")
+WB2AXIP_SLAVE = os.path.join(ROOT, "verif", "axil", "wb2axip", "faxil_slave.v")
+SKID = os.path.join(ROOT, "hdl", "v2005", "common", "skidbuffer.v")
+DEPTH = 12          # k-induction depth
+F_MAXWAIT = 4       # AXV-06: clocks the slave may keep the manager waiting
+
+# ---------------------------------------------------------------------------- register maps
+SPECS = {
+    # every field kind and both strobes, several kinds mixed in one register, an unused offset
+    "allkinds": ModuleSpec("v5_allkinds", "", [
+        R("CTRL", 0x00, fields=[F("EN", 0, 1, "RW", 1), F("MODE", 4, 3, "RW", 5),
+                                F("DIV", 16, 16, "RW", 0x1234)]),
+        R("STAT", 0x04, rd_strobe=True, fields=[F("BUSY", 0, 1, "RO"), F("LVL", 8, 8, "RO", sync=True),
+                                                F("ID", 24, 8, "CONST", 0xA5)]),
+        R("CMD", 0x08, wr_strobe=True, fields=[F("GO", 0, 1, "PULSE"), F("ARG", 8, 4, "PULSE")]),
+        R("EVT", 0x0C, fields=[F("DONE", 0, 1, "W1C", irq=True), F("ERR", 3, 2, "W1C", irq=True),
+                               F("INFO", 9, 1, "W1C")]),
+        R("MIX", 0x14, wr_strobe=True, rd_strobe=True,
+          fields=[F("A", 0, 4, "RW", 0xC), F("B", 4, 2, "RO"), F("C", 6, 1, "PULSE"),
+                  F("D", 7, 1, "W1C", irq=True), F("E", 8, 8, "CONST", 0x3C), F("F", 31, 1, "RW")]),
+    ]),
+    # one register (REG_AW = 1: index 1 is unused)
+    "single": ModuleSpec("v5_single", "", [R("VAL", 0x00, fields=[F("VAL", 0, 32, "RW", 0xDEADBEEF)])]),
+    # read-only map: no write logic besides the handshake
+    "readonly": ModuleSpec("v5_readonly", "", [
+        R("ID", 0x00, fields=[F("ID", 0, 32, "CONST", 0x0123ABCD)]),
+        R("PINS", 0x04, fields=[F("PINS", 0, 32, "RO")]),
+        R("SYN", 0x08, rd_strobe=True, fields=[F("SYN", 0, 16, "RO", sync=True)])]),
+    # a sparse map with a high offset (REG_AW = 4) and full-width W1C / PULSE registers
+    "sparse": ModuleSpec("v5_sparse", "", [
+        R("FLAGS", 0x00, fields=[F("FLAGS", 0, 32, "W1C", irq=True)]),
+        R("KICK", 0x24, wr_strobe=True, fields=[F("KICK", 0, 32, "PULSE")]),
+        R("LAST", 0x3C, fields=[F("LAST", 0, 32, "RW", 0x80000001)])]),
+}
+
+# OPT_SKIDBUFFER, OPT_LOWPOWER, extra address bits above the decoded ones (aliases)
+MATRIX = [(0, 0, 0), (0, 1, 2), (1, 0, 1), (1, 1, 0)]
+
+
+def _ext(width, e):
+    """e zero-extended to 32 bits."""
+    return e if width == 32 else f"{{{32 - width}'h0, {e}}}"
+
+
+def _bits(f):
+    return f"[{f.msb}:{f.lsb}]"
+
+
+def _strobed(data, strb):
+    """32-bit expression: the WSTRB-selected bytes of data, 0 elsewhere."""
+    return "{ " + ", ".join(f"({strb}[{k}] ? {data}[{8*k+7}:{8*k}] : 8'h0)" for k in (3, 2, 1, 0)) + " }"
+
+
+def _merge(old, data, strb):
+    return "{ " + ", ".join(f"({strb}[{k}] ? {data}[{8*k+7}:{8*k}] : {old}[{8*k+7}:{8*k}])"
+                            for k in (3, 2, 1, 0)) + " }"
+
+
+def harness(spec: ModuleSpec):
+    """Verilog text of the V5 harness, placed inside the generated module."""
+    aw = spec.reg_aw
+    regs = spec.regs
+    L = []
+    a = L.append
+    a("`ifdef\tAXIL_V5")
+    a("\t// ---------------- V5 harness (scripts/axilgen_v5.py) ----------------")
+    a("\twire\t[C_AXI_ADDR_WIDTH-1:0]\tf_aw_head, f_aw_next, f_ar_head, f_ar_next;")
+    a("\twire\t[31:0]\tf_w_head_data, f_w_next_data;")
+    a("\twire\t[3:0]\tf_w_head_strb, f_w_next_strb;")
+    a("\twire\t[2:0]\tf_aw_cnt, f_w_cnt, f_ar_cnt;")
+    a("\tfaxil_slave_props #(.AW(C_AXI_ADDR_WIDTH), .DW(32), .F_DEPTH(4), .F_LGDEPTH(3),")
+    a(f"\t\t.F_MAXWAIT({F_MAXWAIT}), .F_OPT_OKAY_ONLY(1'b1))")
+    a("\tfprops(.clk(S_AXI_ACLK), .resetn(S_AXI_ARESETN),")
+    a("\t\t.AWVALID(S_AXI_AWVALID), .AWREADY(S_AXI_AWREADY), .AWADDR(S_AXI_AWADDR), .AWPROT(S_AXI_AWPROT),")
+    a("\t\t.WVALID(S_AXI_WVALID), .WREADY(S_AXI_WREADY), .WDATA(S_AXI_WDATA), .WSTRB(S_AXI_WSTRB),")
+    a("\t\t.BVALID(S_AXI_BVALID), .BREADY(S_AXI_BREADY), .BRESP(S_AXI_BRESP),")
+    a("\t\t.ARVALID(S_AXI_ARVALID), .ARREADY(S_AXI_ARREADY), .ARADDR(S_AXI_ARADDR), .ARPROT(S_AXI_ARPROT),")
+    a("\t\t.RVALID(S_AXI_RVALID), .RREADY(S_AXI_RREADY), .RDATA(S_AXI_RDATA), .RRESP(S_AXI_RRESP),")
+    a("\t\t.f_aw_head(f_aw_head), .f_aw_next(f_aw_next), .f_w_head_data(f_w_head_data),")
+    a("\t\t.f_w_head_strb(f_w_head_strb), .f_w_next_data(f_w_next_data), .f_w_next_strb(f_w_next_strb),")
+    a("\t\t.f_ar_head(f_ar_head), .f_ar_next(f_ar_next),")
+    a("\t\t.f_aw_cnt(f_aw_cnt), .f_w_cnt(f_w_cnt), .f_ar_cnt(f_ar_cnt));")
+    a("")
+    a("\treg\tf5_past_valid = 1'b0;")
+    a("\talways @(posedge S_AXI_ACLK) f5_past_valid <= 1'b1;")
+    a("")
+    a("\t// The transfer a commit carries out: the oldest one not carried out yet, in the order")
+    a("\t// \"accepted earlier (queue), then the one handshaking in this clock\". Carried out but not")
+    a("\t// answered is at most one per direction: the response shown (B / R).")
+    a("\twire\tf_wc = S_AXI_ARESETN && axil_write_ready;")
+    a("\twire\tf_rc = S_AXI_ARESETN && axil_read_ready;")
+    a("\twire\t[2:0]\tf_wdone = S_AXI_BVALID ? 1 : 0, f_rdone = S_AXI_RVALID ? 1 : 0;")
+    a("\twire\tf_awq = f_aw_cnt > f_wdone, f_wq = f_w_cnt > f_wdone, f_arq = f_ar_cnt > f_rdone;")
+    a("\twire\t[C_AXI_ADDR_WIDTH-1:0]\tf_waddr = !f_awq ? S_AXI_AWADDR")
+    a("\t\t\t: S_AXI_BVALID ? f_aw_next : f_aw_head;")
+    a("\twire\t[31:0]\tf_wdata = !f_wq ? S_AXI_WDATA : S_AXI_BVALID ? f_w_next_data : f_w_head_data;")
+    a("\twire\t[3:0]\tf_wstrb = !f_wq ? S_AXI_WSTRB : S_AXI_BVALID ? f_w_next_strb : f_w_head_strb;")
+    a("\twire\t[C_AXI_ADDR_WIDTH-1:0]\tf_raddr = !f_arq ? S_AXI_ARADDR")
+    a("\t\t\t: S_AXI_RVALID ? f_ar_next : f_ar_head;")
+    a(f"\twire\t[{aw-1}:0]\tf_widx = f_waddr[{aw+1}:2];")
+    a(f"\twire\t[{aw-1}:0]\tf_ridx = f_raddr[{aw+1}:2];")
+    a("")
+    a("\t// a commit only for a transfer that was accepted (earlier or in this clock)")
+    a("\talways @(*) if (S_AXI_ARESETN) begin")
+    a("\t\tif (f_wc) assert((f_awq || (S_AXI_AWVALID && S_AXI_AWREADY))")
+    a("\t\t\t\t&& (f_wq || (S_AXI_WVALID && S_AXI_WREADY)));")
+    a("\t\tif (f_rc) assert(f_arq || (S_AXI_ARVALID && S_AXI_ARREADY));")
+    a("\t\t// every accepted transfer is either answered (B/R shown) or waiting for its commit")
+    a("\t\t// (the same counts as easyaxil's own faxil_slave invariants, on our queues)")
+    a("\t\tassert(f_aw_cnt == f_wdone + ((OPT_SKIDBUFFER && !S_AXI_AWREADY) ? 1 : 0));")
+    a("\t\tassert(f_w_cnt  == f_wdone + ((OPT_SKIDBUFFER && !S_AXI_WREADY)  ? 1 : 0));")
+    a("\t\tassert(f_ar_cnt == f_rdone + ((OPT_SKIDBUFFER && !S_AXI_ARREADY) ? 1 : 0));")
+    a("\t\t// a transfer accepted and not carried out waits in the skidbuffer: same contents")
+    a("\t\tif (f_awq) assert(awskd_addr == f_waddr[C_AXI_ADDR_WIDTH-1:2]);")
+    a("\t\tif (f_wq)  assert(wskd_data == f_wdata && wskd_strb == f_wstrb);")
+    a("\t\tif (f_arq) assert(arskd_addr == f_raddr[C_AXI_ADDR_WIDTH-1:2]);")
+    a("\t\t// the commit uses the bus transfer (address, data, strobes)")
+    a("\t\tif (f_wc) assert(awskd_addr == f_waddr[C_AXI_ADDR_WIDTH-1:2]")
+    a("\t\t\t\t&& wskd_data == f_wdata && wskd_strb == f_wstrb);")
+    a("\t\tif (f_rc) assert(arskd_addr == f_raddr[C_AXI_ADDR_WIDTH-1:2]);")
+    a("\tend")
+    a("")
+    # ------------------------------------------------------------ reference model
+    a("\t// ---------------- reference model of the register map ----------------")
+    model_rd = {}     # reg name -> 32-bit read expression
+    outs = []         # (port, expression) compared every clock
+    irq = []
+    invariants = []   # model state == generated register (induction help)
+    for r in regs:
+        n = r.name.lower()
+        hit = f"(f_wc && f_widx == {aw}'d{r.index})"
+        rdhit = f"(f_rc && f_ridx == {aw}'d{r.index})"
+        rw_m, pu_m, w1_m = r.mask_of("RW"), r.mask_of("PULSE"), r.mask_of("W1C")
+        if rw_m:
+            rst = r.reset_value & rw_m
+            a(f"\treg\t[31:0]\tm_rw_{n};")
+            a("\talways @(posedge S_AXI_ACLK)")
+            a(f"\tif (!S_AXI_ARESETN) m_rw_{n} <= 32'h{rst:08X};")
+            a(f"\telse if {hit} m_rw_{n} <= {_merge('m_rw_' + n, 'f_wdata', 'f_wstrb')} & 32'h{rw_m:08X};")
+            invariants.append(f"m_rw_{n} == r_{n}")
+        if pu_m:
+            a(f"\treg\t[31:0]\tm_pu_{n};")
+            a("\talways @(posedge S_AXI_ACLK)")
+            a(f"\tif (!S_AXI_ARESETN) m_pu_{n} <= 0;")
+            a(f"\telse m_pu_{n} <= {hit} ? ({_strobed('f_wdata', 'f_wstrb')} & 32'h{pu_m:08X}) : 32'h0;")
+            invariants.append(f"m_pu_{n} == p_{n}")
+        if w1_m:
+            sets = []
+            for f in sorted(r.fields, key=lambda f: f.lsb):
+                if f.kind == "W1C":
+                    sets.append(f"({_ext(f.width, 'i_' + G.fbase(r, f))} << {f.lsb})")
+            a(f"\twire\t[31:0]\tm_set_{n} = " + " | ".join(sets) + ";")
+            a(f"\treg\t[31:0]\tm_w1_{n};")
+            a("\talways @(posedge S_AXI_ACLK)")
+            a(f"\tif (!S_AXI_ARESETN) m_w1_{n} <= 0;")
+            a(f"\telse if {hit} m_w1_{n} <= (m_w1_{n} & ~({_strobed('f_wdata', 'f_wstrb')} & 32'h{w1_m:08X}))"
+              f" | m_set_{n};")
+            a(f"\telse m_w1_{n} <= m_w1_{n} | m_set_{n};")
+            invariants.append(f"m_w1_{n} == f_{n}")
+        for k, on in (("wr", r.wr_strobe), ("rd", r.rd_strobe)):
+            if on:
+                a(f"\treg\tm_{k}_{n};")
+                a("\talways @(posedge S_AXI_ACLK)")
+                a(f"\tif (!S_AXI_ARESETN) m_{k}_{n} <= 0;")
+                a(f"\telse m_{k}_{n} <= {hit if k == 'wr' else rdhit};")
+                outs.append((f"o_{n}_{k}", f"m_{k}_{n}"))
+                invariants.append(f"m_{k}_{n} == stb_{n}_{k}")
+        parts = []
+        for f in sorted(r.fields, key=lambda f: f.lsb):
+            b = G.fbase(r, f)
+            if f.kind == "RW":
+                outs.append((f"o_{b}", f"m_rw_{n}{_bits(f)}"))
+                parts.append((f, f"m_rw_{n}{_bits(f)}"))
+            elif f.kind == "PULSE":
+                outs.append((f"o_{b}", f"m_pu_{n}{_bits(f)}"))
+            elif f.kind == "W1C":
+                parts.append((f, f"m_w1_{n}{_bits(f)}"))
+                if f.irq:
+                    irq.append(f"(|m_w1_{n}{_bits(f)})")
+            elif f.kind == "RO":
+                if f.sync:
+                    a(f"\treg\t[{f.width-1}:0]\tm_s1_{b} = 0, m_s2_{b} = 0;")
+                    a(f"\talways @(posedge S_AXI_ACLK) {{ m_s2_{b}, m_s1_{b} }} <= {{ m_s1_{b}, i_{b} }};")
+                    parts.append((f, f"m_s2_{b}"))
+                    invariants.append(f"m_s1_{b} == s1_{b} && m_s2_{b} == s2_{b}")
+                else:
+                    parts.append((f, f"i_{b}"))
+            elif f.kind == "CONST":
+                parts.append((f, f"{f.width}'h{f.reset & ((1 << f.width) - 1):X}"))
+        model_rd[r.name] = " | ".join(f"({_ext(f.width, e)} << {f.lsb})" for f, e in parts) \
+            if parts else "32'h0"
+    if irq:
+        outs.append(("o_irq", " | ".join(irq)))
+    a("")
+    a("\t// expected read data, taken at the read commit")
+    a("\treg\t[31:0]\tm_rdata;")
+    a("\talways @(posedge S_AXI_ACLK)")
+    a("\tif (f_rc)")
+    a(f"\t\tcase (f_ridx)")
+    for r in regs:
+        a(f"\t\t{aw}'d{r.index}:\tm_rdata <= {model_rd[r.name]};")
+    a("\t\tdefault:\tm_rdata <= 32'h0;")
+    a("\t\tendcase")
+    a("")
+    a("\talways @(*) if (f5_past_valid && S_AXI_ARESETN) begin")
+    a("\t\tif (S_AXI_RVALID) assert(S_AXI_RDATA == m_rdata);")
+    a("\t\tif (OPT_LOWPOWER && !S_AXI_RVALID) assert(S_AXI_RDATA == 0);")
+    a("\tend")
+    a("\talways @(*) if (f5_past_valid) begin")
+    for port, e in outs:
+        a(f"\t\tassert({port} == ({e}));")
+    a("\tend")
+    a("")
+    a("\t// induction invariants: the model state is the state of the generated registers")
+    a("\t// (names of axilgen's register section; they only help the induction step close, the")
+    a("\t// checks above are on the ports)")
+    a("\talways @(*) if (f5_past_valid) begin")
+    for line in invariants:
+        a(f"\t\tassert({line});")
+    a("\t\tif (S_AXI_RVALID) assert(axil_read_data == m_rdata);")
+    a("\tend")
+    a("")
+    a("\t// cover: a write and a read of every register")
+    a("\talways @(posedge S_AXI_ACLK) if (S_AXI_ARESETN) begin")
+    for r in regs:
+        a(f"\t\tcover(f_wc && f_widx == {aw}'d{r.index});")
+        a(f"\t\tcover(f_rc && f_ridx == {aw}'d{r.index});")
+    a("\tend")
+    a("`endif")
+    return "\n".join(L) + "\n"
+
+
+def instrumented(spec: ModuleSpec, text=None):
+    """The generated slave with the V5 harness added at the end of its FORMAL section, which stays
+    as generated (ZipCPU's faxil_slave instance and its invariants are checked too)."""
+    t = text if text is not None else G.gen_verilog(spec)
+    i = t.index("`ifdef\tFORMAL")
+    j = t.rindex("`endif", i, t.rindex("endmodule"))
+    return t[:j] + harness(spec) + t[j:]
+
+
+def sby_text(spec, skid, lowpower, addr_w, depth, mode):
+    m = spec.module
+    files = [f"{m}.v", "faxil_slave_props.v", "faxil_slave.v", "skidbuffer.v"]
+    return "\n".join([
+        "[options]", f"mode {mode}", f"depth {depth}", "",
+        "[engines]", "smtbmc yices", "",
+        "[script]",
+        "read_verilog skidbuffer.v",
+        "read_verilog -formal faxil_slave_props.v",
+        "read_verilog -formal faxil_slave.v",
+        f"read_verilog -formal -DAXIL_V5 {m}.v",
+        f"chparam -set OPT_SKIDBUFFER {skid} -set OPT_LOWPOWER {lowpower} "
+        f"-set C_AXI_ADDR_WIDTH {addr_w} {m}",
+        f"prep -top {m}", "",
+        "[files]"] + [f for f in files] + [""])
+
+
+def check(spec: ModuleSpec, skid=0, lowpower=0, extra_aw=0, depth=DEPTH, mode="prove",
+          text=None, timeout=900, keep=None):
+    """Run V5 for one register map and parameter set. text: generated Verilog to use instead of
+    gen_verilog's (mutation tests). Returns dict(ok, status, seconds, log)."""
+    d = tempfile.mkdtemp(prefix="axilgen_v5_")
+    try:
+        with open(os.path.join(d, spec.module + ".v"), "w") as fh:
+            fh.write(instrumented(spec, text))
+        shutil.copy(PROPS, d)
+        shutil.copy(WB2AXIP_SLAVE, d)
+        shutil.copy(SKID, d)
+        with open(os.path.join(d, "v5.sby"), "w") as fh:
+            fh.write(sby_text(spec, skid, lowpower, spec.min_addr_width + extra_aw, depth, mode))
+        t = time.time()
+        try:
+            p = subprocess.run(["sby", "-f", "v5.sby"], cwd=d, capture_output=True, text=True,
+                               timeout=timeout)
+            log = p.stdout + p.stderr
+        except subprocess.TimeoutExpired as e:
+            log = (e.stdout or b"").decode() if isinstance(e.stdout, bytes) else (e.stdout or "")
+            log += "\nTIMEOUT"
+        status = "PASS" if re.search(r"DONE \(PASS", log) else \
+            "FAIL" if re.search(r"DONE \(FAIL", log) else "ERROR"
+        return {"ok": status == "PASS", "status": status, "seconds": time.time() - t, "log": log}
+    finally:
+        if keep:
+            shutil.rmtree(keep, ignore_errors=True)
+            shutil.copytree(d, keep)
+        shutil.rmtree(d, ignore_errors=True)
+
+
+def label(skid, lowpower, extra_aw):
+    return f"OPT_SKIDBUFFER={skid} OPT_LOWPOWER={lowpower} +{extra_aw} address bits"
+
+
+def main(argv):
+    names = argv or list(SPECS)
+    bad = 0
+    for name in names:
+        for skid, lp, ex in MATRIX:
+            r = check(SPECS[name], skid, lp, ex)
+            print(f"{name} {label(skid, lp, ex)}: {r['status']} ({r['seconds']:.0f} s)", flush=True)
+            if not r["ok"]:
+                bad += 1
+                print("\n".join(l for l in r["log"].splitlines() if "Assert" in l or "assert" in l
+                                or "ERROR" in l or "failed" in l)[-3000:])
+    return 1 if bad else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

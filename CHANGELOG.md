@@ -18,6 +18,19 @@ Geliştirme aşamaları: **early-alpha → alpha → beta → release**. AXIL St
 
 
 
+## (sürüm değişmedi) — axilgen register slave'leri için V5 formal AXI kanıtı
+
+- `scripts/axilgen_v5.py`: `axilgen`'in ürettiği AXI4-Lite slave, her register haritası ve parametre seti
+  için SymbiYosys ile k-indüksiyonla kanıtlanır: AXI protokolü (projenin kendi `faxil_slave_props.v`'si ve
+  easyaxil'in bağladığı ZipCPU `faxil_slave`), bus'taki her işlemin slave içinde aynı adres/veri/strobe
+  ile yapıldığı ve her alan türünün (RW, RO, RO sync, PULSE, W1C, irq, CONST, okuma/yazma strobe'ları,
+  kullanılmayan adresler, adres aynalaması) spec'ten yazılmış referans modele eşitliği. 4 harita × 4
+  parametre seti = 16 / 16 kanıtlandı.
+- `tests/test_axilgen_v5.py`: 16 kanıt + 11 mutasyon (AXV-26); her hata kanıtı düşürür. Mutasyon testi
+  harness'ın kendisindeki bir öncelik hatasını (`o_irq == a | b`) yakaladı, düzeltildi.
+- `verif/axil/`: `faxil_slave_props.v` ve ZipCPU wb2axip `faxil_slave.v` / `faxil_master.v` (Apache 2.0,
+  değiştirilmeden, commit `2e8d3bc`).
+
 ## (sürüm değişmedi) — Yol haritası: IP'lerin bus tarafı Studio tarafından üretilir (D9)
 
 - `docs/ROADMAP_VHDL.md`: sahip kararı D9 ve ilke 8. IP'ler sade register portlu bir *çekirdek* olarak
