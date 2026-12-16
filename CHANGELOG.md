@@ -18,6 +18,23 @@ Geliştirme aşamaları: **early-alpha → alpha → beta → release**. AXIL St
 
 
 
+## early-alpha 0.1.111 — interconnect VHDL reset dönüşümü (yol haritası 3.1)
+
+- `addrdecode.vhd` ve `axilxbar.vhd` `docs/RESET_STANDARD.md`'ye göre elle dönüştürüldü: asenkron
+  aktif-düşük reset (`addrdecode`'da `rst_n`, `axilxbar`'da `S_AXI_ARESETN` doğrudan; alt bloklara ters
+  çevrilmiş reset yok), kontrol register'ları asenkron reset alır, veri yolu yalnızca `OPT_LOWPOWER` iken
+  sıfırlanır, `:=` başlangıç değeri yok. 1:1 çeviriler `hdl/vhdl/interconnect/ref/` altında V3 referansı
+  olarak kaldı (dışa aktarılmaz); V1 / V2 artık `ref/` dosyalarını kanıtlıyor.
+- `hdl/vhdl/interconnect/xbar_reset_v3.py`, `tests/test_interconnect_reset.py`: V3 `addrdecode`'da 8 / 8
+  parametre setinde tam indüksiyonla kanıtlandı; `axilxbar`'da indüksiyon kapanmadığı için resetten
+  sınırlı kanıt: 9 / 9 set geçti (10 / 8 / 7 / 6 clock, `defaults` 5 clock, `AXIL_LONG_PROOFS=1`).
+  Unutulan reset mutasyonu (`S_AXI_BVALID`) yakalanıyor. Kaynak denetimi: LUT / FF / RAM ve LUT + CARRY
+  için 1,5x + 4 patlama koruması; FF sayıları eşit.
+- `scripts/hdlproof.py`: V3 `qualify` çok bitlik valid vektörlerini şerit şerit karşılaştırıyor (veri
+  genişliği / valid genişliği bit, valid biti 1 iken); `tests/test_hdlproof.py`'ye üç test eklendi.
+- `tests/test_vhdl_rules.py`: `ref/addrdecode.vhd` `PENDING_CONVERSION`, `ref/axilxbar.vhd` `DEP_OVERRIDE`
+  listesinde. UART'ın `reset_v3.py`'siyle ad çakışmasın diye interconnect betiğinin adı `xbar_reset_v3.py`.
+
 ## early-alpha 0.1.110 — axilxbar VHDL-93 çevirisi (yol haritası 3.1)
 
 - `hdl/vhdl/interconnect/axilxbar.vhd`: `hdl/v2005/interconnect/axilxbar.v` dosyasının 1:1 VHDL-93 çevirisi (`addrdecode.vhd` ve 1:1 `ips/uart/vhdl/ref/skidbuffer.vhd` ile, senkron reset ve başlangıç davranışını korur, `FORMAL` bölümü çevrilmedi). VHDL-93 kısıtı nedeniyle `SLAVE_ADDR` ve `SLAVE_MASK` 2048 bitlik sabit genişlikte generic olarak tutuldu; türetilen parametreler (`LGLINGER`, `LGNM`, `LGNS`, `NMFULL`, `NSFULL`) fonksiyonlarla sabit olarak hesaplanır.

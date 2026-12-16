@@ -1,11 +1,14 @@
 #!/usr/bin/env python3
-"""Prove that the VHDL-93 translation of axilxbar behaves exactly like the Verilog original.
+"""Prove that the 1:1 VHDL-93 translation of axilxbar behaves exactly like the Verilog original.
 
     python3 hdl/vhdl/interconnect/equiv_axilxbar.py
     python3 hdl/vhdl/interconnect/equiv_axilxbar.py --sweep hdl/vhdl/interconnect/sweep_axilxbar.log [--resume] [--jobs N]
 
-Thin wrapper over `scripts/hdlproof.py` (V1 equivalence). Needs Yosys with the
-GHDL plugin (`yosys -m ghdl`). Exit code 0 = every proof passed.
+Thin wrapper over `scripts/hdlproof.py` (V1 equivalence + V2 sweep). V1 / V2 prove the 1:1
+translations in `ref/` (with `ips/uart/vhdl/ref/skidbuffer.vhd`, synchronous reset, initial
+values as in the Verilog); the reset-refactored files next to this script are proven equal to
+`ref/` after reset by V3 (`tests/test_interconnect_reset.py`).
+Needs Yosys with the GHDL plugin (`yosys -m ghdl`). Exit code 0 = every proof passed.
 """
 import argparse
 import hashlib
@@ -44,6 +47,7 @@ def skidbuffer_vhdl():
     return os.path.join(ROOT, "ips", "uart", "vhdl", "skidbuffer.vhd")
 
 
+REF = os.path.join(HERE, "ref")
 VERILOG = [
     os.path.join(ROOT, "hdl", "v2005", "common", "skidbuffer.v"),
     os.path.join(ROOT, "hdl", "v2005", "interconnect", "addrdecode.v"),
@@ -51,8 +55,8 @@ VERILOG = [
 ]
 VHDL = [
     skidbuffer_vhdl(),
-    os.path.join(HERE, "addrdecode.vhd"),
-    os.path.join(HERE, "axilxbar.vhd"),
+    os.path.join(REF, "addrdecode.vhd"),
+    os.path.join(REF, "axilxbar.vhd"),
 ]
 
 

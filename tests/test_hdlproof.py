@@ -181,3 +181,96 @@ def test_cli_v3_pass_and_fail():
         "--clk", "clk", "--reset", "rst_n", "--reset-active", "0",
     ])
     assert rc_fail == 1
+
+
+_LANES_GOLD = """library ieee;
+use ieee.std_logic_1164.all;
+entity lanes is
+    port (clk : in std_logic; rst_n : in std_logic;
+          i_v : in std_logic_vector(1 downto 0); i_d : in std_logic_vector(7 downto 0);
+          o_v : out std_logic_vector(1 downto 0); o_d : out std_logic_vector(7 downto 0));
+end entity lanes;
+architecture rtl of lanes is
+    signal v : std_logic_vector(1 downto 0) := "00";
+    signal d : std_logic_vector(7 downto 0) := x"00";
+begin
+    process (clk)
+    begin
+        if rising_edge(clk) then
+            if rst_n = '0' then
+                v <= "00";
+                d <= x"00";
+            else
+                v <= i_v;
+                d <= i_d;
+            end if;
+        end if;
+    end process;
+    o_v <= v;
+    o_d <= d;
+end architecture rtl;
+"""
+
+_LANES_GATE = """library ieee;
+use ieee.std_logic_1164.all;
+entity lanes is
+    port (clk : in std_logic; rst_n : in std_logic;
+          i_v : in std_logic_vector(1 downto 0); i_d : in std_logic_vector(7 downto 0);
+          o_v : out std_logic_vector(1 downto 0); o_d : out std_logic_vector(7 downto 0));
+end entity lanes;
+architecture rtl of lanes is
+    signal v : std_logic_vector(1 downto 0);
+    signal d : std_logic_vector(7 downto 0);
+begin
+    process (clk, rst_n)
+    begin
+        if rst_n = '0' then
+            v <= "00";
+        elsif rising_edge(clk) then
+            v <= i_v;
+        end if;
+    end process;
+    process (clk)
+    begin
+        if rising_edge(clk) then
+            if i_v(0) = '1' then
+                d(3 downto 0) <= i_d(3 downto 0);
+            end if;
+            LANE1
+        end if;
+    end process;
+    o_v <= v;
+    o_d <= d;
+end architecture rtl;
+"""
+
+
+@needs_plugin
+@pytest.mark.parametrize("lane1, ok", [
+    ("if i_v(1) = '1' then d(7 downto 4) <= i_d(7 downto 4); end if;", True),
+    # lane 1 loads only with lane 0's valid: stale data while o_v(1) = '1' must be caught
+    ("if i_v(0) = '1' then d(7 downto 4) <= i_d(7 downto 4); end if;", False),
+])
+def test_v3_qualify_per_lane(tmp_path, lane1, ok):
+    """A data output qualified by a valid vector: lane k (data width / valid width bits) is compared
+    while valid bit k is 1; unreset data held while its valid is low is accepted, wrong data in a valid
+    lane is not."""
+    gold, gate = tmp_path / "gold.vhd", tmp_path / "gate.vhd"
+    gold.write_text(_LANES_GOLD, encoding="utf-8")
+    gate.write_text(_LANES_GATE.replace("LANE1", lane1), encoding="utf-8")
+    r = hdlproof.check_v3("lanes", [str(gold)], [str(gate)], clk="clk", reset="rst_n", reset_active=0,
+                          qualify={"o_d": "o_v"})
+    assert r["ok"] == ok, r["log"][-3000:]
+    if not ok:
+        assert r["unproven"] == 1
+
+
+@needs_plugin
+def test_v3_unqualified_vector_data_is_strict(tmp_path):
+    """Without qualify, data held while its valid is low differs from the gold's: V3 fails."""
+    gold, gate = tmp_path / "gold.vhd", tmp_path / "gate.vhd"
+    gold.write_text(_LANES_GOLD, encoding="utf-8")
+    gate.write_text(_LANES_GATE.replace("LANE1", "if i_v(1) = '1' then d(7 downto 4) <= i_d(7 downto 4); end if;"),
+                    encoding="utf-8")
+    r = hdlproof.check_v3("lanes", [str(gold)], [str(gate)], clk="clk", reset="rst_n", reset_active=0)
+    assert not r["ok"] and r["unproven"] == 1, r["log"][-2000:]

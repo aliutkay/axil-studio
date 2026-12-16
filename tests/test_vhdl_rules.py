@@ -29,13 +29,14 @@ EXTRA_FILES = (ROOT / "docs" / "reset_templates" / "reset_bridge.vhd",)
 # and are not exported.
 _UART_REF_REASON = "1:1 UART VHDL (V3 gold, not exported) keeps synchronous reset and initial values"
 _GPIO_REASON = "1:1 GPIO VHDL uses synchronous reset and signal initial values until step 2.2"
-_INTERCONNECT_REASON = "1:1 interconnect VHDL uses synchronous reset and signal initial values until its reset step"
+_INTERCONNECT_REF_REASON = "1:1 interconnect VHDL (V3 gold, not exported) keeps synchronous reset and initial values"
+# Note: hdl/vhdl/interconnect/ref/axilxbar.vhd has no signal initial values or async reset branches,
+# so it already passes the static rules (listing it here would XPASS).
 PENDING_CONVERSION = {
     **{f"ips/uart/vhdl/ref/{n}.vhd": _UART_REF_REASON
        for n in ("axiluart_phy", "axiluart_v2", "rxuart", "skidbuffer", "txuart_v2", "uart_phy_adapter", "ufifo")},
     "ips/axilgpio/vhdl/axilgpio.vhd": _GPIO_REASON,
-    "hdl/vhdl/interconnect/addrdecode.vhd": _INTERCONNECT_REASON,
-    "hdl/vhdl/interconnect/axilxbar.vhd": _INTERCONNECT_REASON,
+    "hdl/vhdl/interconnect/ref/addrdecode.vhd": _INTERCONNECT_REF_REASON,
 }
 
 
@@ -570,8 +571,8 @@ _WORK_INST_RE = re.compile(r"\bentity\s+work\.([A-Za-z]\w*)\b", re.IGNORECASE)
 DEP_OVERRIDE = {
     # the 1:1 GPIO uses the 1:1 skid buffer until its reset step (roadmap 2.2)
     ("ips/axilgpio/vhdl/axilgpio.vhd", "skidbuffer"): "ips/uart/vhdl/ref/skidbuffer.vhd",
-    # the 1:1 axilxbar uses the 1:1 skid buffer until its reset step (roadmap 3.1)
-    ("hdl/vhdl/interconnect/axilxbar.vhd", "skidbuffer"): "ips/uart/vhdl/ref/skidbuffer.vhd",
+    # the 1:1 ref/axilxbar uses the 1:1 skid buffer
+    ("hdl/vhdl/interconnect/ref/axilxbar.vhd", "skidbuffer"): "ips/uart/vhdl/ref/skidbuffer.vhd",
 }
 
 

@@ -1,13 +1,19 @@
 --------------------------------------------------------------------------------
 -- Entity      : addrdecode
 -- Standard    : VHDL-93
--- Translated  : from hdl/v2005/interconnect/addrdecode.v (same behaviour cycle
---               by cycle, proven equivalent with Yosys + GHDL, see
---               tests/test_addrdecode_vhdl.py).
---               1:1 translation (roadmap step 3.1): synchronous reset and
---               initial values are kept on purpose; the reset refactor is a
---               later step.
+-- Translated  : from hdl/v2005/interconnect/addrdecode.v. The 1:1 translation
+--               (proven equal to the Verilog, tests/test_addrdecode_vhdl.py)
+--               is ref/addrdecode.vhd.
 --               The formal section of the Verilog original is not translated.
+-- Reset       : docs/RESET_STANDARD.md (roadmap step 3.1), proven equal to ref/
+--               after reset (V3, hdl/vhdl/interconnect/reset_v3.py). rst_n
+--               replaces the synchronous i_reset of the original: it resets
+--               r_valid and r_decode asynchronously (RST-09, RST-21). r_addr
+--               and r_data are datapath and are not reset when OPT_LOWPOWER is
+--               false (RST-11, RST-12); with OPT_LOWPOWER they reset
+--               asynchronously to zero (two generate branches, since the reset
+--               branch may not test a generic, RST-13). No initial values
+--               (RST-07).
 --
 -- Original    : addrdecode.v of WB2AXIPSP (bus bridges and other odds and ends)
 -- Purpose     : Supports bus crossbars by answering the question, which slave
@@ -76,7 +82,7 @@ entity addrdecode is
     );
     port (
         i_clk    : in  std_logic;
-        i_reset  : in  std_logic;
+        rst_n    : in  std_logic;    -- asynchronous reset, active low
         --
         i_valid  : in  std_logic;
         o_stall  : out std_logic;
@@ -192,49 +198,63 @@ begin
     -- o_valid, o_addr, o_data, o_decode, o_stall
     ----------------------------------------------------------------------------
     gen_reg_outputs : if OPT_REGISTERED generate
-        signal r_valid  : std_logic := '0';
+        signal r_valid  : std_logic;
         signal r_stall  : std_logic;
-        signal r_addr   : std_logic_vector(AW-1 downto 0) := (others => '0');
-        signal r_data   : std_logic_vector(DW-1 downto 0) := (others => '0');
-        signal r_decode : std_logic_vector(NS downto 0)   := (others => '0');
+        signal r_addr   : std_logic_vector(AW-1 downto 0);
+        signal r_data   : std_logic_vector(DW-1 downto 0);
+        signal r_decode : std_logic_vector(NS downto 0);
     begin
-        -- o_valid
-        process (i_clk)
+        -- o_valid (control path, RST-09, RST-21)
+        reg_valid : process (i_clk, rst_n)
         begin
-            if rising_edge(i_clk) then
-                if i_reset = '1' then
-                    r_valid <= '0';
-                elsif r_stall = '0' then
+            if rst_n = '0' then
+                r_valid <= '0';
+            elsif rising_edge(i_clk) then
+                if r_stall = '0' then
                     r_valid <= i_valid;
                 end if;
             end if;
         end process;
 
-        -- o_addr, o_data
-        process (i_clk)
-        begin
-            if rising_edge(i_clk) then
-                if (i_reset = '1') and OPT_LOWPOWER then
+        -- OPT_LOWPOWER: o_addr and o_data are zero while o_valid is low, including reset
+        gen_addr_data_lowpower : if OPT_LOWPOWER generate
+            reg_addr_data : process (i_clk, rst_n)
+            begin
+                if rst_n = '0' then
                     r_addr <= (others => '0');
                     r_data <= (others => '0');
-                elsif ((r_valid = '0') or (i_stall = '0'))
-                      and ((i_valid = '1') or (not OPT_LOWPOWER)) then
-                    r_addr <= i_addr;
-                    r_data <= i_data;
-                elsif OPT_LOWPOWER and (i_stall = '0') then
-                    r_addr <= (others => '0');
-                    r_data <= (others => '0');
+                elsif rising_edge(i_clk) then
+                    if ((r_valid = '0') or (i_stall = '0')) and (i_valid = '1') then
+                        r_addr <= i_addr;
+                        r_data <= i_data;
+                    elsif i_stall = '0' then
+                        r_addr <= (others => '0');
+                        r_data <= (others => '0');
+                    end if;
                 end if;
-            end if;
-        end process;
+            end process;
+        end generate;
 
-        -- o_decode
-        process (i_clk)
+        -- Pure datapath when not OPT_LOWPOWER: valid with o_valid, not reset (RST-11, RST-12)
+        gen_addr_data_plain : if not OPT_LOWPOWER generate
+            reg_addr_data : process (i_clk)
+            begin
+                if rising_edge(i_clk) then
+                    if (r_valid = '0') or (i_stall = '0') then
+                        r_addr <= i_addr;
+                        r_data <= i_data;
+                    end if;
+                end if;
+            end process;
+        end generate;
+
+        -- o_decode (control path, RST-09)
+        reg_decode : process (i_clk, rst_n)
         begin
-            if rising_edge(i_clk) then
-                if i_reset = '1' then
-                    r_decode <= (others => '0');
-                elsif ((r_valid = '0') or (i_stall = '0'))
+            if rst_n = '0' then
+                r_decode <= (others => '0');
+            elsif rising_edge(i_clk) then
+                if ((r_valid = '0') or (i_stall = '0'))
                       and ((i_valid = '1') or (not OPT_LOWPOWER)) then
                     r_decode <= request;
                 elsif OPT_LOWPOWER and (i_stall = '0') then

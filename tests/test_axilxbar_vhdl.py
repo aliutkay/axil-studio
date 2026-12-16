@@ -59,12 +59,20 @@ def test_vhdl_is_equivalent_to_verilog(i):
 
 
 @pytest.mark.skipif(not shutil.which("ghdl"), reason="ghdl not installed")
-def test_source_is_strict_vhdl93(tmp_path):
-    files = [
-        equiv.skidbuffer_vhdl(),
-        os.path.join(VHDL, "addrdecode.vhd"),
-        os.path.join(VHDL, "axilxbar.vhd"),
-    ]
+@pytest.mark.parametrize("folder", ["", "ref"], ids=["reset_refactored", "ref_1to1"])
+def test_source_is_strict_vhdl93(tmp_path, folder):
+    if folder == "ref":
+        files = [
+            equiv.skidbuffer_vhdl(),
+            os.path.join(VHDL, "ref", "addrdecode.vhd"),
+            os.path.join(VHDL, "ref", "axilxbar.vhd"),
+        ]
+    else:
+        files = [
+            os.path.join(ROOT, "ips", "uart", "vhdl", "skidbuffer.vhd"),
+            os.path.join(VHDL, "addrdecode.vhd"),
+            os.path.join(VHDL, "axilxbar.vhd"),
+        ]
     names = []
     for f in files:
         name = os.path.basename(f)
@@ -106,7 +114,7 @@ def test_source_is_strict_vhdl93(tmp_path):
 @needs_plugin
 def test_array_alias_still_catches_a_wrong_design(tmp_path):
     """Per-element array aliasing in hdlproof must never hide a real difference."""
-    src = open(os.path.join(VHDL, "axilxbar.vhd"), encoding="utf-8").read()
+    src = open(equiv.VHDL[2], encoding="utf-8").read()
     good = "swgrant(N) <= '1';"
     bad = "swgrant(N) <= '0';"
     assert src.count(good) == 1

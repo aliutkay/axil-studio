@@ -1,13 +1,26 @@
 --------------------------------------------------------------------------------
 -- Entity      : axilxbar
 -- Standard    : VHDL-93
--- Translated  : from hdl/v2005/interconnect/axilxbar.v (same behaviour cycle
---               by cycle, proven equivalent with Yosys + GHDL, see
---               tests/test_axilxbar_vhdl.py).
---               1:1 translation (roadmap step 3.1): synchronous reset and
---               initial values are kept on purpose; the reset refactor is a
---               later step.
+-- Translated  : from hdl/v2005/interconnect/axilxbar.v. The 1:1 translation
+--               (proven equal to the Verilog, tests/test_axilxbar_vhdl.py) is
+--               ref/axilxbar.vhd.
 --               The formal section of the Verilog original is not translated.
+-- Reset       : docs/RESET_STANDARD.md (roadmap step 3.1), checked equal to
+--               ref/ after reset (hdl/vhdl/interconnect/reset_v3.py).
+--               S_AXI_ARESETN comes from a reset bridge (RST-01) and is the
+--               asynchronous active-low reset of all control-path registers
+--               (grants, linger counters, index pointers, valid/ready flags,
+--               pending counters) and the rst_n of skidbuffer and addrdecode
+--               (RST-04, RST-09, RST-21). Internal skid payload buffers
+--               (r_bresp, r_rresp, r_rdata) are datapath and are not reset
+--               (RST-11, RST-12). Output payload registers (axi_awaddr/prot,
+--               axi_wdata/strb, axi_araddr/prot, axi_bresp, axi_rresp/rdata)
+--               reset asynchronously to zero under OPT_LOWPOWER and are
+--               clock-only unreset datapath when OPT_LOWPOWER is false
+--               (two generate branches, since the reset branch may not test a
+--               generic, RST-13). Dynamic conditions such as grant loss stay
+--               synchronous inside the clocked branch (RST-13, RST-14). No
+--               initial values (RST-07).
 --
 -- Original    : axilxbar.v of WB2AXIPSP (bus bridges and other odds and ends)
 -- Purpose     : Create a full crossbar between NM AXI-lite sources (masters),
@@ -281,8 +294,6 @@ architecture rtl of axilxbar is
     type data_arr_nsfull is array (0 to NSFULL-1) of std_logic_vector(DW-1 downto 0);
     type burst_arr_nm is array (0 to NM-1) of std_logic_vector(LGMAXBURST-1 downto 0);
 
-    signal i_reset : std_logic;
-
     -- Internal mirrors of out ports (VHDL-93 cannot read out ports)
     signal i_s_axi_bvalid : std_logic_vector(NM-1 downto 0);
     signal i_s_axi_rvalid : std_logic_vector(NM-1 downto 0);
@@ -379,8 +390,6 @@ architecture rtl of axilxbar is
 
 begin
 
-    i_reset <= not S_AXI_ARESETN;
-
     S_AXI_BVALID  <= i_s_axi_bvalid;
     S_AXI_RVALID  <= i_s_axi_rvalid;
     M_AXI_AWVALID <= i_m_axi_awvalid;
@@ -465,7 +474,7 @@ begin
             )
             port map (
                 i_clk   => S_AXI_ACLK,
-                i_reset => i_reset,
+                rst_n   => S_AXI_ARESETN,
                 i_valid => S_AXI_AWVALID(N),
                 o_ready => S_AXI_AWREADY(N),
                 i_data  => awskid_idata,
@@ -487,7 +496,7 @@ begin
             )
             port map (
                 i_clk    => S_AXI_ACLK,
-                i_reset  => i_reset,
+                rst_n    => S_AXI_ARESETN,
                 i_valid  => skd_awvalid(N),
                 o_stall  => skd_awstall(N),
                 i_addr   => skd_awaddr(N),
@@ -511,7 +520,7 @@ begin
             )
             port map (
                 i_clk   => S_AXI_ACLK,
-                i_reset => i_reset,
+                rst_n   => S_AXI_ARESETN,
                 i_valid => S_AXI_WVALID(N),
                 o_ready => S_AXI_WREADY(N),
                 i_data  => wskid_idata,
@@ -613,7 +622,7 @@ begin
             )
             port map (
                 i_clk   => S_AXI_ACLK,
-                i_reset => i_reset,
+                rst_n   => S_AXI_ARESETN,
                 i_valid => S_AXI_ARVALID(N),
                 o_ready => S_AXI_ARREADY(N),
                 i_data  => arskid_idata,
@@ -635,7 +644,7 @@ begin
             )
             port map (
                 i_clk    => S_AXI_ACLK,
-                i_reset  => i_reset,
+                rst_n    => S_AXI_ARESETN,
                 i_valid  => skd_arvalid(N),
                 o_stall  => skd_arstall(N),
                 i_addr   => skd_araddr(N),
@@ -834,10 +843,13 @@ begin
             signal linger_counter : unsigned(LGLINGER-1 downto 0);
             signal r_linger       : std_logic;
         begin
-            process (S_AXI_ACLK)
+            process (S_AXI_ACLK, S_AXI_ARESETN)
             begin
-                if rising_edge(S_AXI_ACLK) then
-                    if S_AXI_ARESETN = '0' or wgrant(N)(NS) = '1' then
+                if S_AXI_ARESETN = '0' then
+                    r_linger       <= '0';
+                    linger_counter <= (others => '0');
+                elsif rising_edge(S_AXI_ACLK) then
+                    if wgrant(N)(NS) = '1' then
                         r_linger       <= '0';
                         linger_counter <= (others => '0');
                     elsif swempty(N) = '0' or i_s_axi_bvalid(N) = '1' then
@@ -879,13 +891,13 @@ begin
         end process;
 
         -- wgrant, swgrant
-        process (S_AXI_ACLK)
+        process (S_AXI_ACLK, S_AXI_ARESETN)
         begin
-            if rising_edge(S_AXI_ACLK) then
-                if S_AXI_ARESETN = '0' then
-                    wgrant(N)  <= (others => '0');
-                    swgrant(N) <= '0';
-                elsif stay_on_channel = '0' then
+            if S_AXI_ARESETN = '0' then
+                wgrant(N)  <= (others => '0');
+                swgrant(N) <= '0';
+            elsif rising_edge(S_AXI_ACLK) then
+                if stay_on_channel = '0' then
                     if requested_channel_is_available = '1' then
                         -- Switching channels
                         swgrant(N) <= '1';
@@ -913,10 +925,12 @@ begin
             requested_index <= v_idx;
         end process;
 
-        -- swindex
-        process (S_AXI_ACLK)
+        -- swindex (control-path mux select, reset asynchronously, RST-09)
+        process (S_AXI_ACLK, S_AXI_ARESETN)
         begin
-            if rising_edge(S_AXI_ACLK) then
+            if S_AXI_ARESETN = '0' then
+                r_swindex <= (others => '0');
+            elsif rising_edge(S_AXI_ACLK) then
                 if stay_on_channel = '0' and requested_channel_is_available = '1' then
                     r_swindex <= requested_index;
                 end if;
@@ -979,10 +993,13 @@ begin
             signal linger_counter : unsigned(LGLINGER-1 downto 0);
             signal r_linger       : std_logic;
         begin
-            process (S_AXI_ACLK)
+            process (S_AXI_ACLK, S_AXI_ARESETN)
             begin
-                if rising_edge(S_AXI_ACLK) then
-                    if S_AXI_ARESETN = '0' or rgrant(N)(NS) = '1' then
+                if S_AXI_ARESETN = '0' then
+                    r_linger       <= '0';
+                    linger_counter <= (others => '0');
+                elsif rising_edge(S_AXI_ACLK) then
+                    if rgrant(N)(NS) = '1' then
                         r_linger       <= '0';
                         linger_counter <= (others => '0');
                     elsif srempty(N) = '0' or i_s_axi_rvalid(N) = '1' then
@@ -1024,13 +1041,13 @@ begin
         end process;
 
         -- rgrant, srgrant
-        process (S_AXI_ACLK)
+        process (S_AXI_ACLK, S_AXI_ARESETN)
         begin
-            if rising_edge(S_AXI_ACLK) then
-                if S_AXI_ARESETN = '0' then
-                    rgrant(N)  <= (others => '0');
-                    srgrant(N) <= '0';
-                elsif stay_on_channel = '0' then
+            if S_AXI_ARESETN = '0' then
+                rgrant(N)  <= (others => '0');
+                srgrant(N) <= '0';
+            elsif rising_edge(S_AXI_ACLK) then
+                if stay_on_channel = '0' then
                     if requested_channel_is_available = '1' then
                         -- Switching channels
                         srgrant(N) <= '1';
@@ -1058,10 +1075,12 @@ begin
             requested_index <= v_idx;
         end process;
 
-        -- srindex
-        process (S_AXI_ACLK)
+        -- srindex (control-path mux select, reset asynchronously, RST-09)
+        process (S_AXI_ACLK, S_AXI_ARESETN)
         begin
-            if rising_edge(S_AXI_ACLK) then
+            if S_AXI_ARESETN = '0' then
+                r_srindex <= (others => '0');
+            elsif rising_edge(S_AXI_ACLK) then
                 if stay_on_channel = '0' and requested_channel_is_available = '1' then
                     r_srindex <= requested_index;
                 end if;
@@ -1103,9 +1122,12 @@ begin
                 reswindex <= v_idx;
             end process;
 
-            process (S_AXI_ACLK)
+            -- mwindex (control-path mux select, reset asynchronously, RST-09)
+            process (S_AXI_ACLK, S_AXI_ARESETN)
             begin
-                if rising_edge(S_AXI_ACLK) then
+                if S_AXI_ARESETN = '0' then
+                    r_mwindex <= (others => '0');
+                elsif rising_edge(S_AXI_ACLK) then
                     if mwgrant(M) = '0' then
                         r_mwindex <= reswindex;
                     end if;
@@ -1150,9 +1172,12 @@ begin
                 resrindex <= v_idx;
             end process;
 
-            process (S_AXI_ACLK)
+            -- mrindex (control-path mux select, reset asynchronously, RST-09)
+            process (S_AXI_ACLK, S_AXI_ARESETN)
             begin
-                if rising_edge(S_AXI_ACLK) then
+                if S_AXI_ARESETN = '0' then
+                    r_mrindex <= (others => '0');
+                elsif rising_edge(S_AXI_ACLK) then
                     if mrgrant(M) = '0' then
                         r_mrindex <= resrindex;
                     end if;
@@ -1191,13 +1216,15 @@ begin
         mbstall  <= s_bvalid_full(to_integer(unsigned(mwindex(M))))
                     and (not s_bready_full(to_integer(unsigned(mwindex(M)))));
 
-        -- axi_awvalid
-        process (S_AXI_ACLK)
+        -- axi_awvalid (control path, RST-09, RST-21)
+        process (S_AXI_ACLK, S_AXI_ARESETN)
             variable v_idx : natural;
         begin
-            if rising_edge(S_AXI_ACLK) then
+            if S_AXI_ARESETN = '0' then
+                axi_awvalid <= '0';
+            elsif rising_edge(S_AXI_ACLK) then
                 v_idx := to_integer(unsigned(mwindex(M)));
-                if S_AXI_ARESETN = '0' or mwgrant(M) = '0' then
+                if mwgrant(M) = '0' then
                     axi_awvalid <= '0';
                 elsif sawstall = '0' then
                     axi_awvalid <= w_awvalid(v_idx) and slave_awaccepts_full(v_idx);
@@ -1205,38 +1232,55 @@ begin
             end if;
         end process;
 
-        -- axi_awaddr, axi_awprot
-        process (S_AXI_ACLK)
-            variable v_idx : natural;
-        begin
-            if rising_edge(S_AXI_ACLK) then
-                v_idx := to_integer(unsigned(mwindex(M)));
-                if OPT_LOWPOWER and S_AXI_ARESETN = '0' then
+        -- axi_awaddr, axi_awprot: reset under OPT_LOWPOWER, unreset datapath otherwise (RST-11, RST-12, RST-13)
+        gen_awdata_lowpower : if OPT_LOWPOWER generate
+            process (S_AXI_ACLK, S_AXI_ARESETN)
+                variable v_idx : natural;
+            begin
+                if S_AXI_ARESETN = '0' then
                     axi_awaddr <= (others => '0');
                     axi_awprot <= (others => '0');
-                elsif OPT_LOWPOWER and mwgrant(M) = '0' then
-                    axi_awaddr <= (others => '0');
-                    axi_awprot <= (others => '0');
-                elsif sawstall = '0' then
-                    if (not OPT_LOWPOWER)
-                       or (w_awvalid(v_idx) = '1' and slave_awaccepts_full(v_idx) = '1') then
-                        axi_awaddr <= m_awaddr(v_idx);
-                        axi_awprot <= m_awprot(v_idx);
-                    else
+                elsif rising_edge(S_AXI_ACLK) then
+                    v_idx := to_integer(unsigned(mwindex(M)));
+                    if mwgrant(M) = '0' then
                         axi_awaddr <= (others => '0');
                         axi_awprot <= (others => '0');
+                    elsif sawstall = '0' then
+                        if w_awvalid(v_idx) = '1' and slave_awaccepts_full(v_idx) = '1' then
+                            axi_awaddr <= m_awaddr(v_idx);
+                            axi_awprot <= m_awprot(v_idx);
+                        else
+                            axi_awaddr <= (others => '0');
+                            axi_awprot <= (others => '0');
+                        end if;
                     end if;
                 end if;
-            end if;
-        end process;
+            end process;
+        end generate;
 
-        -- axi_wvalid
-        process (S_AXI_ACLK)
+        gen_awdata_plain : if not OPT_LOWPOWER generate
+            process (S_AXI_ACLK)
+                variable v_idx : natural;
+            begin
+                if rising_edge(S_AXI_ACLK) then
+                    v_idx := to_integer(unsigned(mwindex(M)));
+                    if sawstall = '0' then
+                        axi_awaddr <= m_awaddr(v_idx);
+                        axi_awprot <= m_awprot(v_idx);
+                    end if;
+                end if;
+            end process;
+        end generate;
+
+        -- axi_wvalid (control path, RST-09, RST-21)
+        process (S_AXI_ACLK, S_AXI_ARESETN)
             variable v_idx : natural;
         begin
-            if rising_edge(S_AXI_ACLK) then
+            if S_AXI_ARESETN = '0' then
+                axi_wvalid <= '0';
+            elsif rising_edge(S_AXI_ACLK) then
                 v_idx := to_integer(unsigned(mwindex(M)));
-                if S_AXI_ARESETN = '0' or mwgrant(M) = '0' then
+                if mwgrant(M) = '0' then
                     axi_wvalid <= '0';
                 elsif swstall = '0' then
                     axi_wvalid <= w_wvalid(v_idx) and slave_waccepts_full(v_idx);
@@ -1244,36 +1288,53 @@ begin
             end if;
         end process;
 
-        -- axi_wdata, axi_wstrb
-        process (S_AXI_ACLK)
-            variable v_idx : natural;
-        begin
-            if rising_edge(S_AXI_ACLK) then
-                v_idx := to_integer(unsigned(mwindex(M)));
-                if OPT_LOWPOWER and S_AXI_ARESETN = '0' then
+        -- axi_wdata, axi_wstrb: reset under OPT_LOWPOWER, unreset datapath otherwise (RST-11, RST-12, RST-13)
+        gen_wdata_lowpower : if OPT_LOWPOWER generate
+            process (S_AXI_ACLK, S_AXI_ARESETN)
+                variable v_idx : natural;
+            begin
+                if S_AXI_ARESETN = '0' then
                     axi_wdata <= (others => '0');
                     axi_wstrb <= (others => '0');
-                elsif OPT_LOWPOWER and mwgrant(M) = '0' then
-                    axi_wdata <= (others => '0');
-                    axi_wstrb <= (others => '0');
-                elsif swstall = '0' then
-                    if (not OPT_LOWPOWER)
-                       or (w_wvalid(v_idx) = '1' and slave_waccepts_full(v_idx) = '1') then
-                        axi_wdata <= m_wdata(v_idx);
-                        axi_wstrb <= m_wstrb(v_idx);
-                    else
+                elsif rising_edge(S_AXI_ACLK) then
+                    v_idx := to_integer(unsigned(mwindex(M)));
+                    if mwgrant(M) = '0' then
                         axi_wdata <= (others => '0');
                         axi_wstrb <= (others => '0');
+                    elsif swstall = '0' then
+                        if w_wvalid(v_idx) = '1' and slave_waccepts_full(v_idx) = '1' then
+                            axi_wdata <= m_wdata(v_idx);
+                            axi_wstrb <= m_wstrb(v_idx);
+                        else
+                            axi_wdata <= (others => '0');
+                            axi_wstrb <= (others => '0');
+                        end if;
                     end if;
                 end if;
-            end if;
-        end process;
+            end process;
+        end generate;
 
-        -- axi_bready
-        process (S_AXI_ACLK)
+        gen_wdata_plain : if not OPT_LOWPOWER generate
+            process (S_AXI_ACLK)
+                variable v_idx : natural;
+            begin
+                if rising_edge(S_AXI_ACLK) then
+                    v_idx := to_integer(unsigned(mwindex(M)));
+                    if swstall = '0' then
+                        axi_wdata <= m_wdata(v_idx);
+                        axi_wstrb <= m_wstrb(v_idx);
+                    end if;
+                end if;
+            end process;
+        end generate;
+
+        -- axi_bready (control path, RST-09)
+        process (S_AXI_ACLK, S_AXI_ARESETN)
         begin
-            if rising_edge(S_AXI_ACLK) then
-                if S_AXI_ARESETN = '0' or mwgrant(M) = '0' then
+            if S_AXI_ARESETN = '0' then
+                axi_bready <= '1';
+            elsif rising_edge(S_AXI_ACLK) then
+                if mwgrant(M) = '0' then
                     axi_bready <= '1';
                 elsif mbstall = '0' then
                     axi_bready <= '1';
@@ -1311,13 +1372,15 @@ begin
         srstall <= s_rvalid_full(to_integer(unsigned(mrindex(M))))
                    and (not s_rready_full(to_integer(unsigned(mrindex(M)))));
 
-        -- axi_arvalid
-        process (S_AXI_ACLK)
+        -- axi_arvalid (control path, RST-09, RST-21)
+        process (S_AXI_ACLK, S_AXI_ARESETN)
             variable v_idx : natural;
         begin
-            if rising_edge(S_AXI_ACLK) then
+            if S_AXI_ARESETN = '0' then
+                axi_arvalid <= '0';
+            elsif rising_edge(S_AXI_ACLK) then
                 v_idx := to_integer(unsigned(mrindex(M)));
-                if S_AXI_ARESETN = '0' or mrgrant(M) = '0' then
+                if mrgrant(M) = '0' then
                     axi_arvalid <= '0';
                 elsif arstall = '0' then
                     axi_arvalid <= w_arvalid(v_idx) and slave_raccepts_full(v_idx);
@@ -1325,21 +1388,44 @@ begin
             end if;
         end process;
 
-        -- axi_araddr, axi_arprot
-        process (S_AXI_ACLK)
-            variable v_idx : natural;
-        begin
-            if rising_edge(S_AXI_ACLK) then
-                v_idx := to_integer(unsigned(mrindex(M)));
-                if OPT_LOWPOWER and S_AXI_ARESETN = '0' then
+        -- axi_araddr, axi_arprot: reset under OPT_LOWPOWER, unreset datapath otherwise (RST-11, RST-12, RST-13)
+        gen_ardata_lowpower : if OPT_LOWPOWER generate
+            process (S_AXI_ACLK, S_AXI_ARESETN)
+                variable v_idx : natural;
+            begin
+                if S_AXI_ARESETN = '0' then
                     axi_araddr <= (others => '0');
                     axi_arprot <= (others => '0');
-                elsif OPT_LOWPOWER and mrgrant(M) = '0' then
-                    axi_araddr <= (others => '0');
-                    axi_arprot <= (others => '0');
-                elsif arstall = '0' then
-                    if (not OPT_LOWPOWER)
-                       or (w_arvalid(v_idx) = '1' and slave_raccepts_full(v_idx) = '1') then
+                elsif rising_edge(S_AXI_ACLK) then
+                    v_idx := to_integer(unsigned(mrindex(M)));
+                    if mrgrant(M) = '0' then
+                        axi_araddr <= (others => '0');
+                        axi_arprot <= (others => '0');
+                    elsif arstall = '0' then
+                        if w_arvalid(v_idx) = '1' and slave_raccepts_full(v_idx) = '1' then
+                            if NM = 1 then
+                                axi_araddr <= w_araddr(0);
+                                axi_arprot <= w_arprot(0);
+                            else
+                                axi_araddr <= w_araddr(v_idx);
+                                axi_arprot <= w_arprot(v_idx);
+                            end if;
+                        else
+                            axi_araddr <= (others => '0');
+                            axi_arprot <= (others => '0');
+                        end if;
+                    end if;
+                end if;
+            end process;
+        end generate;
+
+        gen_ardata_plain : if not OPT_LOWPOWER generate
+            process (S_AXI_ACLK)
+                variable v_idx : natural;
+            begin
+                if rising_edge(S_AXI_ACLK) then
+                    v_idx := to_integer(unsigned(mrindex(M)));
+                    if arstall = '0' then
                         if NM = 1 then
                             axi_araddr <= w_araddr(0);
                             axi_arprot <= w_arprot(0);
@@ -1347,19 +1433,18 @@ begin
                             axi_araddr <= w_araddr(v_idx);
                             axi_arprot <= w_arprot(v_idx);
                         end if;
-                    else
-                        axi_araddr <= (others => '0');
-                        axi_arprot <= (others => '0');
                     end if;
                 end if;
-            end if;
-        end process;
+            end process;
+        end generate;
 
-        -- axi_rready
-        process (S_AXI_ACLK)
+        -- axi_rready (control path, RST-09)
+        process (S_AXI_ACLK, S_AXI_ARESETN)
         begin
-            if rising_edge(S_AXI_ACLK) then
-                if S_AXI_ARESETN = '0' or mrgrant(M) = '0' then
+            if S_AXI_ARESETN = '0' then
+                axi_rready <= '1';
+            elsif rising_edge(S_AXI_ACLK) then
+                if mrgrant(M) = '0' then
                     axi_rready <= '1';
                 elsif srstall = '0' then
                     axi_rready <= '1';
@@ -1398,13 +1483,13 @@ begin
         i_axi_bresp <= m_bresp(to_integer(unsigned(swindex(N))));
         mbstall     <= axi_bvalid and (not S_AXI_BREADY(N));
 
-        -- r_bvalid
-        process (S_AXI_ACLK)
+        -- r_bvalid (control path, RST-09)
+        process (S_AXI_ACLK, S_AXI_ARESETN)
         begin
-            if rising_edge(S_AXI_ACLK) then
-                if S_AXI_ARESETN = '0' then
-                    r_bvalid(N) <= '0';
-                elsif mbstall = '1' and r_bvalid(N) = '0' and wgrant(N)(NS) = '0' then
+            if S_AXI_ARESETN = '0' then
+                r_bvalid(N) <= '0';
+            elsif rising_edge(S_AXI_ACLK) then
+                if mbstall = '1' and r_bvalid(N) = '0' and wgrant(N)(NS) = '0' then
                     r_bvalid(N) <= swgrant(N) and i_axi_bvalid;
                 elsif mbstall = '0' then
                     r_bvalid(N) <= '0';
@@ -1412,13 +1497,11 @@ begin
             end if;
         end process;
 
-        -- r_bresp
+        -- r_bresp: internal skid datapath, read only when r_bvalid(N) is set (RST-11, RST-12)
         process (S_AXI_ACLK)
         begin
             if rising_edge(S_AXI_ACLK) then
-                if OPT_LOWPOWER and S_AXI_ARESETN = '0' then
-                    r_bresp(N) <= (others => '0');
-                elsif OPT_LOWPOWER and (swgrant(N) = '0' or S_AXI_BREADY(N) = '1') then
+                if OPT_LOWPOWER and (swgrant(N) = '0' or S_AXI_BREADY(N) = '1') then
                     r_bresp(N) <= (others => '0');
                 elsif r_bvalid(N) = '0' then
                     if (not OPT_LOWPOWER)
@@ -1431,41 +1514,62 @@ begin
             end if;
         end process;
 
-        -- axi_bvalid
-        process (S_AXI_ACLK)
+        -- axi_bvalid (control path, RST-09, RST-21)
+        s_bvalid_proc : process (S_AXI_ACLK, S_AXI_ARESETN)
         begin
-            if rising_edge(S_AXI_ACLK) then
-                if S_AXI_ARESETN = '0' then
-                    axi_bvalid <= '0';
-                elsif mbstall = '0' then
+            if S_AXI_ARESETN = '0' then
+                axi_bvalid <= '0';
+            elsif rising_edge(S_AXI_ACLK) then
+                if mbstall = '0' then
                     axi_bvalid <= swgrant(N) and (r_bvalid(N) or i_axi_bvalid);
                 end if;
             end if;
         end process;
 
-        -- axi_bresp
-        process (S_AXI_ACLK)
-        begin
-            if rising_edge(S_AXI_ACLK) then
-                if OPT_LOWPOWER and S_AXI_ARESETN = '0' then
+        -- axi_bresp: reset under OPT_LOWPOWER, unreset datapath otherwise (RST-11, RST-12, RST-13)
+        gen_bresp_lowpower : if OPT_LOWPOWER generate
+            process (S_AXI_ACLK, S_AXI_ARESETN)
+            begin
+                if S_AXI_ARESETN = '0' then
                     axi_bresp <= (others => '0');
-                elsif OPT_LOWPOWER and swgrant(N) = '0' then
-                    axi_bresp <= (others => '0');
-                elsif mbstall = '0' then
-                    if r_bvalid(N) = '1' then
-                        axi_bresp <= r_bresp(N);
-                    elsif (not OPT_LOWPOWER) or i_axi_bvalid = '1' then
-                        axi_bresp <= i_axi_bresp;
-                    else
+                elsif rising_edge(S_AXI_ACLK) then
+                    if swgrant(N) = '0' then
                         axi_bresp <= (others => '0');
-                    end if;
+                    elsif mbstall = '0' then
+                        if r_bvalid(N) = '1' then
+                            axi_bresp <= r_bresp(N);
+                        elsif i_axi_bvalid = '1' then
+                            axi_bresp <= i_axi_bresp;
+                        else
+                            axi_bresp <= (others => '0');
+                        end if;
 
-                    if wgrant(N)(NS) = '1' and ((not OPT_LOWPOWER) or i_axi_bvalid = '1') then
-                        axi_bresp <= INTERCONNECT_ERROR;
+                        if wgrant(N)(NS) = '1' and i_axi_bvalid = '1' then
+                            axi_bresp <= INTERCONNECT_ERROR;
+                        end if;
                     end if;
                 end if;
-            end if;
-        end process;
+            end process;
+        end generate;
+
+        gen_bresp_plain : if not OPT_LOWPOWER generate
+            process (S_AXI_ACLK)
+            begin
+                if rising_edge(S_AXI_ACLK) then
+                    if mbstall = '0' then
+                        if r_bvalid(N) = '1' then
+                            axi_bresp <= r_bresp(N);
+                        else
+                            axi_bresp <= i_axi_bresp;
+                        end if;
+
+                        if wgrant(N)(NS) = '1' then
+                            axi_bresp <= INTERCONNECT_ERROR;
+                        end if;
+                    end if;
+                end if;
+            end process;
+        end generate;
 
         i_s_axi_bvalid(N)            <= axi_bvalid;
         S_AXI_BRESP(N*2+1 downto N*2) <= axi_bresp;
@@ -1508,13 +1612,13 @@ begin
 
         srstall <= axi_rvalid and (not S_AXI_RREADY(N));
 
-        -- r_rvalid
-        process (S_AXI_ACLK)
+        -- r_rvalid (control path, RST-09)
+        process (S_AXI_ACLK, S_AXI_ARESETN)
         begin
-            if rising_edge(S_AXI_ACLK) then
-                if S_AXI_ARESETN = '0' then
-                    r_rvalid(N) <= '0';
-                elsif srstall = '1' and r_rvalid(N) = '0' then
+            if S_AXI_ARESETN = '0' then
+                r_rvalid(N) <= '0';
+            elsif rising_edge(S_AXI_ACLK) then
+                if srstall = '1' and r_rvalid(N) = '0' then
                     r_rvalid(N) <= srgrant(N) and (not rgrant(N)(NS)) and i_axi_rvalid;
                 elsif srstall = '0' then
                     r_rvalid(N) <= '0';
@@ -1522,16 +1626,13 @@ begin
             end if;
         end process;
 
-        -- r_rresp, r_rdata
+        -- r_rresp, r_rdata: internal skid datapath, read only when r_rvalid(N) is set (RST-11, RST-12)
         process (S_AXI_ACLK)
             variable v_idx : natural;
         begin
             if rising_edge(S_AXI_ACLK) then
                 v_idx := to_integer(unsigned(srindex(N)));
-                if OPT_LOWPOWER and S_AXI_ARESETN = '0' then
-                    r_rresp(N) <= (others => '0');
-                    r_rdata(N) <= (others => '0');
-                elsif OPT_LOWPOWER and (srgrant(N) = '0' or S_AXI_RREADY(N) = '1') then
+                if OPT_LOWPOWER and (srgrant(N) = '0' or S_AXI_RREADY(N) = '1') then
                     r_rresp(N) <= (others => '0');
                     r_rdata(N) <= (others => '0');
                 elsif r_rvalid(N) = '0' then
@@ -1552,53 +1653,83 @@ begin
             end if;
         end process;
 
-        -- axi_rvalid
-        process (S_AXI_ACLK)
+        -- axi_rvalid (control path, RST-09, RST-21)
+        process (S_AXI_ACLK, S_AXI_ARESETN)
         begin
-            if rising_edge(S_AXI_ACLK) then
-                if S_AXI_ARESETN = '0' then
-                    axi_rvalid <= '0';
-                elsif srstall = '0' then
+            if S_AXI_ARESETN = '0' then
+                axi_rvalid <= '0';
+            elsif rising_edge(S_AXI_ACLK) then
+                if srstall = '0' then
                     axi_rvalid <= srgrant(N) and (r_rvalid(N) or i_axi_rvalid);
                 end if;
             end if;
         end process;
 
-        -- axi_rresp, axi_rdata
-        process (S_AXI_ACLK)
-            variable v_idx : natural;
-        begin
-            if rising_edge(S_AXI_ACLK) then
-                v_idx := to_integer(unsigned(srindex(N)));
-                if OPT_LOWPOWER and S_AXI_ARESETN = '0' then
+        -- axi_rresp, axi_rdata: reset under OPT_LOWPOWER, unreset datapath otherwise (RST-11, RST-12, RST-13)
+        gen_rdata_lowpower : if OPT_LOWPOWER generate
+            process (S_AXI_ACLK, S_AXI_ARESETN)
+                variable v_idx : natural;
+            begin
+                if S_AXI_ARESETN = '0' then
                     axi_rresp <= (others => '0');
                     axi_rdata <= (others => '0');
-                elsif OPT_LOWPOWER and srgrant(N) = '0' then
-                    axi_rresp <= (others => '0');
-                    axi_rdata <= (others => '0');
-                elsif srstall = '0' then
-                    if r_rvalid(N) = '1' then
-                        axi_rresp <= r_rresp(N);
-                        axi_rdata <= r_rdata(N);
-                    elsif (not OPT_LOWPOWER) or i_axi_rvalid = '1' then
-                        if NS = 1 then
-                            axi_rresp <= m_rresp(0);
-                            axi_rdata <= m_rdata(0);
-                        else
-                            axi_rresp <= m_rresp(v_idx);
-                            axi_rdata <= m_rdata(v_idx);
-                        end if;
-
-                        if rgrant(N)(NS) = '1' then
-                            axi_rresp <= INTERCONNECT_ERROR;
-                        end if;
-                    else
+                elsif rising_edge(S_AXI_ACLK) then
+                    v_idx := to_integer(unsigned(srindex(N)));
+                    if srgrant(N) = '0' then
                         axi_rresp <= (others => '0');
                         axi_rdata <= (others => '0');
+                    elsif srstall = '0' then
+                        if r_rvalid(N) = '1' then
+                            axi_rresp <= r_rresp(N);
+                            axi_rdata <= r_rdata(N);
+                        elsif i_axi_rvalid = '1' then
+                            if NS = 1 then
+                                axi_rresp <= m_rresp(0);
+                                axi_rdata <= m_rdata(0);
+                            else
+                                axi_rresp <= m_rresp(v_idx);
+                                axi_rdata <= m_rdata(v_idx);
+                            end if;
+
+                            if rgrant(N)(NS) = '1' then
+                                axi_rresp <= INTERCONNECT_ERROR;
+                            end if;
+                        else
+                            axi_rresp <= (others => '0');
+                            axi_rdata <= (others => '0');
+                        end if;
                     end if;
                 end if;
-            end if;
-        end process;
+            end process;
+        end generate;
+
+        gen_rdata_plain : if not OPT_LOWPOWER generate
+            process (S_AXI_ACLK)
+                variable v_idx : natural;
+            begin
+                if rising_edge(S_AXI_ACLK) then
+                    v_idx := to_integer(unsigned(srindex(N)));
+                    if srstall = '0' then
+                        if r_rvalid(N) = '1' then
+                            axi_rresp <= r_rresp(N);
+                            axi_rdata <= r_rdata(N);
+                        else
+                            if NS = 1 then
+                                axi_rresp <= m_rresp(0);
+                                axi_rdata <= m_rdata(0);
+                            else
+                                axi_rresp <= m_rresp(v_idx);
+                                axi_rdata <= m_rdata(v_idx);
+                            end if;
+
+                            if rgrant(N)(NS) = '1' then
+                                axi_rresp <= INTERCONNECT_ERROR;
+                            end if;
+                        end if;
+                    end if;
+                end if;
+            end process;
+        end generate;
 
         i_s_axi_rvalid(N)                   <= axi_rvalid;
         S_AXI_RRESP(N*2+1 downto N*2)       <= axi_rresp;
@@ -1614,109 +1745,101 @@ begin
         signal missing_wdata    : unsigned(LGMAXBURST-1 downto 0);
         signal r_wdata_expected : std_logic;
     begin
-        process (S_AXI_ACLK)
+        process (S_AXI_ACLK, S_AXI_ARESETN)
             variable v_ev : std_logic_vector(1 downto 0);
         begin
-            if rising_edge(S_AXI_ACLK) then
-                if S_AXI_ARESETN = '0' then
-                    awpending  <= (others => '0');
-                    swempty(N) <= '1';
-                    swfull(N)  <= '0';
-                else
-                    v_ev := (w_awvalid(N) and slave_awaccepts(N))
-                            & (i_s_axi_bvalid(N) and S_AXI_BREADY(N));
-                    case v_ev is
-                        when "01" =>
-                            awpending <= awpending - 1;
-                            if awpending <= 1 then
-                                swempty(N) <= '1';
-                            else
-                                swempty(N) <= '0';
-                            end if;
-                            swfull(N) <= '0';
-                        when "10" =>
-                            awpending  <= awpending + 1;
+            if S_AXI_ARESETN = '0' then
+                awpending  <= (others => '0');
+                swempty(N) <= '1';
+                swfull(N)  <= '0';
+            elsif rising_edge(S_AXI_ACLK) then
+                v_ev := (w_awvalid(N) and slave_awaccepts(N))
+                        & (i_s_axi_bvalid(N) and S_AXI_BREADY(N));
+                case v_ev is
+                    when "01" =>
+                        awpending <= awpending - 1;
+                        if awpending <= 1 then
+                            swempty(N) <= '1';
+                        else
                             swempty(N) <= '0';
-                            swfull(N)  <= and_reduce(std_logic_vector(awpending(LGMAXBURST-1 downto 1)));
-                        when others =>
-                            null;
-                    end case;
-                end if;
+                        end if;
+                        swfull(N) <= '0';
+                    when "10" =>
+                        awpending  <= awpending + 1;
+                        swempty(N) <= '0';
+                        swfull(N)  <= and_reduce(std_logic_vector(awpending(LGMAXBURST-1 downto 1)));
+                    when others =>
+                        null;
+                end case;
             end if;
         end process;
 
-        process (S_AXI_ACLK)
+        process (S_AXI_ACLK, S_AXI_ARESETN)
             variable v_next : unsigned(LGMAXBURST-1 downto 0);
         begin
-            if rising_edge(S_AXI_ACLK) then
-                if S_AXI_ARESETN = '0' then
-                    missing_wdata <= (others => '0');
-                else
-                    v_next := missing_wdata;
-                    if w_awvalid(N) = '1' and slave_awaccepts(N) = '1' then
-                        v_next := v_next + 1;
-                    end if;
-                    if w_wvalid(N) = '1' and slave_waccepts(N) = '1' then
-                        v_next := v_next - 1;
-                    end if;
-                    missing_wdata <= v_next;
+            if S_AXI_ARESETN = '0' then
+                missing_wdata <= (others => '0');
+            elsif rising_edge(S_AXI_ACLK) then
+                v_next := missing_wdata;
+                if w_awvalid(N) = '1' and slave_awaccepts(N) = '1' then
+                    v_next := v_next + 1;
                 end if;
+                if w_wvalid(N) = '1' and slave_waccepts(N) = '1' then
+                    v_next := v_next - 1;
+                end if;
+                missing_wdata <= v_next;
             end if;
         end process;
 
-        process (S_AXI_ACLK)
+        process (S_AXI_ACLK, S_AXI_ARESETN)
             variable v_ev : std_logic_vector(1 downto 0);
         begin
-            if rising_edge(S_AXI_ACLK) then
-                if S_AXI_ARESETN = '0' then
-                    r_wdata_expected <= '0';
-                else
-                    v_ev := (w_awvalid(N) and slave_awaccepts(N))
-                            & (w_wvalid(N) and slave_waccepts(N));
-                    case v_ev is
-                        when "10" =>
+            if S_AXI_ARESETN = '0' then
+                r_wdata_expected <= '0';
+            elsif rising_edge(S_AXI_ACLK) then
+                v_ev := (w_awvalid(N) and slave_awaccepts(N))
+                        & (w_wvalid(N) and slave_waccepts(N));
+                case v_ev is
+                    when "10" =>
+                        r_wdata_expected <= '1';
+                    when "01" =>
+                        if missing_wdata > 1 then
                             r_wdata_expected <= '1';
-                        when "01" =>
-                            if missing_wdata > 1 then
-                                r_wdata_expected <= '1';
-                            else
-                                r_wdata_expected <= '0';
-                            end if;
-                        when others =>
-                            null;
-                    end case;
-                end if;
+                        else
+                            r_wdata_expected <= '0';
+                        end if;
+                    when others =>
+                        null;
+                end case;
             end if;
         end process;
 
-        process (S_AXI_ACLK)
+        process (S_AXI_ACLK, S_AXI_ARESETN)
             variable v_ev : std_logic_vector(1 downto 0);
         begin
-            if rising_edge(S_AXI_ACLK) then
-                if S_AXI_ARESETN = '0' then
-                    rpending   <= (others => '0');
-                    srempty(N) <= '1';
-                    srfull(N)  <= '0';
-                else
-                    v_ev := (w_arvalid(N) and slave_raccepts(N))
-                            & (i_s_axi_rvalid(N) and S_AXI_RREADY(N));
-                    case v_ev is
-                        when "01" =>
-                            rpending <= rpending - 1;
-                            if rpending = 1 then
-                                srempty(N) <= '1';
-                            else
-                                srempty(N) <= '0';
-                            end if;
-                            srfull(N) <= '0';
-                        when "10" =>
-                            rpending   <= rpending + 1;
-                            srfull(N)  <= and_reduce(std_logic_vector(rpending(LGMAXBURST-1 downto 1)));
+            if S_AXI_ARESETN = '0' then
+                rpending   <= (others => '0');
+                srempty(N) <= '1';
+                srfull(N)  <= '0';
+            elsif rising_edge(S_AXI_ACLK) then
+                v_ev := (w_arvalid(N) and slave_raccepts(N))
+                        & (i_s_axi_rvalid(N) and S_AXI_RREADY(N));
+                case v_ev is
+                    when "01" =>
+                        rpending <= rpending - 1;
+                        if rpending = 1 then
+                            srempty(N) <= '1';
+                        else
                             srempty(N) <= '0';
-                        when others =>
-                            null;
-                    end case;
-                end if;
+                        end if;
+                        srfull(N) <= '0';
+                    when "10" =>
+                        rpending   <= rpending + 1;
+                        srfull(N)  <= and_reduce(std_logic_vector(rpending(LGMAXBURST-1 downto 1)));
+                        srempty(N) <= '0';
+                    when others =>
+                        null;
+                end case;
             end if;
         end process;
 

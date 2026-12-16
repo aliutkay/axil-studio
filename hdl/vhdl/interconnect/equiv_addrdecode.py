@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
-"""Prove that the VHDL-93 translation of addrdecode behaves exactly like the Verilog original.
+"""Prove that the 1:1 VHDL-93 translation of addrdecode behaves exactly like the Verilog original.
 
     python3 hdl/vhdl/interconnect/equiv_addrdecode.py
     python3 hdl/vhdl/interconnect/equiv_addrdecode.py --sweep hdl/vhdl/interconnect/sweep_addrdecode.log [--resume] [--jobs N]
 
-Thin wrapper over `scripts/hdlproof.py` (V1 equivalence). Needs Yosys with the
-GHDL plugin (`yosys -m ghdl`). Exit code 0 = every proof passed.
+Thin wrapper over `scripts/hdlproof.py` (V1 equivalence + V2 sweep). V1 / V2 prove the 1:1
+translation in `ref/` (synchronous reset, initial values as in the Verilog); the reset-refactored
+file next to this script is proven equal to `ref/` after reset by V3 (`tests/test_interconnect_reset.py`).
+Needs Yosys with the GHDL plugin (`yosys -m ghdl`). Exit code 0 = every proof passed.
 """
 import hashlib
 import os
@@ -21,8 +23,9 @@ if SCRIPTS not in sys.path:
 import hdlproof  # noqa: E402
 from hdlproof import B, N, U  # noqa: E402
 
+REF = os.path.join(HERE, "ref")
 VERILOG = [os.path.join(ROOT, "hdl", "v2005", "interconnect", "addrdecode.v")]
-VHDL = [os.path.join(HERE, "addrdecode.vhd")]
+VHDL = [os.path.join(REF, "addrdecode.vhd")]
 
 MAX_SLAVE_BITS = 2048
 MAX_NS = 64
