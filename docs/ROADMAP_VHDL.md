@@ -274,24 +274,47 @@ is generated code, so there is no 1:1 step). Per field type (RW, RO, constant, p
 strobes) a template test, a V5 run and the AXV-24 checks. *Done when* the golden files under
 `tests/golden/` are replaced by VHDL ones and V5 passes for a register map that has every field type.
 
-**3.3b Generated bus side for IP cores (D9, principle 8), pilot GPIO.** After 3.3 (the wrapper is
-VHDL) and 2.2 (the GPIO VHDL is in the reset style):
-- `axilgen` gets what the IP cores need and the register slave lacks today, each with a template test
-  and V5: wait states / back-pressure from the core (a read or write the core answers later),
-  a memory window kind (a range of addresses mapped to a RAM port with read latency; needed by
-  `cmd_seq` and the hexbus memories), a snapshot for values wider than 32 bits (all words of a 64-bit
-  counter read consistently), read-to-clear bits, and an overflow flag for a write strobe into a full
-  FIFO. Only what a planned IP uses.
-- GPIO pilot: `ips/axilgpio` split into a core (outputs with load / set / clear / toggle, inputs with
-  change detection and interrupt) and its register map; the generated wrapper + core is proven equal to
+**3.3b Generated bus side for IP cores (D9, principle 8), pilot GPIO.** Owner decisions D10 / D11:
+the features are added to `axilgen` first (in its Verilog output, proven with the V5 harness of 3.3a,
+`scripts/axilgen_v5.py`), and 3.3 carries them into the VHDL output with the same V5. Names and
+behaviour follow SystemRDL 2.0 (Accellera) and, where SystemRDL has none, the PeakRDL-regblock
+extensions; nothing is invented. Each feature: generator, reference model in the V5 harness, mutation
+tests, Icarus testbench, register editor (the screens are shown to the owner first), regspec stays
+backward compatible.
+- Software access types (SystemRDL `onwrite` / `onread`): write 1 to set / toggle (`woset`, `wot`),
+  write 0 to clear (`wzc`), clear / set on read (`rclr`, `rset`). A field with a read side effect is
+  marked in the register map, and the Debug Bridge does not poll it (it reads it only on request).
+- A write-pulse field (`singlepulse`) and a read-only field may share bits: the write side gives the
+  pulse, the read side returns the core's value (GPIO SET / CLEAR / TOGGLE, UART RXREG / TXREG).
+- Fields the core also writes (`hwset` / `hwclr`, `we` with a hardware value) and the core told about
+  software access (`swmod`, `swacc`): GPIO LOAD, `cmd_seq` IMEM_PTR / DMEM_PTR.
+- Event flags (`stickybit`) with their value as an output to the core, and interrupts (`intr`, level or
+  edge, with `enable` / `mask` from another field): GPIO's per-input masked interrupt.
+- Counters (`counter`, `incr` / `decr`, `saturate`, `threshold`, `overflow`).
+- Registers wider than 32 bits (`regwidth` > `accesswidth`) with read buffering (a read of the lowest
+  word latches the value) and write buffering (a write of the highest word commits it), PeakRDL
+  `buffer_reads` / `buffer_writes`, optionally triggered by a hardware signal.
+- Software write enable from hardware or another field (`swwe` / `swwel`, a write lock).
+- External registers and memories (SystemRDL `external`, `mem`): a register or an address window
+  answered by the core with its own latency (a read waits until the core gives the data): UART RXREG
+  (a FIFO pop must refresh the data before the next read), `cmd_seq` D-mem / I-mem windows.
+- Optional error response (AXI SLVERR) for an access to an unused offset; off by default.
+Then the GPIO pilot, after 2.2:
+- `ips/axilgpio` split into a core (outputs with load / set / clear / toggle, inputs with change
+  detection and interrupt) and its register map; the generated wrapper + core is proven equal to
   today's `axilgpio` at the transaction level (a new hdlproof check: same read data and same output
   pins after every AXI transaction, any handshake timing), V5 on the wrapper, V4 / V7 / V8 as usual.
   The GPIO board test tool (2.5b) reads the same register map.
 - The IP package format (`axil-ip.json`, the regspec) records that the IP is a core with a generated
   bus side; HDL export emits wrapper + core.
-*Done when* the GPIO pilot passes and the owner approves rolling D9 out. Then UART (its RXREG / TXREG
-read and write side effects, the pre-read pipeline), `cmd_seq` and the hexbus blocks follow, one step
-each, before their export-and-board steps.
+*Done when* the GPIO pilot passes and the owner approves rolling D9 out. Then UART, `cmd_seq` and the
+hexbus blocks follow, one step each, before their export-and-board steps.
+
+**3.3c AXI4-Lite clock-crossing bridge (D11; not urgent).** An IP whose core runs on another clock gets
+its whole register wrapper on the core clock; `xbargen` puts an AXI4-Lite clock-crossing bridge (an
+asynchronous FIFO per channel, after ZipCPU wb2axip `axixclk.v`, which does the same for full AXI) in
+front of that slave. No clock crossing inside register logic. Proof: AXI property sets on both sides
+with two asynchronous clocks; a reset bridge per clock domain (RST-03).
 
 **3.4 `cmd_seq`.** 1:1 VHDL with V1 / V2, reset refactor with V3, `cmdseq.py` emits VHDL. Its existing
 formal and simulation benches (`hdl/cmd_seq/formal`, `hdl/cmd_seq/verif`) are ported or rerun against
@@ -307,6 +330,12 @@ Debug Bridge must keep working with the PC application unchanged (the example pr
 **4.3** Board tests of the example projects (`examples/`). **4.4** Remove the Verilog from the export and
 from the IP packages' `sources` lists; update `ips/README.md`, the IP READMEs and the Studio docs. **4.5**
 Re-check `docs/RESET_STANDARD.md` checklist (section 7) for every IP.
+
+### Phase 5 — Exchange formats (D12)
+
+**5.1** SystemRDL import and export of a register map (regspec <-> `.rdl`), for the features of 3.3b.
+**5.2** IP-XACT (IEEE 1685) export of an IP package (ports, bus interfaces, parameters, files, register
+map), then import. AXIL Studio keeps its own formats (regspec, `axil-ip.json`) as the source.
 
 ### Separate track — ARINC 429 (`a429` repository)
 
@@ -330,6 +359,9 @@ the generic editor records. Do this after Phase 1, when the generic editor exist
 | D7 | Board tests | **Decided:** the owner runs them; every IP ships a board test tool (principle 7). |
 | D8 | V8 without Quartus | **Decided:** Libero reports for every finished block now; Quartus when it is installed. |
 | D9 | Where does the AXI register logic of an IP live? | **Decided:** in a wrapper AXIL Studio generates from the IP's register map (`axilgen`); the IP is a core with plain register ports (principle 8, step 3.3b, pilot GPIO). |
+| D10 | Which register features, by which names? | **Decided:** those of 3.3b, named and behaving as in SystemRDL 2.0 / PeakRDL-regblock; added to `axilgen` and proven with V5 before the GPIO pilot. Not added: a 64-bit snapshot of its own (wide registers cover it), a full-FIFO write flag (the core's job). |
+| D11 | Core clock different from the bus clock | **Decided:** solved on the bus: an AXI4-Lite clock-crossing bridge in the interconnect (3.3c), not inside register logic. Not urgent. |
+| D12 | SystemRDL / IP-XACT | **Decided:** import / export in a later phase (Phase 5); own formats stay the source. |
 
 ---
 

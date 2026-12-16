@@ -18,6 +18,18 @@ Geliştirme aşamaları: **early-alpha → alpha → beta → release**. AXIL St
 
 
 
+## (sürüm değişmedi) — Yol haritası: SystemRDL adlarıyla register özellikleri, saat köprüsü, değişim biçimleri
+
+- 3.3b yeniden yazıldı (D10): özellikler önce `axilgen`'in Verilog çıktısına eklenip 3.3a'nın V5'iyle
+  kanıtlanacak; adlar ve davranışlar SystemRDL 2.0 / PeakRDL-regblock'tan: `woset`/`wot`/`wzc`/`rclr`/
+  `rset` (okuma yan etkili alanları Debug Bridge taramaz), `singlepulse` + salt okunur alan aynı bitlerde,
+  `hwset`/`hwclr`/`we`/`swmod`/`swacc`, `stickybit` + `intr` (`enable`/`mask`), `counter`, 32 bitten
+  geniş register'lar (`buffer_reads`/`buffer_writes`), `swwe`/`swwel`, `external` register ve `mem`
+  pencereleri, isteğe bağlı SLVERR. 64 bit anlık kopya ayrı özellik olarak ve dolu FIFO bayrağı çıkarıldı.
+- 3.3c (D11, acil değil): çekirdeği başka saatte çalışan IP'ler için interconnect'te AXI4-Lite saat
+  geçiş köprüsü (wb2axip `axixclk.v` örneği); register mantığında saat geçişi yok.
+- Faz 5 (D12): SystemRDL ve IP-XACT (IEEE 1685) içe/dışa aktarma; Studio'nun kendi biçimleri kaynak kalır.
+
 ## (sürüm değişmedi) — Yol haritası: D9 kapsamı
 
 - İlke 8'e kapsam eklendi: üretilen bus tarafı register slave'i olan IP'ler için (GPIO, UART, `cmd_seq`'in
