@@ -16,6 +16,20 @@ Geliştirme aşamaları: **early-alpha → alpha → beta → release**. AXIL St
   bölümü eklenir.
 - early-alpha boyunca eski dosya biçimleriyle geriye dönük uyumluluk yoktur; alpha'dan itibaren sağlanır.
 
+## (sürüm değişmedi) — VHDL statik kural denetimi (yol haritası adım 0.5)
+
+- Yeni `tests/test_vhdl_rules.py` (V4): `ips/`, `hdl/vhdl/` ve `docs/reset_templates/reset_bridge.vhd`
+  altındaki `.vhd` dosyalarını saf Python ile denetler: tüm dosyada 7-bit ASCII (yorumlar dahil),
+  sentezlenen `signal` bildirimlerinde `:=` başlangıç değeri yasağı (RST-07; `constant`, `generic` ve
+  `variable` hariç), asenkron resetli saatli süreçlerde `if <rst> = '0' then` koşulunun yalnızca reset
+  sinyalini sınaması (RST-13), `docs/VHDL_CODING_RULES.md` içinde listelenen VHDL-2008 yapılarının
+  (`process(all)`, `?=`/`??` eşleştirme işleçleri, `process` içinde koşullu/seçmeli atama, `out` port
+  okuma) yasağı ve `ghdl` PATH üzerindeyse isteğe bağlı `ghdl -a --std=93 -Wall` analizi.
+- Henüz adım 1.2'de dönüştürülmemiş 1:1 UART VHDL dosyaları (`ips/uart/vhdl/*.vhd`) `PENDING_CONVERSION`
+  listesiyle `xfail(strict=False)` olarak işaretlendi; `docs/reset_templates/reset_bridge.vhd` tüm
+  kurallardan geçiyor.
+- `docs/ROADMAP_VHDL.md` 7. bölüm durum tablosunda adım `0.5` `done` olarak güncellendi.
+
 ## early-alpha 0.1.103 — Boşluk içeren klasör yollarında Yosys betikleri
 
 - Depo boşluk içeren bir klasördeyken (ör. `Yeni Proje`) Yosys betiklerindeki tırnaksız dosya yolları
