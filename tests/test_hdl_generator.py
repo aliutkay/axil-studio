@@ -94,10 +94,11 @@ def test_uart_defaults_equal_the_ready_block(tmp_path):
     r = GN.run_batch(g, _req("U", "uart", {"line": "rs485_4w"}))
     assert r["params"]["DEF_CTRL"] == "32'h000000C2" and r["params"]["DEF_TIMING"] == "32'h00FA0032"
     p = GN.write_block(g, "axiluart_phy", r["params"], str(tmp_path))
-    cores = " ".join(f"{UP}/{f}.v" for f in ("axiluart_phy", "axiluart_v2", "txuart_v2", "uart_phy_adapter")) \
-        + f" {V}/wbuart32/rxuart.v {V}/wbuart32/ufifo.v {V}/common/skidbuffer.v"
-    script = (f"read_verilog {UP}/axiluart_phy_pk.v {cores}; hierarchy -top axiluart_phy_pk; proc; flatten; "
-              f"memory; opt_clean; rename axiluart_phy_pk gold; design -stash gold; read_verilog {p} {cores}; "
+    # Paths are quoted: the checkout path may contain spaces.
+    cores = " ".join(f'"{UP}/{f}.v"' for f in ("axiluart_phy", "axiluart_v2", "txuart_v2", "uart_phy_adapter")) \
+        + f' "{V}/wbuart32/rxuart.v" "{V}/wbuart32/ufifo.v" "{V}/common/skidbuffer.v"'
+    script = (f'read_verilog "{UP}/axiluart_phy_pk.v" {cores}; hierarchy -top axiluart_phy_pk; proc; flatten; '
+              f'memory; opt_clean; rename axiluart_phy_pk gold; design -stash gold; read_verilog "{p}" {cores}; '
               "hierarchy -top axiluart_phy_pk; proc; flatten; memory; opt_clean; rename axiluart_phy_pk gate; "
               "design -stash gate; design -copy-from gold -as gold gold; design -copy-from gate -as gate gate; "
               "equiv_make gold gate equiv; hierarchy -top equiv; async2sync; equiv_simple -seq 5; "

@@ -21,6 +21,11 @@ TPL = os.path.join(ROOT, "docs", "reset_templates")
 INTEL = os.path.join(TPL, "vendor", "intel")
 SHIPPED_VHD = os.path.join(ROOT, "hdl", "vhdl", "common", "reset_bridge.vhd")
 
+
+def _q(path):
+    """Quote a path for a Yosys script (the checkout path may contain spaces)."""
+    return '"' + path + '"'
+
 GOLD_WRAP = """
 module gold(input clk, input arst_n, output rst_n);
   wire s;
@@ -61,15 +66,15 @@ sat -verify -tempinduct -prove-asserts -set-init-undef -set-at 1 in_arst_n 0 -se
 
 
 def _verilog_gate(depth):
-    return (f"read_verilog {os.path.join(TPL, 'reset_bridge.v')}\n"
+    return (f"read_verilog {_q(os.path.join(TPL, 'reset_bridge.v'))}\n"
             f"chparam -set DEPTH {depth} reset_bridge\nhierarchy -top reset_bridge")
 
 
 @needs_plugin
 def test_verilog_template_matches_intel(tmp_path):
     (tmp_path / "gold_wrap.v").write_text(GOLD_WRAP)
-    gold = (f"read_verilog gold_wrap.v {os.path.join(INTEL, 'eth_f_reset_synchronizer.v')} "
-            f"{os.path.join(INTEL, 'eth_f_altera_std_synchronizer_nocut.v')}\nhierarchy -top gold")
+    gold = (f"read_verilog gold_wrap.v {_q(os.path.join(INTEL, 'eth_f_reset_synchronizer.v'))} "
+            f"{_q(os.path.join(INTEL, 'eth_f_altera_std_synchronizer_nocut.v'))}\nhierarchy -top gold")
     ok, log = _prove(tmp_path, gold, _verilog_gate(3))
     assert ok, log
 
@@ -77,8 +82,8 @@ def test_verilog_template_matches_intel(tmp_path):
 @needs_plugin
 def test_proof_rejects_wrong_depth(tmp_path):
     (tmp_path / "gold_wrap.v").write_text(GOLD_WRAP)
-    gold = (f"read_verilog gold_wrap.v {os.path.join(INTEL, 'eth_f_reset_synchronizer.v')} "
-            f"{os.path.join(INTEL, 'eth_f_altera_std_synchronizer_nocut.v')}\nhierarchy -top gold")
+    gold = (f"read_verilog gold_wrap.v {_q(os.path.join(INTEL, 'eth_f_reset_synchronizer.v'))} "
+            f"{_q(os.path.join(INTEL, 'eth_f_altera_std_synchronizer_nocut.v'))}\nhierarchy -top gold")
     ok, _ = _prove(tmp_path, gold, _verilog_gate(4))
     assert not ok
 
@@ -86,7 +91,9 @@ def test_proof_rejects_wrong_depth(tmp_path):
 @needs_plugin
 @pytest.mark.parametrize("depth", [2, 3, 4, 6])
 def test_vhdl_template_matches_verilog(tmp_path, depth):
-    gate = (f"ghdl --std=93c -gDEPTH={depth} {os.path.join(TPL, 'reset_bridge.vhd')} -e reset_bridge\n"
+    # The GHDL plugin does not take quoted paths: copy the file next to the script instead.
+    shutil.copy(os.path.join(TPL, "reset_bridge.vhd"), tmp_path / "reset_bridge.vhd")
+    gate = (f"ghdl --std=93c -gDEPTH={depth} reset_bridge.vhd -e reset_bridge\n"
             f"hierarchy -top reset_bridge")
     ok, log = _prove(tmp_path, _verilog_gate(depth), gate)
     assert ok, log

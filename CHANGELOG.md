@@ -16,6 +16,17 @@ Geliştirme aşamaları: **early-alpha → alpha → beta → release**. AXIL St
   bölümü eklenir.
 - early-alpha boyunca eski dosya biçimleriyle geriye dönük uyumluluk yoktur; alpha'dan itibaren sağlanır.
 
+## early-alpha 0.1.103 — Boşluk içeren klasör yollarında Yosys betikleri
+
+- Depo boşluk içeren bir klasördeyken (ör. `Yeni Proje`) Yosys betiklerindeki tırnaksız dosya yolları
+  bölünüyor ve kanıtlar başarısız oluyordu. Yollar artık tırnaklı: `tests/test_reset_templates.py`,
+  `tests/test_hdl_generator.py` (UART varsayılan blok eşdeğerliği) ve `hdl/cmd_seq/formal/run_formal.py`
+  (`-I "<klasör>"` biçimi; `"-I<klasör>"` Yosys'te dosya adı sanılıyor).
+- GHDL eklentisi tırnaklı yol kabul etmediği için `reset_bridge.vhd` kanıtında dosya, Yosys betiğinin
+  çalıştığı geçici klasöre kopyalanıp kısa adıyla okunuyor.
+- Boşluklu yolda (WSL, Yosys 0.72 + GHDL eklentisi) `test_reset_templates.py` 10/10 ve UART varsayılan blok
+  eşdeğerliği geçti; `run_formal.py` her iki yapılandırmanın SMT2 modelini üretti.
+
 ## early-alpha 0.1.102 — Ortak VHDL reset köprüsü
 
 - `docs/reset_templates/reset_bridge.vhd` şablonu bayt düzeyinde birebir kopyalanarak

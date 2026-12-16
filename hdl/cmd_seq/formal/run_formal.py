@@ -75,13 +75,14 @@ def build(cfg, workdir):
     smt2 = os.path.join(workdir, f"cmd_seq_{cfg}.smt2")
     c = CONFIGS[cfg]
     defines = " ".join(f"-D{d}" for d in c["defines"])
-    files = " ".join(os.path.join(RTL if os.path.exists(os.path.join(RTL, f)) else HERE, f)
+    # Paths are quoted for Yosys: the checkout path may contain spaces.
+    files = " ".join('"' + os.path.join(RTL if os.path.exists(os.path.join(RTL, f)) else HERE, f) + '"'
                      for f in c["files"])
     params = {k: v for k, v in PARAMS.items() if c["top"] == "cmd_seq" or k != "PT_TIMEOUT"}
     chparam = " ".join(f"-set {k} {v}" for k, v in params.items())
-    script = (f"read_verilog -formal {defines} -I{HERE} {files}; "
+    script = (f"read_verilog -formal {defines} -I \"{HERE}\" {files}; "
               f"chparam {chparam} {c['top']}; prep -top {c['top']}; memory_map; opt -fast; "
-              f"async2sync; dffunmap; write_smt2 -wires {smt2}")
+              f"async2sync; dffunmap; write_smt2 -wires \"{smt2}\"")
     log = os.path.join(workdir, f"yosys_{cfg}.log")
     with open(log, "w") as fh:
         r = subprocess.run(["yosys", "-p", script], stdout=fh, stderr=subprocess.STDOUT)
