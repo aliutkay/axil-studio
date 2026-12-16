@@ -1913,5 +1913,10 @@
  "{0}: {1} has no bit field of this name": "{0}: {1} register'ında bu adda alan yok",
  "{0}: {1} must be between 0 and {2}": "{0}: {1} 0 ile {2} arasında olmalı",
  "{0}: {1} needs counter": "{0}: {1} için counter gerekir",
- "{0}: {1} needs {2}": "{0}: {1} için {2} gerekli"
+ "{0}: {1} needs {2}": "{0}: {1} için {2} gerekli",
+ "{0}: an alias of an external register is not supported": "{0}: harici (external) bir register'ın alias'ı desteklenmez",
+ "{0}: an external register is 32 bits, without alias, access strobes or buffers": "{0}: harici (external) register 32 bittir; alias, erişim darbesi (strobe) ve tampon (buffer) olmaz",
+ "{0}.{1}: an external register holds only RW and RO fields without properties": "{0}.{1}: harici (external) register yalnızca özelliksiz RW ve RO alanlar içerir",
+ "{0}: a memory window (mementries) is external": "{0}: bellek penceresi (mementries) harici (external) olmalı",
+ "{0}: mementries must be a power of two (2 or more) and the offset a multiple of the window size (0x{1:X})": "{0}: mementries 2'nin kuvveti (en az 2) ve offset pencere boyutunun (0x{1:X}) katı olmalı"
 }

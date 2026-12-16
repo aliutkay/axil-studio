@@ -13,10 +13,15 @@ not part of it; neither is an address the code does not contain.
 IP wrapper (<module>.hdlspec.json, "axil-ip-hdlspec"):
     module                  Verilog module name (ports are named after registers and fields)
     hdl_designer_wrapper    also <module>_pk.v (SLAVE_AXI_REQ/RSP)
+    err_if_bad_addr         only when used: SLVERR for an unused offset
+    err_if_bad_rw           only when used: SLVERR for a write of a register with nothing to write
+                            or a read of one with nothing to read
     registers[]             name, offset, wr_strobe, rd_strobe, alias (only on an alias register:
                             the primary register's name), regwidth (only on a wide register: 64 or
                             128), buffer_writes / buffer_reads, wbuffer_trigger / rbuffer_trigger
-                            (true: an input, REG or FIELD / REG.FIELD; only when used),
+                            (true: an input, REG or FIELD / REG.FIELD; only when used), external
+                            (only when used: the IP holds the register, axilgen hands it the access),
+                            mementries (only on a memory window: its number of 32-bit entries),
       fields[]              name, lsb, width, kind (RW RO PULSE W1C CONST W1S W1T W0C RC RS),
                             reset (RW / CONST / W1S / W1T / RS), irq (W1C / W0C / RC), sync (RO);
                             only when used: hwset, hwclr, we (RW / W1S / W1T / RS), swmod, swacc,
@@ -81,14 +86,21 @@ def ip_hdlspec(spec: "G.ModuleSpec"):
             regs[-1]["alias"] = r.alias
         if r.regwidth != 32:
             regs[-1]["regwidth"] = r.regwidth
-        for k in ("buffer_writes", "buffer_reads"):
+        for k in ("buffer_writes", "buffer_reads", "external"):
             if getattr(r, k):
                 regs[-1][k] = True
         for k in ("wbuffer_trigger", "rbuffer_trigger"):
             if getattr(r, k):
                 regs[-1][k] = G.swwe_out(getattr(r, k))
-    return {"format": IP_FORMAT, "version": FORMAT_VERSION, "module": spec.module,
-            "hdl_designer_wrapper": bool(spec.packed), "registers": regs}
+        if r.mementries:
+            regs[-1]["mementries"] = r.mementries
+    d = {"format": IP_FORMAT, "version": FORMAT_VERSION, "module": spec.module,
+         "hdl_designer_wrapper": bool(spec.packed)}
+    for k in ("err_if_bad_addr", "err_if_bad_rw"):
+        if getattr(spec, k):
+            d[k] = True
+    d["registers"] = regs
+    return d
 
 
 def xbar_hdlspec(spec: "X.XbarSpec", parameters=None):
@@ -171,8 +183,12 @@ def _ip_spec(d):
                               buffer_writes=bool(r.get("buffer_writes", False)),
                               buffer_reads=bool(r.get("buffer_reads", False)),
                               wbuffer_trigger=G.swwe_in(r.get("wbuffer_trigger")),
-                              rbuffer_trigger=G.swwe_in(r.get("rbuffer_trigger"))))
-    return G.ModuleSpec(str(d.get("module", "")), "", regs, bool(d.get("hdl_designer_wrapper", True)), "")
+                              rbuffer_trigger=G.swwe_in(r.get("rbuffer_trigger")),
+                              external=bool(r.get("external", False)),
+                              mementries=int(r.get("mementries", 0))))
+    return G.ModuleSpec(str(d.get("module", "")), "", regs, bool(d.get("hdl_designer_wrapper", True)), "",
+                        err_if_bad_addr=bool(d.get("err_if_bad_addr", False)),
+                        err_if_bad_rw=bool(d.get("err_if_bad_rw", False)))
 
 
 def _xbar_spec(d):

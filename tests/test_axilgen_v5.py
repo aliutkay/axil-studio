@@ -259,3 +259,92 @@ def test_swe_mutation_is_caught(mid, old, new, skid, why):
     assert text.count(old) == 1, f"mutation anchor not found once: {old!r}"
     r = V.check(spec, skid, 0, 0, text=text.replace(old, new), timeout=900)
     assert r["status"] == "FAIL", f"{mid} ({why}) was not caught: {r['status']}\n" + r["log"][-2000:]
+
+
+# SystemRDL external registers of 3.3b batch F1 (spec "ext")
+EXT_MUTATIONS = [
+    ("biten_ignores_strobe", "{ {8{wskd_strb[3]}}, {8{wskd_strb[2]}}, {8{wskd_strb[1]}}, {8{wskd_strb[0]}} } & 32'hFFFF;",
+     "32'hFFFF;", 0, "wr_biten: the bytes written"),
+    ("biten_not_masked", "{8{wskd_strb[0]}} } & 32'hFFFF;", "{8{wskd_strb[0]}} } & 32'hFFFFFFFF;", 1,
+     "wr_biten: only the RW fields"),
+    ("wr_data_wrong", "assign\to_xrw_wr_data = wskd_data;", "assign\to_xrw_wr_data = ~wskd_data;", 0, "wr_data"),
+    ("req_is_wr_wrong", "assign\to_xrw_req_is_wr = ext_wreq_xrw;", "assign\to_xrw_req_is_wr = ext_rreq_xrw;", 1,
+     "req_is_wr"),
+    ("rd_data_not_masked", "i_xrw_rd_data & 32'hFF0FFFF;", "i_xrw_rd_data;", 0, "only the fields read"),
+    ("read_response_before_ack", "else if ((axil_read_ready && !ext_rreq) || ext_rack)",
+     "else if (axil_read_ready || ext_rack)", 1, "the read response waits for rd_ack"),
+    ("write_response_before_ack", "else if ((axil_write_ready && !ext_wreq) || ext_wack)",
+     "else if (axil_write_ready || ext_wack)", 0, "the write response waits for wr_ack"),
+    ("read_wait_lost", "else if (ext_rreq_xrw && !i_xrw_rd_ack)\n\t\text_rp_xrw <= 1;",
+     "else if (1'b0)\n\t\text_rp_xrw <= 1;", 1, "a late rd_ack still ends the read"),
+    ("ack_of_other_register", "ext_rack_xro = i_xro_rd_ack && (ext_rreq_xro || ext_rp_xro);",
+     "ext_rack_xro = i_xrw_rd_ack && (ext_rreq_xro || ext_rp_xro);", 0, "each register its own rd_ack"),
+    ("write_while_write_waits", "!ext_wpend && !(ext_waddr && (ext_rpend\n\t\t\t\t\t|| (ext_rturn",
+     "!(ext_waddr && (ext_rpend\n\t\t\t\t\t|| (ext_rturn", 1, "no write while an external write waits"),
+    ("ext_read_with_ext_write", "!(ext_raddr && (ext_wpend || ext_wreq));\n\t\tassign\text_rwant",
+     "!(ext_raddr && ext_wpend);\n\t\tassign\text_rwant", 1, "no external read and write together"),
+    ("no_turn_taking", "else if (ext_wreq)\n\t\text_rturn <= 1;", "else if (1'b0)\n\t\text_rturn <= 1;", 1,
+     "an external read is not starved by external writes"),
+]
+
+
+@pytest.mark.parametrize("mid,old,new,skid,why", EXT_MUTATIONS, ids=[m[0] for m in EXT_MUTATIONS])
+def test_ext_mutation_is_caught(mid, old, new, skid, why):
+    spec = V.SPECS["ext"]
+    text = G.gen_verilog(spec)
+    assert text.count(old) == 1, f"mutation anchor not found once: {old!r}"
+    r = V.check(spec, skid, 0, 0, text=text.replace(old, new), timeout=900)
+    assert r["status"] == "FAIL", f"{mid} ({why}) was not caught: {r['status']}\n" + r["log"][-2000:]
+
+
+# err_if_bad_addr / err_if_bad_rw of 3.3b batch F1 (spec "ext": both)
+ERR_MUTATIONS = [
+    ("bad_addr_write_okay", "default:\taxil_bresp <= 2'b10;", "default:\taxil_bresp <= 2'b00;", 0,
+     "err_if_bad_addr: a write of an unused offset"),
+    ("bad_addr_read_okay", "default:\taxil_rresp <= 2'b10;", "default:\taxil_rresp <= 2'b00;", 1,
+     "err_if_bad_addr: a read of an unused offset"),
+    ("bad_rw_write_okay", "3'd2:\taxil_bresp <= 2'b10;", "3'd2:\taxil_bresp <= 2'b00;", 1,
+     "err_if_bad_rw: a write of a read-only register"),
+    ("bad_rw_read_okay", "3'd4:\taxil_rresp <= 2'b10;", "3'd4:\taxil_rresp <= 2'b00;", 0,
+     "err_if_bad_rw: a read of a write-only register"),
+    ("good_read_error", "3'd6:\taxil_rresp <= 2'b00;", "3'd6:\taxil_rresp <= 2'b10;", 1, "OKAY for LAST"),
+    ("rresp_not_driven", "assign\tS_AXI_RRESP = axil_rresp;", "assign\tS_AXI_RRESP = 2'b00;", 0, "RRESP"),
+]
+
+
+@pytest.mark.parametrize("mid,old,new,skid,why", ERR_MUTATIONS, ids=[m[0] for m in ERR_MUTATIONS])
+def test_err_mutation_is_caught(mid, old, new, skid, why):
+    spec = V.SPECS["ext"]
+    text = G.gen_verilog(spec)
+    assert text.count(old) == 1, f"mutation anchor not found once: {old!r}"
+    r = V.check(spec, skid, 0, 0, text=text.replace(old, new), timeout=900)
+    assert r["status"] == "FAIL", f"{mid} ({why}) was not caught: {r['status']}\n" + r["log"][-2000:]
+
+
+# SystemRDL mem windows of 3.3b batch F2 (spec "mem")
+MEM_MUTATIONS = [
+    ("addr_word_bits_swapped", "{ awskd_addr[1:0], 2'b00 } : { arskd_addr[1:0], 2'b00 };",
+     "{ awskd_addr[0], awskd_addr[1], 2'b00 } : { arskd_addr[1:0], 2'b00 };", 0, "o_addr: the entry written"),
+    ("read_addr_from_write", "{ awskd_addr[1:0], 2'b00 } : { arskd_addr[1:0], 2'b00 };",
+     "{ awskd_addr[1:0], 2'b00 } : { awskd_addr[1:0], 2'b00 };", 1, "o_addr: the entry read"),
+    ("addr_not_byte_address", "{ awskd_addr[1:0], 2'b00 } : { arskd_addr[1:0], 2'b00 };",
+     "{ 2'b00, awskd_addr[1:0] } : { 2'b00, arskd_addr[1:0] };", 0, "o_addr is a byte address"),
+    ("window_too_small", "ext_rreq_ram = axil_read_ready && arskd_addr[REG_AW-1:2] == 2'd1;",
+     "ext_rreq_ram = axil_read_ready && arskd_addr[REG_AW-1:0] == 4'd4;", 1, "every entry of the window"),
+    ("window_too_large", "ext_wreq_ram = axil_write_ready && awskd_addr[REG_AW-1:2] == 2'd1;",
+     "ext_wreq_ram = axil_write_ready && awskd_addr[REG_AW-1:3] == 1'd0;", 0,
+     "the window ends at its last entry"),
+    ("window_resp_bad_addr", "else if (arskd_addr[REG_AW-1:2] == 2'd1)\taxil_rresp <= 2'b00;",
+     "else if (arskd_addr[REG_AW-1:0] == 4'd4)\taxil_rresp <= 2'b00;", 1, "OKAY for every entry"),
+    ("rom_write_okay", "if (awskd_addr[REG_AW-1:1] == 3'd1)\taxil_bresp <= 2'b10;",
+     "if (awskd_addr[REG_AW-1:1] == 3'd1)\taxil_bresp <= 2'b00;", 0, "err_if_bad_rw: a write of a read-only window"),
+]
+
+
+@pytest.mark.parametrize("mid,old,new,skid,why", MEM_MUTATIONS, ids=[m[0] for m in MEM_MUTATIONS])
+def test_mem_mutation_is_caught(mid, old, new, skid, why):
+    spec = V.SPECS["mem"]
+    text = G.gen_verilog(spec)
+    assert text.count(old) == 1, f"mutation anchor not found once: {old!r}"
+    r = V.check(spec, skid, 0, 0, text=text.replace(old, new), timeout=900)
+    assert r["status"] == "FAIL", f"{mid} ({why}) was not caught: {r['status']}\n" + r["log"][-2000:]

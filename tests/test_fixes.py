@@ -1390,3 +1390,97 @@ def test_buffer_trigger_ports_and_hdlspec_round_trip():
     back = HS._ip_spec(HS.ip_hdlspec(spec))
     r = back.regs[2]
     assert (r.wbuffer_trigger, r.rbuffer_trigger, r.buffer_writes, r.buffer_reads) == ("true", "KICK", True, True)
+
+
+def _ext_spec(xkw=None, fields=None, extra=(), **mkw):
+    """CTRL, an external register X (RW A, RO B) with the given settings, DATA and the extra registers."""
+    F, R = G.FieldSpec, G.RegSpec
+    x = dict(fields=fields or [F("A", 0, 16, "RW"), F("B", 20, 8, "RO")], external=True)
+    x.update(xkw or {})
+    return G.ModuleSpec("ext_val", "1.0.0", [
+        R("CTRL", 0x00, fields=[F("GO", 0, 1, "RW")]),
+        R("X", 0x04, **x),
+        R("DATA", 0x08, fields=[F("D", 0, 32, "RW")]),
+    ] + list(extra), **mkw)
+
+
+def test_external_register_accepted():
+    """SystemRDL external: RW / RO fields, with or without the error responses."""
+    assert _ext_spec().validate() == []
+    assert _ext_spec(err_if_bad_addr=True, err_if_bad_rw=True).validate() == []
+    assert _ext_spec(fields=[G.FieldSpec("S", 0, 32, "RO")]).validate() == []
+
+
+@pytest.mark.parametrize("make", [
+    lambda: _ext_spec(dict(wr_strobe=True)),
+    lambda: _ext_spec(dict(rd_strobe=True)),
+    lambda: _ext_spec(dict(regwidth=64)),
+    lambda: _ext_spec(dict(buffer_writes=True, wbuffer_trigger="true")),
+    lambda: _ext_spec(fields=[G.FieldSpec("F", 0, 1, "W1C")]),
+    lambda: _ext_spec(fields=[G.FieldSpec("F", 0, 1, "PULSE")]),
+    lambda: _ext_spec(fields=[G.FieldSpec("F", 0, 1, "RO", sync=True)]),
+    lambda: _ext_spec(fields=[G.FieldSpec("F", 0, 1, "RW", swmod=True)]),
+    lambda: _ext_spec(fields=[G.FieldSpec("F", 0, 4, "RW", counter=True)]),
+    lambda: _ext_spec(extra=[G.RegSpec("XA", 0x0C, fields=[G.FieldSpec("A", 0, 16, "RW")], alias="X")]),
+    lambda: _ext_spec(extra=[G.RegSpec("T", 0x0C, fields=[G.FieldSpec("V", 0, 32, "RW")], buffer_writes=True,
+                                       wbuffer_trigger="X.A")]),
+])
+def test_external_register_rejected(make):
+    assert make().validate()
+
+
+def test_external_register_ports_and_round_trip():
+    from axil_studio.core import hdlspec as HS
+    spec = _ext_spec(err_if_bad_addr=True, err_if_bad_rw=True)
+    names = {n for _, _, n, _ in G._user_ports(spec)}
+    assert {"o_x_req", "o_x_req_is_wr", "o_x_wr_data", "o_x_wr_biten", "i_x_rd_ack", "i_x_rd_data",
+            "i_x_wr_ack"} <= names
+    assert not any(n.startswith(("o_x_a", "o_x_b", "i_x_b")) for n in names)    # no field ports
+    ro = _ext_spec(fields=[G.FieldSpec("S", 0, 32, "RO")])
+    names = {n for _, _, n, _ in G._user_ports(ro)}
+    assert "i_x_rd_ack" in names and not names & {"o_x_wr_data", "o_x_wr_biten", "i_x_wr_ack"}
+    for back in (HS._ip_spec(HS.ip_hdlspec(spec)), G.ModuleSpec.from_dict(spec.to_dict())):
+        assert back.regs[1].external and not back.regs[0].external
+        assert back.err_if_bad_addr and back.err_if_bad_rw
+        assert G.gen_verilog(back) == G.gen_verilog(spec)
+    plain = HS.ip_hdlspec(_ext_spec(dict(external=False)))
+    assert "err_if_bad_addr" not in plain and all("external" not in r for r in plain["registers"])
+
+
+def _mem_spec(n=4, offset=0x10, external=True, sw="RW"):
+    F, R = G.FieldSpec, G.RegSpec
+    return G.ModuleSpec("mem_val", "1.0.0", [
+        R("CTRL", 0x00, fields=[F("GO", 0, 1, "RW")]),
+        R("WIN", offset, external=external, mementries=n, fields=[F("D", 0, 32, sw)]),
+    ])
+
+
+def test_memory_window_accepted():
+    """SystemRDL mem: an external window of 2^k entries at a multiple of its size."""
+    assert _mem_spec().validate() == []
+    assert _mem_spec(2, 0x08, sw="RO").validate() == []
+    assert _mem_spec(1024, 0x1000).validate() == []
+
+
+@pytest.mark.parametrize("kw", [
+    dict(external=False),           # a memory window is external
+    dict(n=3, offset=0x10),         # not a power of two
+    dict(n=1, offset=0x10),         # one entry
+    dict(n=4, offset=0x08),         # not aligned to its 16 bytes
+    dict(n=4, offset=0x00),         # overlaps CTRL
+])
+def test_memory_window_rejected(kw):
+    assert _mem_spec(**kw).validate(), kw
+
+
+def test_memory_window_ports_and_round_trip():
+    from axil_studio.core import hdlspec as HS
+    spec = _mem_spec(1024, 0x1000)
+    assert spec.reg_aw == 11 and spec.regs[1].slots == 1024
+    ports = {n: w for _, w, n, _ in G._user_ports(spec)}
+    assert ports["o_win_addr"] == 12 and "i_win_wr_ack" in ports
+    assert "o_win_addr = ext_wreq_win ? { awskd_addr[9:0], 2'b00 } : { arskd_addr[9:0], 2'b00 };" in G.gen_verilog(spec)
+    for back in (HS._ip_spec(HS.ip_hdlspec(spec)), G.ModuleSpec.from_dict(spec.to_dict())):
+        assert back.regs[1].mementries == 1024
+        assert G.gen_verilog(back) == G.gen_verilog(spec)
+    assert [r.name for r in G.word_regs(spec)] == ["CTRL", "WIN"]

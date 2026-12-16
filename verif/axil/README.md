@@ -74,6 +74,30 @@ buffers and an input across words, a read-buffered 64-bit input) is proven; ten 
 are all caught, also by the Icarus testbench (`wide_regs`). In the project register map, the C header, the
 workbook and the Debug Bridge a wide register is shown as its words `<REG>_0` ... (`word_regs`).
 
+Step 3.3b, sixth batch, second part (SystemRDL `mem`): an external register with `mementries` (2^k entries of
+32 bits, the offset a multiple of the window size) is a memory window; every entry is decoded as the window
+and the IP also gets `o_<reg>_addr`, the byte address of the entry (PeakRDL's `addr`). Responses, the error
+responses and one access at a time work as for an external register. The maps `mem` (an RW window of four
+entries and a read-only one of two between an external register and internal ones, with both error
+responses) and `memonly` (a window filling the whole map) are proven; seven mutations (`MEM_MUTATIONS`) are
+all caught, also by the Icarus testbench (`mem_win`, the first, the last and one more entry of each window).
+In the project register map, the C header, the workbook and the Debug Bridge a window is shown as its first
+entry.
+
+Step 3.3b, sixth batch, first part (SystemRDL `external`, PeakRDL `err_if_bad_addr` / `err_if_bad_rw`): an
+external register is held by the IP; an access raises `o_<reg>_req` for one clock (`o_<reg>_req_is_wr`, with
+`o_<reg>_wr_data` / `o_<reg>_wr_biten` for the RW fields) and ends with the IP's `i_<reg>_rd_ack` (with
+`i_<reg>_rd_data`) / `i_<reg>_wr_ack`, in that clock or later, as in PeakRDL-regblock. It is 32 bits with RW
+and RO fields without properties. One external access at a time: a write and a read of external registers
+take turns, other accesses go on meanwhile; responses stay in order. The error responses give SLVERR for an
+unused offset (`err_if_bad_addr`) and for a write of a register with nothing to write or a read of one with
+nothing to read (`err_if_bad_rw`); both off by default. The proof assumes the IP answers a request within one
+clock: the waiting bounds of the template's formal section and of the harness grow by that clock
+(`EXT_WAIT` = 1, the smallest that holds). The maps `ext`, `ext2` and `err` are proven; twelve mutations
+(`EXT_MUTATIONS`) and six (`ERR_MUTATIONS`) are all caught; the Icarus testbench (`ext_regs`, acks after 0, 1
+and 3 clocks) catches all six error mutations and nine of the twelve: a new write while an external write
+waits, an external read and write together and the turn taking are left to the proof.
+
 Step 3.3b, fifth batch (SystemRDL `swwe` / `swwel`): the bus writes the field only while the enable is 1
 (`swwe`) / 0 (`swwel`); the enable is an input (`true`: `i_<f>_swwe` / `i_<f>_swwel`) or another 1-bit RW,
 RO, W1S, W1T or RS field (`FIELD` or `REG.FIELD`, its value before the write). On RW, W1S, W1T, RS, W1C and W0C
@@ -102,6 +126,11 @@ proof.
 | `swe` | swwe / swwel: inputs and field enables, RW (also with hwset and through an alias), W1S / W1T / RS, W1C / W0C, swmod | 4 | 4 / 4 proven |
 | `wide` | wide registers: 64 / 128 bits, fields across words, write buffer, read buffer | 4 | 4 / 4 proven |
 | `trig` | buffer triggers: RW, PULSE and RO sync fields, inputs, another register, 32 / 64 bits | 4 | 4 / 4 proven |
+| `ext` | external RW (RW + RO fields) and RO registers between internal ones, err_if_bad_addr and err_if_bad_rw | 4 | 4 / 4 proven |
+| `ext2` | two external RW registers, no error responses | 4 | 4 / 4 proven |
+| `err` | err_if_bad_addr alone | 4 | 4 / 4 proven |
+| `mem` | memory windows: RW (4 entries) and read-only (2 entries) next to an external register, both error responses | 4 | 4 / 4 proven |
+| `memonly` | one memory window filling the whole map | 4 | 4 / 4 proven |
 | `cnt` | counters: up, up / down, down only, steps > 1, saturation, thresholds, wrap with overflow / underflow, RW and RC, 32 bits | 4 | 4 / 4 proven |
 | `hwb` | we / hwset / hwclr on RW, W1S, W1T, RS fields, swmod / swacc, hw = rw flags, edge interrupts, enable / mask, an alias writing those fields | 4 | 4 / 4 proven |
 | `rdl` | W1S / W1T / RS and RW in one register, W0C / RC / W1C flags with irq, PULSE + RO on the same bits, SET / CLEAR / TOGGLE / read-only aliases of an RW register, an alias writing W1S / W1T / RS fields | 4 | 4 / 4 proven |

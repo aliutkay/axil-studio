@@ -18,6 +18,28 @@ Geliştirme aşamaları: **early-alpha → alpha → beta → release**. AXIL St
 
 
 
+## early-alpha 0.1.116 — axilgen: harici register'lar, bellek pencereleri ve hata yanıtları (3.3b, F grubu tamamlandı)
+
+- SystemRDL `external`: register'ı IP tutar. Erişim bir clock `o_<reg>_req` verir (`o_<reg>_req_is_wr`,
+  RW alanlar için `o_<reg>_wr_data` / `o_<reg>_wr_biten`); IP `i_<reg>_rd_ack` + `i_<reg>_rd_data` /
+  `i_<reg>_wr_ack` ile aynı clock'ta ya da sonra bitirir (PeakRDL-regblock gibi). 32 bit, özelliksiz RW ve RO
+  alanlar; alias, strobe ve tampon yok.
+- Aynı anda tek harici erişim: harici yazma ve okuma sırayla gider, diğer erişimler beklemeden sürer; yanıtlar
+  sırasını korur.
+- PeakRDL `err_if_bad_addr` (kullanılmayan offset) ve `err_if_bad_rw` (yazılacak bir şeyi olmayan register'a
+  yazma / okunacak bir şeyi olmayanı okuma) SLVERR verir; ikisi de varsayılan olarak kapalı. HDL spec'e
+  yalnızca kullanıldığında yazılır.
+- V5: `ext`, `ext2`, `err` haritaları 4 / 4 parametre setinde kanıtlandı; kanıt IP'nin bir clock içinde
+  yanıt verdiğini varsayar, bekleme sınırları bu bir clock kadar büyüdü. 18 mutasyonun hepsi yakalandı; Icarus
+  testbench (`ext_regs`, 0 / 1 / 3 clock gecikmeli ack) 18'in 15'ini yakalıyor, eşzamanlılık durumları
+  yalnızca kanıtta.
+- SystemRDL `mem`: `mementries` (2'nin kuvveti, offset pencere boyutunun katı) ile harici register bir bellek
+  penceresi olur; her girdi pencereye düşer, IP ayrıca girdinin byte adresini `o_<reg>_addr` ile alır
+  (PeakRDL `addr`). `mem` ve `memonly` haritaları 4 / 4 kanıtlandı; 7 mutasyonun hepsi hem V5 hem Icarus
+  (`mem_win`) tarafından yakalandı. Proje register haritası, C başlığı, Excel ve Debug Bridge pencereyi ilk
+  girdisiyle gösterir.
+- Mevcut haritaların çıktısı birebir aynı (67 golden dosyası).
+
 ## early-alpha 0.1.115 — axilgen: tetikli okuma / yazma tamponları (3.3b, D grubu tamamlandı)
 
 - PeakRDL `wbuffer_trigger` / `rbuffer_trigger`: tampon bir girişle (`true`: `i_<reg>_wbuffer_trigger` /

@@ -169,6 +169,40 @@ SPECS = {
         R("MIXD", 0x28, regwidth=64, buffer_writes=True, buffer_reads=True, rbuffer_trigger="CTRL.LATCH",
           fields=[F("Z", 0, 64, "RW", 3)]),
     ]),
+    # SystemRDL external registers and PeakRDL err_if_bad_addr / err_if_bad_rw (3.3b batch F): an
+    # external register with RW and RO fields, a read-only one (no write side), next to an RW, a
+    # read-only and a write-only register and unused offsets
+    "ext": ModuleSpec("v5_ext", "", [
+        R("CTRL", 0x00, fields=[F("EN", 0, 1, "RW", 1), F("MODE", 4, 4, "RW", 5)]),
+        R("XRW", 0x04, external=True, fields=[F("A", 0, 16, "RW"), F("B", 20, 8, "RO")]),
+        R("XRO", 0x08, external=True, fields=[F("ID", 0, 32, "RO")]),
+        R("STAT", 0x0C, fields=[F("LVL", 0, 8, "RO"), F("CLR", 8, 1, "RC")]),
+        R("KICK", 0x10, wr_strobe=True, fields=[F("GO", 0, 1, "PULSE")]),
+        R("LAST", 0x18, fields=[F("V", 0, 32, "RW", 7)]),
+    ], err_if_bad_addr=True, err_if_bad_rw=True),
+    # external registers without error responses; error responses without external registers
+    "ext2": ModuleSpec("v5_ext2", "", [
+        R("XA", 0x00, external=True, fields=[F("D", 0, 32, "RW")]),
+        R("XB", 0x04, external=True, fields=[F("D", 0, 8, "RW"), F("S", 8, 8, "RO")]),
+        R("CTRL", 0x08, fields=[F("EN", 0, 1, "RW")]),
+    ]),
+    # SystemRDL mem windows (3.3b batch F): an RW window of 4 entries and a read-only one of 2 between
+    # an external register and internal ones, with the error responses; a window filling the whole map
+    "mem": ModuleSpec("v5_mem", "", [
+        R("CTRL", 0x00, fields=[F("EN", 0, 1, "RW", 1)]),
+        R("XR", 0x04, external=True, fields=[F("D", 0, 16, "RW")]),
+        R("ROM", 0x08, external=True, mementries=2, fields=[F("W", 0, 32, "RO")]),
+        R("RAM", 0x10, external=True, mementries=4, fields=[F("LO", 0, 16, "RW"), F("HI", 24, 8, "RW")]),
+        R("STAT", 0x20, fields=[F("ST", 0, 4, "RO")]),
+    ], err_if_bad_addr=True, err_if_bad_rw=True),
+    "memonly": ModuleSpec("v5_memonly", "", [
+        R("MBUF", 0x00, external=True, mementries=4, fields=[F("D", 0, 32, "RW")]),
+    ]),
+    "err": ModuleSpec("v5_err", "", [
+        R("CTRL", 0x00, fields=[F("EN", 0, 1, "RW")]),
+        R("STAT", 0x04, fields=[F("ST", 0, 4, "RO")]),
+        R("CMD", 0x0C, fields=[F("GO", 0, 1, "PULSE"), F("ARG", 4, 4, "PULSE")]),
+    ], err_if_bad_addr=True),
     # a sparse map with a high offset (REG_AW = 4) and full-width W1C / PULSE registers
     "sparse": ModuleSpec("v5_sparse", "", [
         R("FLAGS", 0x00, fields=[F("FLAGS", 0, 32, "W1C", irq=True)]),
@@ -311,6 +345,56 @@ def wide_model(a, r, aw, outs, invariants, model_rd, spec=None):
         model_rd[(r.name, k)] = f"{src}[{32 * k + 31}:{32 * k}]"
 
 
+def ext_model(a, r, aw, outs, invariants, model_rd):
+    """Model of a SystemRDL external register (PeakRDL-regblock external interface): a write commit
+    requests a write (data, bit enables of the RW fields) when it has RW fields, a read commit a read;
+    the access waits until the IP's ack (in its clock or later); the read data is the IP's, taken with
+    the ack."""
+    n, wr = r.name.lower(), r.mask_of("RW")
+
+    def hit(i):
+        """f_widx / f_ridx is r (a memory window, SystemRDL mem: one of its entries)."""
+        if not r.mementries:
+            return f"{i} == {aw}'d{r.index}"
+        k = r.mementries.bit_length() - 1
+        return "1'b1" if k >= aw else f"{i}[{aw - 1}:{k}] == {aw - k}'d{r.index >> k}"
+    a(f"\twire\tm_xrq_{n} = f_rc && {hit('f_ridx')};")
+    a(f"\twire\tm_xwq_{n} = " + (f"f_wc && {hit('f_widx')};" if wr else "1'b0;"))
+    for d, ack in (("r", f"i_{n}_rd_ack"), ("w", f"i_{n}_wr_ack")):
+        if d == "w" and not wr:
+            continue
+        a(f"\treg\tm_x{d}p_{n};\t// {'read' if d == 'r' else 'write'} waiting for the ack")
+        a("\talways @(posedge S_AXI_ACLK)")
+        a(f"\tif (!S_AXI_ARESETN) m_x{d}p_{n} <= 0;")
+        a(f"\telse if (m_x{d}q_{n}) m_x{d}p_{n} <= !{ack};")
+        a(f"\telse if ({ack}) m_x{d}p_{n} <= 0;")
+        invariants.append(f"m_x{d}p_{n} == ext_{d}p_{n}")
+    outs.append((f"o_{n}_req", f"m_xrq_{n} || m_xwq_{n}"))
+    outs.append((f"o_{n}_req_is_wr", f"m_xwq_{n}"))
+    if r.mementries:                    # byte address of the entry, with the request
+        k = r.mem_aw - 2
+        outs.append((f"o_{n}_addr", (f"m_xwq_{n} ? {{ f_widx[{k - 1}:0], 2'b00 }} : " if wr else "")
+                     + f"m_xrq_{n} ? {{ f_ridx[{k - 1}:0], 2'b00 }} : o_{n}_addr"))
+    if wr:
+        outs.append((f"o_{n}_wr_data", f"m_xwq_{n} ? f_wdata : o_{n}_wr_data"))
+        bits = "{ " + ", ".join(f"{{8{{f_wstrb[{i}]}}}}" for i in (3, 2, 1, 0)) + " }"
+        outs.append((f"o_{n}_wr_biten", f"m_xwq_{n} ? ({bits} & 32'h{wr:08X}) : o_{n}_wr_biten"))
+    model_rd[r.name] = "32'h0"
+
+
+def resp_model(a, spec, aw):
+    """Expected BRESP / RRESP (PeakRDL err_if_bad_addr / err_if_bad_rw), taken at the commit."""
+    used = {r.index + k: r for r in spec.regs for k in range(r.slots)}
+    for d, c, i, ok, ans in (("b", "f_wc", "f_widx", "sw_writable", "S_AXI_BVALID"),
+                             ("r", "f_rc", "f_ridx", "sw_readable", "S_AXI_RVALID")):
+        bad = [k for k in range(1 << aw) if (k not in used and spec.err_if_bad_addr)
+               or (k in used and spec.err_if_bad_rw and not getattr(used[k], ok))]
+        a(f"\treg\t[1:0]\tm_{d}resp;\t// {'write' if d == 'b' else 'read'} response")
+        a("\talways @(posedge S_AXI_ACLK)")
+        a(f"\tif ({c}) m_{d}resp <= (" + (" || ".join(f"{i} == {aw}'d{k}" for k in bad) or "1'b0") + ") ? 2'b10 : 2'b00;")
+        a(f"\talways @(*) if (f5_past_valid && S_AXI_ARESETN && {ans}) assert(S_AXI_{d.upper()}RESP == m_{d}resp);")
+
+
 def harness(spec: ModuleSpec):
     """Verilog text of the V5 harness, placed inside the generated module."""
     aw = spec.reg_aw
@@ -324,7 +408,8 @@ def harness(spec: ModuleSpec):
     a("\twire\t[3:0]\tf_w_head_strb, f_w_next_strb;")
     a("\twire\t[2:0]\tf_aw_cnt, f_w_cnt, f_ar_cnt;")
     a("\tfaxil_slave_props #(.AW(C_AXI_ADDR_WIDTH), .DW(32), .F_DEPTH(4), .F_LGDEPTH(3),")
-    a(f"\t\t.F_MAXWAIT({F_MAXWAIT}), .F_OPT_OKAY_ONLY(1'b1))")
+    # external accesses: an ack up to one clock later
+    a(f"\t\t.F_MAXWAIT({F_MAXWAIT + (G.EXT_WAIT if spec.externals else 0)}), .F_OPT_OKAY_ONLY(1'b{0 if spec.has_err else 1}))")
     a("\tfprops(.clk(S_AXI_ACLK), .resetn(S_AXI_ARESETN),")
     a("\t\t.AWVALID(S_AXI_AWVALID), .AWREADY(S_AXI_AWREADY), .AWADDR(S_AXI_AWADDR), .AWPROT(S_AXI_AWPROT),")
     a("\t\t.WVALID(S_AXI_WVALID), .WREADY(S_AXI_WREADY), .WDATA(S_AXI_WDATA), .WSTRB(S_AXI_WSTRB),")
@@ -344,14 +429,17 @@ def harness(spec: ModuleSpec):
     a("\t// answered is at most one per direction: the response shown (B / R).")
     a("\twire\tf_wc = S_AXI_ARESETN && axil_write_ready;")
     a("\twire\tf_rc = S_AXI_ARESETN && axil_read_ready;")
-    a("\twire\t[2:0]\tf_wdone = S_AXI_BVALID ? 1 : 0, f_rdone = S_AXI_RVALID ? 1 : 0;")
+    # an external access waiting for its ack is carried out and not answered too (like B / R shown)
+    wans = "(S_AXI_BVALID || ext_wpend)" if spec.externals else "S_AXI_BVALID"
+    rans = "(S_AXI_RVALID || ext_rpend)" if spec.externals else "S_AXI_RVALID"
+    a(f"\twire\t[2:0]\tf_wdone = {wans} ? 1 : 0, f_rdone = {rans} ? 1 : 0;")
     a("\twire\tf_awq = f_aw_cnt > f_wdone, f_wq = f_w_cnt > f_wdone, f_arq = f_ar_cnt > f_rdone;")
     a("\twire\t[C_AXI_ADDR_WIDTH-1:0]\tf_waddr = !f_awq ? S_AXI_AWADDR")
-    a("\t\t\t: S_AXI_BVALID ? f_aw_next : f_aw_head;")
-    a("\twire\t[31:0]\tf_wdata = !f_wq ? S_AXI_WDATA : S_AXI_BVALID ? f_w_next_data : f_w_head_data;")
-    a("\twire\t[3:0]\tf_wstrb = !f_wq ? S_AXI_WSTRB : S_AXI_BVALID ? f_w_next_strb : f_w_head_strb;")
+    a(f"\t\t\t: {wans} ? f_aw_next : f_aw_head;")
+    a(f"\twire\t[31:0]\tf_wdata = !f_wq ? S_AXI_WDATA : {wans} ? f_w_next_data : f_w_head_data;")
+    a(f"\twire\t[3:0]\tf_wstrb = !f_wq ? S_AXI_WSTRB : {wans} ? f_w_next_strb : f_w_head_strb;")
     a("\twire\t[C_AXI_ADDR_WIDTH-1:0]\tf_raddr = !f_arq ? S_AXI_ARADDR")
-    a("\t\t\t: S_AXI_RVALID ? f_ar_next : f_ar_head;")
+    a(f"\t\t\t: {rans} ? f_ar_next : f_ar_head;")
     a(f"\twire\t[{aw-1}:0]\tf_widx = f_waddr[{aw+1}:2];")
     a(f"\twire\t[{aw-1}:0]\tf_ridx = f_raddr[{aw+1}:2];")
     a("")
@@ -476,8 +564,24 @@ def harness(spec: ModuleSpec):
     for r in regs:                     # wide / buffered registers: byte by byte, word by word
         if r.wordwise and r not in triggered:
             wide_model(a, r, aw, outs, invariants, model_rd)
+    for r in spec.externals:           # external registers: the request and the IP's answer
+        ext_model(a, r, aw, outs, invariants, model_rd)
+    if spec.externals:
+        xs, ws = spec.externals, [r for r in spec.externals if r.mask_of("RW")]
+        any_ = lambda pre, rs: "(" + (" || ".join(f"{pre}_{r.name.lower()}" for r in rs) or "1'b0") + ")"
+        a("\t// one external access at a time (PeakRDL); responses in order: no write commit while an")
+        a("\t// external write waits, no read commit while an external read waits, no external read while an")
+        a("\t// external write starts or waits and no external write while an external read starts or waits")
+        a("\talways @(*) if (f5_past_valid && S_AXI_ARESETN) begin")
+        a(f"\t\tif ({any_('m_xwp', ws)}) assert(!f_wc);")
+        a(f"\t\tif ({any_('m_xrp', xs)}) assert(!f_rc);")
+        a(f"\t\tif ({any_('m_xwp', ws)} || {any_('m_xwq', ws)}) assert(!{any_('m_xrq', xs)});")
+        a(f"\t\tif ({any_('m_xrp', xs)}) assert(!{any_('m_xwq', ws)});")
+        a("\tend")
+    if spec.has_err:
+        resp_model(a, spec, aw)
     for r in regs:
-        if r.alias or r.wordwise:
+        if r.alias or r.wordwise or r.external:
             continue
         n = r.name.lower()
         hit = hits(r)
@@ -674,7 +778,7 @@ def harness(spec: ModuleSpec):
     a("")
     a("\t// expected read data, taken at the read commit")
     a("\treg\t[31:0]\tm_rdata;")
-    a("\talways @(posedge S_AXI_ACLK)")
+    a("\talways @(posedge S_AXI_ACLK) begin")
     a("\tif (f_rc)")
     a(f"\t\tcase (f_ridx)")
     for r in regs:
@@ -682,6 +786,10 @@ def harness(spec: ModuleSpec):
             a(f"\t\t{aw}'d{r.index + k}:\tm_rdata <= {model_rd[(r.name, k)] if r.wordwise else model_rd[r.name]};")
     a("\t\tdefault:\tm_rdata <= 32'h0;")
     a("\t\tendcase")
+    for r in spec.externals:           # external read data: with the ack
+        n = r.name.lower()
+        a(f"\tif (i_{n}_rd_ack && (m_xrq_{n} || m_xrp_{n})) m_rdata <= i_{n}_rd_data & 32'h{r.mask_of('RW', 'RO'):08X};")
+    a("\tend")
     a("")
     a("\talways @(*) if (f5_past_valid && S_AXI_ARESETN) begin")
     a("\t\tif (S_AXI_RVALID) assert(S_AXI_RDATA == m_rdata);")

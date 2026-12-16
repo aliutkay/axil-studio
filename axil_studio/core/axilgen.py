@@ -61,6 +61,7 @@ EDITOR_KINDS = ("RW", "RO", "PULSE", "W1C", "CONST")
 STORED_KINDS = ("W1S", "W1T", "RS")
 # IP event flags (i_ sets them, held until the bus clears them), besides W1C
 STICKY_KINDS = ("W0C", "RC")
+SW_WRITE_KINDS = ("RW", "PULSE", "W1C", "W1S", "W1T", "W0C", "RS")    # a bus write changes them (not RO, CONST, RC)
 # SystemRDL field properties of step 3.3b batch B and the kinds they apply to
 HW_WRITE_KINDS = ("RW",) + STORED_KINDS                 # hwset / hwclr / we: the IP also writes the field
 FLAG_KINDS = ("W1C",) + STICKY_KINDS                     # hw = rw, intr type, enable / mask
@@ -287,6 +288,16 @@ class RegSpec:
     # then reads the latched value. A write in the trigger clock waits for the next trigger.
     wbuffer_trigger: str = ""
     rbuffer_trigger: str = ""
+    # SystemRDL external (3.3b batch F, PeakRDL-regblock's external interface): no storage here; a bus
+    # access gives a request o_<reg>_req (o_<reg>_req_is_wr, o_<reg>_wr_data, o_<reg>_wr_biten) and
+    # waits for the IP's i_<reg>_rd_ack (with i_<reg>_rd_data) / i_<reg>_wr_ack, in that clock or later;
+    # one external access at a time. A register without RW fields has no write side (a write gets no
+    # request and is answered at once). Its fields (RW / RO) only describe the bits.
+    external: bool = False
+    # SystemRDL mem (3.3b batch F): mementries > 0 makes an external register a memory window of
+    # mementries 32-bit entries (a power of two, the offset a multiple of the window size); the IP also
+    # gets o_<reg>_addr, the byte address of the entry in the window (PeakRDL's addr)
+    mementries: int = 0
 
     @property
     def index(self):
@@ -297,12 +308,32 @@ class RegSpec:
         return max(1, self.regwidth // 32)
 
     @property
+    def slots(self):
+        """Word addresses taken (a memory window: its entries)."""
+        return self.mementries or self.words
+
+    @property
+    def mem_aw(self):
+        """Bits of o_<reg>_addr, the byte address in a memory window (0: not a memory window)."""
+        return (self.mementries - 1).bit_length() + 2 if self.mementries else 0
+
+    @property
     def wordwise(self):
         """Generated word by word (a wide or a buffered register, _wide_logic)."""
         return self.words > 1 or self.buffer_writes or self.buffer_reads
 
     def kinds(self):
         return {f.kind for f in self.fields}
+
+    @property
+    def sw_writable(self):
+        """A bus write can change something (err_if_bad_rw: a write of a register without is an error)."""
+        return bool(self.alias) or any(f.kind in SW_WRITE_KINDS or f.counter for f in self.fields)
+
+    @property
+    def sw_readable(self):
+        """A bus read returns something (err_if_bad_rw: a read of a register without is an error)."""
+        return bool(self.alias) or any(f.kind != "PULSE" for f in self.fields)
 
     @property
     def access(self):
@@ -341,7 +372,7 @@ class RegSpec:
 
     def read_side_effect(self):
         """Reading the register changes something (Debug Bridge: never polled)."""
-        return self.rd_strobe or bool(self.mask_of(*READ_SIDE_EFFECT_KINDS))
+        return self.rd_strobe or self.external or bool(self.mask_of(*READ_SIDE_EFFECT_KINDS))
 
     def to_dict(self):
         d = {"name": self.name, "offset": f"0x{self.offset:02X}", "desc": self.desc,
@@ -360,6 +391,10 @@ class RegSpec:
         for k in ("wbuffer_trigger", "rbuffer_trigger"):
             if getattr(self, k):
                 d[k] = swwe_out(getattr(self, k))
+        if self.external:
+            d["external"] = True
+        if self.mementries:
+            d["mementries"] = self.mementries
         return d
 
     @staticmethod
@@ -371,7 +406,8 @@ class RegSpec:
                        bool(d.get("wr_strobe", False)), bool(d.get("rd_strobe", False)),
                        [FieldSpec.from_dict(f, rw) for f in d.get("fields", [])], str(d.get("alias", "")),
                        rw, bool(d.get("buffer_writes", False)), bool(d.get("buffer_reads", False)),
-                       swwe_in(d.get("wbuffer_trigger")), swwe_in(d.get("rbuffer_trigger")))
+                       swwe_in(d.get("wbuffer_trigger")), swwe_in(d.get("rbuffer_trigger")),
+                       bool(d.get("external", False)), int(d.get("mementries", 0)))
 
 
 @dataclass
@@ -387,6 +423,10 @@ class ModuleSpec:
     unplaced: List[FieldSpec] = field(default_factory=list)   # bit fields not in a register yet
                             # (e.g. imported from the ports of the IP core); not part of the HDL
     panel: str = ""         # IP interface id (axil_studio.interfaces); "" = none
+    # PeakRDL-regblock err_if_bad_addr / err_if_bad_rw (3.3b batch F): SLVERR for an access of an
+    # unused offset / a write of a register with nothing to write or a read of one with nothing to read
+    err_if_bad_addr: bool = False
+    err_if_bad_rw: bool = False
 
     # -------------------------------------------------------------- persistence
     def to_dict(self):
@@ -394,7 +434,9 @@ class ModuleSpec:
                 "desc": self.desc, "packed": self.packed, "ip_version": self.version,
                 "registers": [r.to_dict() for r in sorted(self.registers, key=lambda r: r.offset)],
                 **({"unplaced": [f.to_dict() for f in self.unplaced]} if self.unplaced else {}),
-                **({"panel": self.panel} if self.panel else {})}
+                **({"panel": self.panel} if self.panel else {}),
+                **({"err_if_bad_addr": True} if self.err_if_bad_addr else {}),
+                **({"err_if_bad_rw": True} if self.err_if_bad_rw else {})}
 
     @staticmethod
     def from_dict(d):
@@ -404,7 +446,8 @@ class ModuleSpec:
         return ModuleSpec(d.get("module", "my_ip_axil"), d.get("desc", ""),
                           [RegSpec.from_dict(r) for r in d.get("registers", [])],
                           bool(d.get("packed", True)), str(d.get("ip_version", "1.0.0")),
-                          [FieldSpec.from_dict(f) for f in d.get("unplaced", [])], str(d.get("panel", "")))
+                          [FieldSpec.from_dict(f) for f in d.get("unplaced", [])], str(d.get("panel", "")),
+                          bool(d.get("err_if_bad_addr", False)), bool(d.get("err_if_bad_rw", False)))
 
     def save(self, path):
         write_json(path, self.to_dict(), ensure_ascii=True)
@@ -424,7 +467,7 @@ class ModuleSpec:
     @property
     def reg_aw(self):
         """Word-address bits needed to decode every register."""
-        top = max((r.index + r.words - 1 for r in self.registers), default=0)
+        top = max((r.index + r.slots - 1 for r in self.registers), default=0)
         return max(1, top.bit_length())
 
     @property
@@ -437,6 +480,14 @@ class ModuleSpec:
 
     def has_irq(self):
         return any(f.irq for r in self.registers for f in r.fields)
+
+    @property
+    def externals(self):
+        return [r for r in self.regs if r.external]
+
+    @property
+    def has_err(self):
+        return self.err_if_bad_addr or self.err_if_bad_rw
 
     # -------------------------------------------------------------- validation
     def validate(self, hdl_only=False):
@@ -473,12 +524,13 @@ class ModuleSpec:
                 errs.append(tr("{0}: offset must be a multiple of 4 (0x{1:X})").format(r.name, r.offset))
             elif r.offset >= 0x100000000:
                 errs.append(tr("{0}: offset 0x{1:X} does not fit in 32 bits").format(r.name, r.offset))
-            for k in range(r.words):        # a wide register takes every word up to its top one
+            for k in range(r.slots):        # a wide register / memory window takes every word up to its top one
                 o = r.offset + 4 * k
                 if o in seen_offs:
                     errs.append(tr("{0}: offset 0x{1:02X} is the same as {2}").format(r.name, o, seen_offs[o]))
                 seen_offs[o] = r.name
             errs.extend(self._wide_errors(r))
+            errs.extend(self._external_errors(r))
             if not r.fields:
                 errs.append(tr("{0}: at least one bit field is needed").format(r.name))
             if r.alias:
@@ -528,14 +580,10 @@ class ModuleSpec:
                         if p in ports:
                             errs.append(tr("{0}: port name '{1}' clashes with {2}").format(where, p, ports[p]))
                         ports[p] = where
-            for flag, suffix in ((r.wr_strobe, "wr"), (r.rd_strobe, "rd"),
-                                 (r.wbuffer_trigger == "true", "wbuffer_trigger"),
-                                 (r.rbuffer_trigger == "true", "rbuffer_trigger")):
-                if flag:
-                    p = f"{'i' if 'trigger' in suffix else 'o'}_{r.name.lower()}_{suffix}"
-                    if p in ports:
-                        errs.append(tr("{0}: port name '{1}' clashes").format(r.name, p))
-                    ports[p] = r.name
+            for _, _, p, _ in reg_ports(r):
+                if p in ports:
+                    errs.append(tr("{0}: port name '{1}' clashes").format(r.name, p))
+                ports[p] = r.name
             if r.rd_strobe and not r.kinds() - {"PULSE"}:
                 errs.append(tr("{0}: a read strobe is meaningless on a register with nothing to read").format(r.name))
         return errs
@@ -574,6 +622,30 @@ class ModuleSpec:
         for k in range(r.words):         # the word registers of the project's register map (word_regs)
             if f"{r.name}_{k}".upper() in names:
                 errs.append(tr("{0}: the name of its word {1} ({0}_{1}) is already a register").format(r.name, k))
+        return errs
+
+    def _external_errors(self, r):
+        """A SystemRDL external register (3.3b batch F): 32 bits, RW / RO fields without properties,
+        no alias, strobes or buffers, nothing else refers to it."""
+        errs = []
+        if r.mementries:
+            n = r.mementries
+            if not r.external:
+                errs.append(tr("{0}: a memory window (mementries) is external").format(r.name))
+            if n < 2 or n & (n - 1) or r.offset % (4 * n):
+                errs.append(tr("{0}: mementries must be a power of two (2 or more) and the offset a multiple of "
+                               "the window size (0x{1:X})").format(r.name, 4 * n))
+        if not r.external:
+            if r.alias and any(p.external and p.name.upper() == r.alias.upper() for p in self.registers):
+                errs.append(tr("{0}: an alias of an external register is not supported").format(r.name))
+            return errs
+        if r.alias or r.regwidth != 32 or r.buffer_writes or r.buffer_reads or r.wr_strobe or r.rd_strobe:
+            errs.append(tr("{0}: an external register is 32 bits, without alias, access strobes or buffers").format(r.name))
+        for f in r.fields:
+            plain = not (f.irq or f.sync or f.hwset or f.hwclr or f.we or f.swmod or f.swacc or f.hw
+                         or f.intr_type or f.irq_enable or f.irq_mask or f.counter or f.swwe or f.swwel)
+            if f.kind not in ("RW", "RO") or not plain:
+                errs.append(tr("{0}.{1}: an external register holds only RW and RO fields without properties").format(r.name, f.name))
         return errs
 
     def _alias_errors(self, r):
@@ -675,13 +747,14 @@ class ModuleSpec:
         """The register (not r) a buffer trigger names, or None (a field or an input)."""
         if "." in text or text == "true":
             return None
-        return next((p for p in self.registers if p.name.upper() == text.upper() and p is not r and not p.alias), None)
+        return next((p for p in self.registers if p.name.upper() == text.upper() and p is not r and not p.alias
+                     and not p.external), None)
 
     def ref_field(self, r, text):
         """(register, field) named by FIELD (in register r) or REG.FIELD, or None."""
         reg_name, _, f_name = text.rpartition(".")
         reg = r if not reg_name else next((p for p in self.registers if p.name.upper() == reg_name.upper()), None)
-        if reg is None:
+        if reg is None or reg.external:          # an external register's fields have no value here
             return None
         f = next((g for g in reg.fields if g.name.upper() == f_name.upper()), None)
         return (reg, f) if f is not None else None
@@ -702,9 +775,36 @@ def port_names(reg, f):
     return [p for p, _w, _c in field_ports(reg, f)]
 
 
+def reg_ports(r):
+    """(direction, width, name, comment) of the ports of register r itself (not of its fields)."""
+    n, ports = r.name.lower(), []
+    if r.wr_strobe:
+        ports.append(("output", 1, f"o_{n}_wr", f"{r.name} write strobe"))
+    if r.rd_strobe:
+        ports.append(("output", 1, f"o_{n}_rd", f"{r.name} read strobe"))
+    for k in ("wbuffer_trigger", "rbuffer_trigger"):
+        if getattr(r, k) == "true":
+            ports.append(("input", 1, f"i_{n}_{k}",
+                          f"{r.name} {'commits the write buffer' if k[0] == 'w' else 'latches the read buffer'}"))
+    if r.external:
+        ports += [("output", 1, f"o_{n}_req", f"{r.name} external: access request"),
+                  ("output", 1, f"o_{n}_req_is_wr", f"{r.name} external: 1 = write")]
+        if r.mementries:
+            ports.append(("output", r.mem_aw, f"o_{n}_addr",
+                          f"{r.name} external: byte address in the window ({r.mementries} entries)"))
+        if r.mask_of("RW"):
+            ports += [("output", 32, f"o_{n}_wr_data", f"{r.name} external: write data"),
+                      ("output", 32, f"o_{n}_wr_biten", f"{r.name} external: write bit enables")]
+        ports += [("input", 1, f"i_{n}_rd_ack", f"{r.name} external: read done"),
+                  ("input", 32, f"i_{n}_rd_data", f"{r.name} external: read data (with rd_ack)")]
+        if r.mask_of("RW"):
+            ports.append(("input", 1, f"i_{n}_wr_ack", f"{r.name} external: write done"))
+    return ports
+
+
 def field_ports(reg, f):
-    """(name, width, comment) of the IP-side ports of a field (an alias register has none)."""
-    if reg.alias:
+    """(name, width, comment) of the IP-side ports of a field (an alias or external register has none)."""
+    if reg.alias or reg.external:
         return []
     base = fbase(reg, f)
     main = {"RW": [f"o_{base}"], "PULSE": [f"o_{base}"], "RO": [f"i_{base}"],
@@ -812,12 +912,17 @@ def gen_verilog(spec: ModuleSpec, template=EASYAXIL):
          "// With OPT_SKIDBUFFER=1 skidbuffer.v (wb2axip) is needed.",
          "//",
          "// Register map"]
+    if spec.has_err:
+        H.insert(-1, "// Error responses (SLVERR): " + ", ".join(
+            k for k in ("err_if_bad_addr", "err_if_bad_rw") if getattr(spec, k)))
+        H.insert(-1, "//")
     for r in regs:
         strobes = (" wr_strobe" if r.wr_strobe else "") + (" rd_strobe" if r.rd_strobe else "") + \
                   (f" alias of {r.alias}" if r.alias else "") + \
                   (f" regwidth {r.regwidth}" if r.words > 1 else "") + \
                   (" buffer_writes" if r.buffer_writes else "") + (" buffer_reads" if r.buffer_reads else "") + \
-                  "".join(f" {k} = {getattr(r, k)}" for k in ("wbuffer_trigger", "rbuffer_trigger") if getattr(r, k))
+                  "".join(f" {k} = {getattr(r, k)}" for k in ("wbuffer_trigger", "rbuffer_trigger") if getattr(r, k)) + \
+                  (" external" if r.external else "") + (f" mementries {r.mementries}" if r.mementries else "")
         H.append(f"//   0x{r.offset:02X}  {r.name:<16} {r.access}{strobes}")
         for f in sorted(r.fields, key=lambda f: -f.lsb):
             extra = (" irq" if f.irq else "") + (" sync" if f.sync else "")
@@ -929,6 +1034,11 @@ def gen_verilog(spec: ModuleSpec, template=EASYAXIL):
     rw_plain = [r for r in rw if r not in rw_hw]
     if rw_hw:
         D.append("\twire\t[31:0]\t" + ", ".join(f"r_next_{n(r)}" for r in rw_hw) + ";")
+    exts = spec.externals
+    regs = [r for r in regs if not r.external]
+    if exts or spec.has_err:
+        D += [""] + _ext_declarations(spec, exts, sel, idx)
+        t = _ext_handshake(t, spec, exts)
     t = _template_replace(t, "\treg\t[31:0]\tr0, r1, r2, r3;\n\twire\t[31:0]\twskd_r0, wskd_r1, wskd_r2, wskd_r3;\n",
                           "\n".join(D) + "\n", "r0..r3 declarations")
 
@@ -1315,6 +1425,10 @@ def gen_verilog(spec: ModuleSpec, template=EASYAXIL):
     a("\tbegin")
     a(f"\t\tcase({sel('arskd_addr')})")
     for r in spec.regs:
+        if r.external:
+            if not r.mementries:            # a memory window: default (0), its data with its rd_ack
+                a(f"\t\t{idx(r)}:\taxil_read_data\t<= 0;\t// external: i_{r.name.lower()}_rd_data with its rd_ack (below)")
+            continue
         if not r.wordwise:
             a(f"\t\t{idx(r)}:\taxil_read_data\t<= {_concat(r, read_val)};")
             continue
@@ -1328,7 +1442,12 @@ def gen_verilog(spec: ModuleSpec, template=EASYAXIL):
     a("")
     a("\t\tif (OPT_LOWPOWER && !axil_read_ready)")
     a("\t\t\taxil_read_data <= 0;")
+    for r in exts:
+        a(f"\t\tif (ext_rack_{r.name.lower()})")
+        a(f"\t\t\taxil_read_data <= i_{r.name.lower()}_rd_data & {_hex(32, r.mask_of('RW', 'RO'))};")
     a("\tend")
+    if exts or spec.has_err:
+        _ext_logic(a, spec, exts, sel, idx)
     a("")
     before, after = _template_cut(t, "\t// apply_wstrb(old_data, new_data, write_strobes)\n",
                                   "\tfunction [C_AXI_DATA_WIDTH-1:0]\tapply_wstrb;", "register logic")
@@ -1337,8 +1456,199 @@ def gen_verilog(spec: ModuleSpec, template=EASYAXIL):
     # ---------------------------------------------------------------- formal: r0..r3 checks
     # the rest of the formal section (faxil_slave checks, cover) is kept
     before, after = _template_cut(t, "`define\tCHECK_REGISTERS\n", "\t// }}}\n\t////", "CHECK_REGISTERS")
-    t = before + "\t// (easyaxil's faxil_register checks of r0..r3 do not apply to this register map)\n" + after
+    t = before + "\t// (easyaxil's faxil_register checks of r0..r3 do not apply to this register map)\n" \
+        + _ext_formal(exts) + after
     return "\n".join(H) + "\n" + t
+
+
+def _ext_declarations(spec, exts, sel, idx):
+    """Declarations of the external-access and error-response logic (they come before the handshake)."""
+    D = []
+    if exts:
+        D.append("\t// External registers (SystemRDL external): one access at a time, ended by the IP's ack")
+        for r in exts:
+            n = r.name.lower()
+            D.append(f"\twire\text_rreq_{n} = axil_read_ready && {_hit(r, 'arskd_addr', spec.reg_aw)};")
+            D.append(f"\twire\text_rack_{n} = i_{n}_rd_ack && (ext_rreq_{n} || ext_rp_{n});")
+            if r.mask_of("RW"):
+                D.append(f"\twire\text_wreq_{n} = axil_write_ready && {_hit(r, 'awskd_addr', spec.reg_aw)};")
+                D.append(f"\twire\text_wack_{n} = i_{n}_wr_ack && (ext_wreq_{n} || ext_wp_{n});")
+        D.insert(1, "\treg\t" + ", ".join(f"ext_rp_{r.name.lower()}" for r in exts) + ";\t// read waiting for rd_ack")
+        w = [r for r in exts if r.mask_of("RW")]
+        if w:
+            D.insert(2, "\treg\t" + ", ".join(f"ext_wp_{r.name.lower()}" for r in w) + ";\t// write waiting for wr_ack")
+        any_ = lambda pre, rs: " || ".join(f"{pre}_{r.name.lower()}" for r in rs) or "1'b0"
+        D.append(f"\twire\text_rreq = {any_('ext_rreq', exts)}, ext_rack = {any_('ext_rack', exts)}, "
+                 f"ext_rpend = {any_('ext_rp', exts)};")
+        D.append(f"\twire\text_wreq = {any_('ext_wreq', w)}, ext_wack = {any_('ext_wack', w)}, "
+                 f"ext_wpend = {any_('ext_wp', w)};")
+        # an external write and an external read never start together (one request port per register);
+        # when both wait they take turns
+        D.append("\treg\text_rturn;\t// an external read goes first when both wait (set by an external write)")
+        D.append("\twire\text_rwant;\t// a read waits and could start (but for external accesses)")
+        D.append("\twire\text_waddr = " + (" || ".join(f"{_hit(r, 'awskd_addr', spec.reg_aw)}" for r in w) or "1'b0")
+                 + ";\t// the write waiting is to an external register")
+        D.append("\twire\text_raddr = " + " || ".join(f"{_hit(r, 'arskd_addr', spec.reg_aw)}" for r in exts)
+                 + ";\t// the read waiting is of an external register")
+    if spec.has_err:
+        D.append("\treg\t[1:0]\taxil_bresp, axil_rresp;\t// SLVERR (err_if_bad_addr / err_if_bad_rw)")
+    return D
+
+
+def _hit(r, addr, aw):
+    """Verilog: the word address addr (REG_AW bits used) is register r (a memory window: one of its
+    entries)."""
+    if not r.mementries:
+        return f"{addr}[REG_AW-1:0] == {aw}'d{r.index}"
+    k = r.mementries.bit_length() - 1
+    return "1'b1" if k >= aw else f"{addr}[REG_AW-1:{k}] == {aw - k}'d{r.index >> k}"
+
+
+EXT_WAIT = 1     # clocks an external access adds to the formal waiting bounds: its ack may come one clock late
+
+
+def _ext_handshake(t, spec, exts):
+    """easyaxil's handshake with external accesses (no new access while one waits for its ack; the
+    response when the ack comes) and error responses."""
+    if exts:
+        # responses stay in order: no write while an external write waits, no read while an external
+        # read waits; no external read while an external write starts or waits and no external write
+        # while an external read waits; when both could start, ext_rturn says which one goes
+        busy_r = "!ext_rpend && !(ext_raddr && (ext_wpend || ext_wreq))"
+        t = _template_replace(t, "\t\tassign\taxil_write_ready = awskd_valid && wskd_valid\n"
+                                 "\t\t\t\t&& (!S_AXI_BVALID || S_AXI_BREADY);",
+                              "\t\tassign\taxil_write_ready = awskd_valid && wskd_valid\n"
+                              "\t\t\t\t&& (!S_AXI_BVALID || S_AXI_BREADY)\n"
+                              "\t\t\t\t&& !ext_wpend && !(ext_waddr && (ext_rpend\n"
+                              "\t\t\t\t\t|| (ext_rturn && ext_rwant && ext_raddr)));",
+                              "skid write ready")
+        # AWREADY is registered: decided one clock early (a read starting now waits then)
+        t = _template_replace(t, "\t\t\t\t&& (S_AXI_AWVALID && S_AXI_WVALID)\n"
+                                 "\t\t\t\t&& (!S_AXI_BVALID || S_AXI_BREADY);",
+                              "\t\t\t\t&& (S_AXI_AWVALID && S_AXI_WVALID)\n"
+                              "\t\t\t\t&& (!S_AXI_BVALID || S_AXI_BREADY)\n"
+                              "\t\t\t\t&& !ext_wpend && !(ext_waddr && (ext_rpend || ext_rreq\n"
+                              "\t\t\t\t\t|| (ext_rturn && ext_rwant && ext_raddr)));",
+                              "simple write ready")
+        t = _template_replace(t, "\telse if (axil_write_ready)\n\t\taxil_bvalid <= 1;",
+                              "\telse if ((axil_write_ready && !ext_wreq) || ext_wack)\n\t\taxil_bvalid <= 1;", "bvalid")
+        t = _template_replace(t, "\t\tassign\taxil_read_ready = arskd_valid\n"
+                                 "\t\t\t\t&& (!axil_read_valid || S_AXI_RREADY);",
+                              "\t\tassign\taxil_read_ready = arskd_valid\n"
+                              f"\t\t\t\t&& (!axil_read_valid || S_AXI_RREADY) && {busy_r};\n"
+                              "\t\tassign\text_rwant = arskd_valid && (!axil_read_valid || S_AXI_RREADY);",
+                              "skid read ready")
+        # and, unless it is the reads' turn (ext_rturn), no external read in the clock that decides an
+        # external write: a read starting then makes the write wait
+        t = _template_replace(t, "\t\t\taxil_arready = !S_AXI_RVALID;",
+                              f"\t\t\taxil_arready = !S_AXI_RVALID && {busy_r}\n"
+                              "\t\t\t\t&& !(ext_raddr && !ext_rturn && S_AXI_AWVALID && S_AXI_WVALID && ext_waddr\n"
+                              "\t\t\t\t\t&& !S_AXI_AWREADY && (!S_AXI_BVALID || S_AXI_BREADY) && !ext_wpend);\n"
+                              "\t\tassign\text_rwant = S_AXI_ARVALID && !S_AXI_RVALID;",
+                              "simple read ready")
+        t = _template_replace(t, "\telse if (axil_read_ready)\n\t\taxil_read_valid <= 1'b1;",
+                              "\telse if ((axil_read_ready && !ext_rreq) || ext_rack)\n\t\taxil_read_valid <= 1'b1;",
+                              "rvalid")
+        # an external access may wait for the ack one clock (formal assumption below): EXT_WAIT more
+        # for ZipCPU's waiting bounds
+        t = _template_replace(t, "\t\t.F_AXI_MAXWAIT(3),\n\t\t.F_AXI_MAXDELAY(3),",
+                              f"\t\t.F_AXI_MAXWAIT({3 + EXT_WAIT}),\t// 3 in easyaxil.v; + {EXT_WAIT} for external accesses\n"
+                              f"\t\t.F_AXI_MAXDELAY({3 + EXT_WAIT}),\t// 3 in easyaxil.v", "faxil_slave bounds")
+        for old, new, cnt in (("(S_AXI_BVALID ? 1:0)", "((S_AXI_BVALID || ext_wpend) ? 1:0)", 3),
+                              ("(S_AXI_RVALID ? 1:0)", "((S_AXI_RVALID || ext_rpend) ? 1:0)", 2)):
+            if t.count(old) != cnt:
+                raise SpecError(tr("easyaxil.v template: expected line not found: {0}").format("outstanding"))
+            t = t.replace(old, new)
+    if spec.has_err:
+        t = _template_replace(t, "\tassign\tS_AXI_BRESP = 2'b00;", "\tassign\tS_AXI_BRESP = axil_bresp;", "BRESP")
+        t = _template_replace(t, "\tassign\tS_AXI_RRESP = 2'b00;", "\tassign\tS_AXI_RRESP = axil_rresp;", "RRESP")
+    return t
+
+
+def _ext_logic(a, spec, exts, sel, idx):
+    """The waiting flags of the external registers and the error responses."""
+    if exts:
+        a("\tinitial\text_rturn = 0;")
+        a("\talways @(posedge S_AXI_ACLK)")
+        a("\tif (i_reset)")
+        a("\t\text_rturn <= 0;")
+        a("\telse if (ext_wreq)")
+        a("\t\text_rturn <= 1;")
+        a("\telse if (ext_rreq)")
+        a("\t\text_rturn <= 0;")
+        a("")
+    for r in exts:
+        n = r.name.lower()
+        for d, req, ack in (("r", f"ext_rreq_{n}", f"i_{n}_rd_ack"), ("w", f"ext_wreq_{n}", f"i_{n}_wr_ack")):
+            if d == "w" and not r.mask_of("RW"):
+                continue
+            a(f"\tinitial\text_{d}p_{n} = 0;")
+            a("\talways @(posedge S_AXI_ACLK)")
+            a("\tif (i_reset)")
+            a(f"\t\text_{d}p_{n} <= 0;")
+            a(f"\telse if ({req} && !{ack})")
+            a(f"\t\text_{d}p_{n} <= 1;")
+            a(f"\telse if ({ack})")
+            a(f"\t\text_{d}p_{n} <= 0;")
+        wr = r.mask_of("RW")
+        a(f"\tassign\to_{n}_req = ext_rreq_{n}" + (f" || ext_wreq_{n};" if wr else ";"))
+        a(f"\tassign\to_{n}_req_is_wr = " + (f"ext_wreq_{n};" if wr else "1'b0;"))
+        if r.mementries:
+            k = r.mem_aw - 2
+            rd_a = f"{{ arskd_addr[{k - 1}:0], 2'b00 }}"
+            a(f"\tassign\to_{n}_addr = " + (f"ext_wreq_{n} ? {{ awskd_addr[{k - 1}:0], 2'b00 }} : {rd_a};"
+                                           if wr else f"{rd_a};"))
+        if wr:
+            a(f"\tassign\to_{n}_wr_data = wskd_data;")
+            a(f"\tassign\to_{n}_wr_biten = {{ " + ", ".join(f"{{8{{wskd_strb[{i}]}}}}" for i in (3, 2, 1, 0))
+              + f" }} & {_hex(32, wr)};")
+        a("")
+    if not spec.has_err:
+        return
+    a("\t// Error responses: SLVERR for " + " and ".join(
+        (["an unused offset (err_if_bad_addr)"] if spec.err_if_bad_addr else [])
+        + (["a write of a register with nothing to write / a read of one with nothing to read (err_if_bad_rw)"]
+           if spec.err_if_bad_rw else [])))
+    bad = "2'b10" if spec.err_if_bad_addr else "2'b00"
+    for d, addr, ready, ok in (("b", "awskd_addr", "axil_write_ready", "sw_writable"),
+                               ("r", "arskd_addr", "axil_read_ready", "sw_readable")):
+        a(f"\tinitial\taxil_{d}resp = 0;")
+        a("\talways @(posedge S_AXI_ACLK)")
+        a("\tif (i_reset)")
+        a(f"\t\taxil_{d}resp <= 0;")
+        a(f"\telse if ({ready})")
+        mems = [r for r in spec.regs if r.mementries]
+        for i, r in enumerate(mems):        # memory windows: every entry
+            v = "2'b10" if spec.err_if_bad_rw and not getattr(r, ok) else "2'b00"
+            a(f"\t{'if' if i == 0 else 'else if'} ({_hit(r, addr, spec.reg_aw)})\taxil_{d}resp <= {v};")
+        if mems:
+            a("\telse")
+        a(f"\tcase({sel(addr)})")
+        for r in spec.regs:
+            if r.mementries:
+                continue
+            v = "2'b10" if spec.err_if_bad_rw and not getattr(r, ok) else "2'b00"
+            for k in range(r.words):
+                a(f"\t{idx(r, k)}:\taxil_{d}resp <= {v};")
+        a(f"\tdefault:\taxil_{d}resp <= {bad};")
+        a("\tendcase")
+    a("")
+
+
+def _ext_formal(exts):
+    """Formal assumptions on the IP side of the external registers: an ack only for a request, and
+    at the latest in the clock after it (easyaxil's faxil_slave waiting bounds)."""
+    if not exts:
+        return ""
+    L = ["\t// External registers: an ack only answers a request, in its clock or the next one"]
+    for r in exts:
+        n = r.name.lower()
+        L.append(f"\talways @(*) if (S_AXI_ARESETN) assume(!i_{n}_rd_ack || ext_rreq_{n} || ext_rp_{n});")
+        L.append(f"\talways @(*) if (S_AXI_ARESETN && ext_rp_{n}) assume(i_{n}_rd_ack);")
+        if r.mask_of("RW"):
+            L.append(f"\talways @(*) if (S_AXI_ARESETN) assume(!i_{n}_wr_ack || ext_wreq_{n} || ext_wp_{n});")
+            L.append(f"\talways @(*) if (S_AXI_ARESETN && ext_wp_{n}) assume(i_{n}_wr_ack);")
+    return "\n".join(L) + "\n"
 
 
 def _concat_kind(reg, src):
@@ -1496,14 +1806,7 @@ def _user_ports(spec):
                     (" (set pulse)" if not f.intr_type else f" ({f.intr_type} sets)") if f.kind in FLAG_KINDS else ""
                 comment = f"{r.name}.{f.name} {f.kind}" + (f" sync" if f.sync else "") + note
                 ports.append((d, w, p, comment))
-        if r.wr_strobe:
-            ports.append(("output", 1, f"o_{r.name.lower()}_wr", f"{r.name} write strobe"))
-        if r.rd_strobe:
-            ports.append(("output", 1, f"o_{r.name.lower()}_rd", f"{r.name} read strobe"))
-        for k in ("wbuffer_trigger", "rbuffer_trigger"):
-            if getattr(r, k) == "true":
-                ports.append(("input", 1, f"i_{r.name.lower()}_{k}",
-                              f"{r.name} {'commits the write buffer' if k[0] == 'w' else 'latches the read buffer'}"))
+        ports += reg_ports(r)
     if spec.has_irq():
         ports.append(("output", 1, "o_irq", "any enabled W1C flag"))
     return ports
@@ -1538,17 +1841,31 @@ def _md(text):
 def gen_markdown(spec: ModuleSpec):
     L = [f"# {spec.module}", "", f"IP version: `{spec.version}`", "", spec.desc or "AXI4-Lite register wrapper.", "",
          "Addresses below are offsets from the slave base address set on the interconnect.  ",
-         f"Decoded address bits: `[{spec.reg_aw + 1}:2]` (block repeats every 0x{spec.span:X} bytes)", "",
-         "## Registers", "", "| Offset | Register | Access | Reset | Description |",
-         "|---|---|---|---|---|"]
+         f"Decoded address bits: `[{spec.reg_aw + 1}:2]` (block repeats every 0x{spec.span:X} bytes)", ""]
+    if spec.has_err:
+        L += ["Error responses (SLVERR): " + "; ".join(
+            (["an unused offset (err_if_bad_addr)"] if spec.err_if_bad_addr else [])
+            + (["a write of a register with nothing to write, a read of one with nothing to read (err_if_bad_rw)"]
+               if spec.err_if_bad_rw else [])) + ".", ""]
+    L += ["## Registers", "", "| Offset | Register | Access | Reset | Description |", "|---|---|---|---|---|"]
     for r in spec.regs:
-        reset = f"= {r.alias}" if r.alias else f"0x{r.reset_value:0{r.regwidth // 4}X}"
-        off = f"0x{r.offset:02X}" + (f" – 0x{r.offset + 4 * r.words - 4:02X}" if r.words > 1 else "")
+        reset = f"= {r.alias}" if r.alias else "IP" if r.external else f"0x{r.reset_value:0{r.regwidth // 4}X}"
+        off = f"0x{r.offset:02X}" + (f" – 0x{r.offset + 4 * r.slots - 4:02X}" if r.slots > 1 else "")
         L.append(f"| {off} | {r.name} | {r.access} | {reset} | {_md(single_line(r.desc))} |")
     for r in spec.regs:
         L += ["", f"### 0x{r.offset:02X} {r.name}", "", r.desc or "", ""]
         if r.alias:
             L += [f"Alias of {r.alias}: reads its fields, a write acts on them as the kinds below say.", ""]
+        if r.external:
+            n = r.name.lower()
+            L += [(f"Memory window (SystemRDL mem, {r.mementries} entries of 32 bits): the IP holds it; "
+                   f"`o_{n}_addr` is the byte address of the entry. " if r.mementries else
+                   "External register (SystemRDL external): the IP holds it. ")
+                  + f"An access raises `o_{n}_req` for one clock (`o_{n}_req_is_wr` = 1: a write"
+                  + (f", with `o_{n}_wr_data` and `o_{n}_wr_biten`" if r.mask_of("RW") else "")
+                  + f"); the IP answers with `i_{n}_rd_ack` and `i_{n}_rd_data`"
+                  + (f" / `i_{n}_wr_ack`" if r.mask_of("RW") else "")
+                  + ", in that clock or later. One access at a time.", ""]
         if r.wordwise:
             words = ", ".join(f"0x{r.offset + 4 * k:02X} = [{32 * k + 31}:{32 * k}]" for k in range(r.words))
 
@@ -1591,7 +1908,7 @@ def gen_markdown(spec: ModuleSpec):
                     [f"{k} = {getattr(f, k)}" for k in COUNTER_THRESHOLDS if getattr(f, k) is not None]
             if props:
                 kind += " (" + ", ".join(props) + ")"
-            reset = "—" if r.alias else f"0x{f.reset:X}" if f.kind in ("RW", "CONST") + STORED_KINDS else "0"
+            reset = "—" if r.alias else "IP" if r.external else f"0x{f.reset:X}" if f.kind in ("RW", "CONST") + STORED_KINDS else "0"
             L.append(f"| {f.bits} | {f.name} | {kind} | {reset} | `{port}` | {_md(f.desc)} |")
         enum_fields = [f for f in sorted(r.fields, key=lambda f: -f.lsb) if f.values]
         for f in enum_fields:
@@ -1617,7 +1934,7 @@ def word_regs(spec: ModuleSpec):
     field inside one word keeps its name. Narrow registers are returned as they are."""
     out = []
     for r in spec.regs:
-        if r.words == 1:
+        if r.words == 1:            # also a memory window: its first entry stands for it
             out.append(r)
             continue
         for k in range(r.words):
@@ -1727,8 +2044,11 @@ def gen_testbench(spec: ModuleSpec, seed=1):
     """Self-checking testbench (only depends on the register spec)."""
     base = TB_UPPER_BITS
     rnd = random.Random(seed)
-    m, regs = spec.module, [r for r in spec.regs if not r.wordwise]   # wide / buffered: _tb_wide
+    # wide / buffered: _tb_wide; external: _tb_external
+    m, regs = spec.module, [r for r in spec.regs if not r.wordwise and not r.external]
+    exts = spec.externals
     ports = _user_ports(spec)
+    ext_in = {n for r in exts for d, w, n, c in reg_ports(r) if d == "input"}   # driven by _tb_ext_model
     L = []
     a = L.append
     a("// Self-checking testbench for " + m + " (generated by axilgen.py)")
@@ -1744,11 +2064,19 @@ def gen_testbench(spec: ModuleSpec, seed=1):
     a("    wire [1:0]  bresp, rresp;")
     a("    wire [31:0] rdata;")
     for d, w, n, _ in ports:
-        if d == "input":
+        if d == "input" and n not in ext_in:
             a(f"    reg  {_vw(w)} {n} = 0;")
         else:
             a(f"    wire {_vw(w)} {n};")
     a("")
+    xmem = {}               # model of the data of each external register's IP
+    for r in exts:
+        init = rnd.getrandbits(32)
+        xmem[r.name] = _tb_mem_init(r, init)
+        _tb_ext_model(a, r, init)
+    if spec.has_err:
+        a("    reg  [1:0]  last_bresp = 0, last_rresp = 0;")
+        a("")
     a(f"    {m} #(.C_AXI_ADDR_WIDTH(32)) dut (")
     a("        .S_AXI_ACLK(clk), .S_AXI_ARESETN(rstn),")
     a("        .S_AXI_AWVALID(awvalid), .S_AXI_AWREADY(awready), .S_AXI_AWADDR(awaddr), .S_AXI_AWPROT(3'd0),")
@@ -1785,6 +2113,8 @@ def gen_testbench(spec: ModuleSpec, seed=1):
     a("            @(posedge clk); while (!awready) @(posedge clk);")
     a("            awvalid <= 0; wvalid <= 0;")
     a("            while (!bvalid) @(posedge clk);")
+    if spec.has_err:
+        a("            last_bresp = bresp;")
     a("            @(posedge clk); bready <= 0;")
     a("        end")
     a("    endtask")
@@ -1794,7 +2124,7 @@ def gen_testbench(spec: ModuleSpec, seed=1):
     a("            @(posedge clk); while (!arready) @(posedge clk);")
     a("            arvalid <= 0;")
     a("            while (!rvalid) @(posedge clk);")
-    a("            dat = rdata; @(posedge clk); rready <= 0;")
+    a("            dat = rdata;" + (" last_rresp = rresp;" if spec.has_err else "") + " @(posedge clk); rready <= 0;")
     a("        end")
     a("    endtask")
     a("")
@@ -1855,9 +2185,18 @@ def gen_testbench(spec: ModuleSpec, seed=1):
                    "W0C": cur & ~(~data & lanes & m)}.get(f.kind, cur)
             state[key] = (new & m) >> f.lsb
 
+    def resp(r, d):
+        """Expected BRESP (d = "b") / RRESP (d = "r") of an access to r (None: no error responses)."""
+        if not spec.has_err:
+            return None
+        ok = r.sw_writable if d == "b" else r.sw_readable
+        return 2 if spec.err_if_bad_rw and not ok else 0
+
     def rd(r, label, exp=None):
         """Read r and check it (expected: the model), then the read's side effects (RC, RS)."""
         a(f"        axi_read(32'h{base_addr + r.offset:08X}, v); check(\"{label}\", v, 32'h{expect(r) if exp is None else exp:08X});")
+        if resp(r, "r") is not None:
+            a(f"        check(\"{label} RRESP\", last_rresp, {resp(r, 'r')});")
         if not r.alias:
             for f in r.fields:
                 if f.kind == "RC":
@@ -1867,6 +2206,8 @@ def gen_testbench(spec: ModuleSpec, seed=1):
 
     def wr(r, data, strb="F"):
         a(f"        axi_write(32'h{base_addr + r.offset:08X}, 32'h{data:08X}, 4'h{strb});")
+        if resp(r, "b") is not None:
+            a(f"        check(\"{r.name} write BRESP\", last_bresp, {resp(r, 'b')});")
         written(r, data, int(strb, 16))
 
     def gate_value(r, f):
@@ -2184,15 +2525,37 @@ def gen_testbench(spec: ModuleSpec, seed=1):
     for r in spec.regs:
         if r.wordwise:
             _tb_wide(a, r, base_addr, rnd, lambda w, idle=False, r=r: fire(r, w, idle))
+    entries = _tb_external(a, spec, exts, xmem, base_addr, rnd, regs, rd, expect) if exts else {}
+    if spec.err_if_bad_rw:
+        a("        // err_if_bad_rw: SLVERR for a write of a register with nothing to write / a read of one")
+        a("        // with nothing to read")
+        for r in spec.regs:
+            if r.wordwise or r.external:
+                continue
+            if not r.sw_writable:
+                wr(r, 0xFFFFFFFF)
+                rd(r, f"{r.name} unchanged by the write")
+            if not r.sw_readable:
+                rd(r, f"{r.name} not readable", 0)
     # unused offset
-    used = {r.index + k for r in spec.regs for k in range(r.words)}
+    used = {r.index + k for r in spec.regs for k in range(r.slots)}
     hole = next((i for i in range(1 << spec.reg_aw) if i not in used), None)
     if hole is not None:
         a("        // Unused offset reads 0")
         a(f"        axi_read(32'h{base_addr + hole * 4:08X}, v); check(\"unused offset 0x{hole * 4:02X}\", v, 0);")
+        if spec.has_err:
+            e = 2 if spec.err_if_bad_addr else 0
+            a(f"        check(\"unused offset RRESP\", last_rresp, {e});")
+            a(f"        axi_write(32'h{base_addr + hole * 4:08X}, 32'hFFFFFFFF, 4'hF);"
+              f" check(\"unused offset BRESP\", last_bresp, {e});")
     a("        // Final read-back of every register")
     for r in regs:
         rd(r, f"{r.name} final")
+    for r in exts:
+        for e in entries[r.name]:
+            k, sfx = (0, "") if e is None else (e, f"[{e}]")
+            a(f"        axi_read(32'h{base_addr + r.offset + 4 * k:08X}, v); check(\"{r.name}{sfx} final\", v, "
+              f"32'h{xmem[r.name][k] & r.mask_of('RW', 'RO'):08X});")
     a("")
     a("        $display(\"%0d checks, %0d errors: %0s\", checks, errors, errors ? \"FAILED\" : \"PASSED\");")
     a("        $finish;")
@@ -2201,6 +2564,164 @@ def gen_testbench(spec: ModuleSpec, seed=1):
     a("endmodule")
     a("`default_nettype wire")
     return "\n".join(L) + "\n"
+
+
+MEM_STEP = 0x9E3779B1      # testbench memory window content: entry i = init ^ (i * MEM_STEP)
+
+
+def _tb_mem_init(r, init):
+    """Model of the testbench content of external register r: one value per entry (one for a register)."""
+    return [(init ^ (i * MEM_STEP)) & 0xFFFFFFFF for i in range(r.mementries)] if r.mementries else [init]
+
+
+def _tb_ext_model(a, r, init):
+    """Testbench model of the IP behind external register r: the ack lat_<n> clocks after the
+    request (0: in the clock of the request), rd_data only meaningful with rd_ack; a memory window
+    holds an entry per address (o_<n>_addr)."""
+    n, wr = r.name.lower(), bool(r.mask_of("RW"))
+    if r.mementries:
+        k = r.mem_aw - 2
+        a(f"    // IP behind memory window {r.name}: ack lat_{n} clocks after the request (0: same clock)")
+        a(f"    reg  [1:0]  lat_{n} = 0, cnt_{n} = 0;")
+        a(f"    reg  [31:0] xmem_{n} [0:{r.mementries - 1}];")
+        a(f"    reg  [31:0] bdat_{n} = 0, bbe_{n} = 0;")
+        a(f"    reg  [{k - 1}:0]  badr_{n} = 0;")
+        a(f"    integer     xi_{n};")
+        a(f"    initial for (xi_{n} = 0; xi_{n} < {r.mementries}; xi_{n} = xi_{n} + 1) "
+          f"xmem_{n}[xi_{n}] = 32'h{init:08X} ^ (xi_{n} * 32'h{MEM_STEP:08X});")
+        cur, done = f"xmem_{n}[xa_{n}]", f"xmem_{n}[badr_{n}]"
+        now = f"xmem_{n}[o_{n}_addr[{k + 1}:2]]"
+    else:
+        a(f"    // IP behind external register {r.name}: ack lat_{n} clocks after the request (0: same clock)")
+        a(f"    reg  [1:0]  lat_{n} = 0, cnt_{n} = 0;")
+        a(f"    reg  [31:0] xmem_{n} = 32'h{init:08X}, bdat_{n} = 0, bbe_{n} = 0;")
+        cur = done = now = f"xmem_{n}"
+    a(f"    reg         busy_{n} = 0, bwr_{n} = 0;")
+    a(f"    integer     nreq_{n} = 0;")
+    a(f"    wire        ack_{n} = lat_{n} == 0 ? o_{n}_req : busy_{n} && cnt_{n} == 0;")
+    a(f"    wire        ackwr_{n} = lat_{n} == 0 ? o_{n}_req_is_wr : bwr_{n};")
+    if r.mementries:
+        a(f"    wire [{r.mem_aw - 3}:0]  xa_{n} = lat_{n} == 0 ? o_{n}_addr[{r.mem_aw - 1}:2] : badr_{n};")
+    a(f"    assign i_{n}_rd_ack = ack_{n} && !ackwr_{n};")
+    a(f"    assign i_{n}_rd_data = i_{n}_rd_ack ? {cur} : 32'hDEADBEEF;")
+    if wr:
+        a(f"    assign i_{n}_wr_ack = ack_{n} && ackwr_{n};")
+    a("    always @(posedge clk) begin")
+    a(f"        if (o_{n}_req) nreq_{n} = nreq_{n} + 1;")
+    if wr:
+        a(f"        if (o_{n}_req && lat_{n} == 0 && o_{n}_req_is_wr)")
+        a(f"            {now} <= ({now} & ~o_{n}_wr_biten) | (o_{n}_wr_data & o_{n}_wr_biten);")
+    a(f"        if (o_{n}_req && lat_{n} != 0) begin")
+    a(f"            busy_{n} <= 1; bwr_{n} <= o_{n}_req_is_wr; cnt_{n} <= lat_{n} - 1;")
+    if r.mementries:
+        a(f"            badr_{n} <= o_{n}_addr[{r.mem_aw - 1}:2];")
+    if wr:
+        a(f"            bdat_{n} <= o_{n}_wr_data; bbe_{n} <= o_{n}_wr_biten;")
+    a(f"        end else if (busy_{n}) begin")
+    a(f"            if (cnt_{n} != 0) cnt_{n} <= cnt_{n} - 1;")
+    a(f"            else begin")
+    a(f"                busy_{n} <= 0;")
+    if wr:
+        a(f"                if (bwr_{n}) {done} <= ({done} & ~bbe_{n}) | (bdat_{n} & bbe_{n});")
+    a("            end")
+    a("        end")
+    a("    end")
+    a("")
+
+
+def _tb_entries(r, rnd):
+    """Entries the testbench uses: none for a register, the first, the last and one between for a window."""
+    if not r.mementries:
+        return [None]
+    return sorted({0, r.mementries - 1, rnd.randrange(r.mementries)})
+
+
+def _tb_external(a, spec, exts, xmem, base_addr, rnd, regs, rd, expect):
+    """Testbench steps of the external registers: writes and reads with each ack latency, one request
+    per access, and a write and a read at the same time. A memory window: on a few entries."""
+    def resp(r, d):
+        ok = r.sw_writable if d == "b" else r.sw_readable
+        return 2 if spec.err_if_bad_rw and not ok else 0
+
+    def at(r, e):
+        """(address, model index, IP variable, label suffix) of entry e of r (None: a register)."""
+        n = r.name.lower()
+        if e is None:
+            return base_addr + r.offset, 0, f"xmem_{n}", ""
+        return base_addr + r.offset + 4 * e, e, f"xmem_{n}[{e}]", f"[{e}]"
+
+    def xrd(r, label, e=None):
+        n = r.name.lower()
+        adr, i, _, sfx = at(r, e)
+        a(f"        nreq_{n} = 0; axi_read(32'h{adr:08X}, v);"
+          f" check(\"{label}{sfx}\", v, 32'h{xmem[r.name][i] & r.mask_of('RW', 'RO'):08X});")
+        a(f"        check(\"{label}{sfx}: one request\", nreq_{n}, 1);")
+        if spec.has_err:
+            a(f"        check(\"{label}{sfx} RRESP\", last_rresp, {resp(r, 'r')});")
+
+    def xwr(r, data, strb, label, e=None):
+        n, m = r.name.lower(), r.mask_of("RW")
+        adr, i, ip, sfx = at(r, e)
+        lanes = sum(0xFF << (8 * i) for i in range(4) if strb >> i & 1)
+        a(f"        nreq_{n} = 0; axi_write(32'h{adr:08X}, 32'h{data:08X}, 4'h{strb:X});")
+        if m:
+            a(f"        check(\"{label}{sfx}: one request\", nreq_{n}, 1);")
+            xmem[r.name][i] = (xmem[r.name][i] & ~(lanes & m)) | (data & lanes & m)
+            # the response comes with wr_ack: the IP holds the data then
+            a(f"        check(\"{label}{sfx}: IP written\", {ip}, 32'h{xmem[r.name][i]:08X});")
+        else:
+            a(f"        check(\"{label}{sfx}: no request\", nreq_{n}, 0);")
+        if spec.has_err:
+            a(f"        check(\"{label}{sfx} BRESP\", last_bresp, {resp(r, 'b')});")
+
+    entries = {}
+    for r in exts:
+        n = r.name.lower()
+        es = entries[r.name] = _tb_entries(r, rnd)
+        a(f"        // ---- {r.name} (" + (f"memory window, entries {', '.join(map(str, es))})" if r.mementries
+                                          else "external)"))
+        for e in es:
+            xrd(r, f"{r.name} IP data", e)
+        for lat in (0, 1, 3):
+            a(f"        lat_{n} = {lat};")
+            for e in es:
+                xwr(r, rnd.getrandbits(32), 0xF, f"{r.name} write, ack +{lat}", e)
+                xrd(r, f"{r.name} read, ack +{lat}", e)
+            xwr(r, rnd.getrandbits(32), 0x5, f"{r.name} lanes 0+2, ack +{lat}", es[0])
+            xrd(r, f"{r.name} after lanes 0+2, ack +{lat}", es[0])
+            ro = r.mask_of("RO")
+            if ro:
+                for e in es:
+                    _, i, ip, _ = at(r, e)
+                    v = rnd.getrandbits(32) & ro
+                    xmem[r.name][i] = (xmem[r.name][i] & ~ro) | v
+                    a(f"        {ip} = ({ip} & 32'h{~ro & 0xFFFFFFFF:08X}) | 32'h{v:08X};")
+                    xrd(r, f"{r.name} RO bits from the IP, ack +{lat}", e)
+    # a write of an external register and a read at the same time
+    w = next((r for r in exts if r.mask_of("RW")), None)
+    if w is not None:
+        o = next((r for r in exts if r is not w), None) or (regs[0] if regs else None)
+        if o is not None:
+            for r in exts:
+                a(f"        lat_{r.name.lower()} = 3;")
+            d = rnd.getrandbits(32)
+            m = w.mask_of("RW")
+            wa, wi, _, _ = at(w, entries[w.name][0])
+            xmem[w.name][wi] = (xmem[w.name][wi] & ~m) | (d & m)
+            if o.external:
+                oa, oi, _, _ = at(o, entries[o.name][0])
+                exp = xmem[o.name][oi] & o.mask_of("RW", "RO")
+            else:
+                oa, exp = base_addr + o.offset, expect(o)
+            a(f"        // {w.name} written and {o.name} read at the same time")
+            a("        fork")
+            a(f"            axi_write(32'h{wa:08X}, 32'h{d:08X}, 4'hF);")
+            a(f"            begin axi_read(32'h{oa:08X}, v);"
+              f" check(\"{o.name} read during the write of {w.name}\", v, 32'h{exp:08X}); end")
+            a("        join")
+            xrd(w, f"{w.name} after the write with a read", entries[w.name][0])
+    a("")
+    return entries
 
 
 def _tb_wide(a, r, base_addr, rnd, fire=None):

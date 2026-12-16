@@ -1,0 +1,109 @@
+{
+  "format": "axil-ip-hdlspec",
+  "version": 1,
+  "module": "mem_win",
+  "hdl_designer_wrapper": true,
+  "err_if_bad_addr": true,
+  "err_if_bad_rw": true,
+  "registers": [
+    {
+      "name": "CTRL",
+      "offset": "0x00",
+      "wr_strobe": false,
+      "rd_strobe": false,
+      "fields": [
+        {
+          "name": "EN",
+          "lsb": 0,
+          "width": 1,
+          "kind": "RW",
+          "reset": "0x1",
+          "irq": false,
+          "sync": false
+        }
+      ]
+    },
+    {
+      "name": "XR",
+      "offset": "0x04",
+      "wr_strobe": false,
+      "rd_strobe": false,
+      "fields": [
+        {
+          "name": "D",
+          "lsb": 0,
+          "width": 16,
+          "kind": "RW",
+          "reset": "0x0",
+          "irq": false,
+          "sync": false
+        }
+      ],
+      "external": true
+    },
+    {
+      "name": "ROM",
+      "offset": "0x08",
+      "wr_strobe": false,
+      "rd_strobe": false,
+      "fields": [
+        {
+          "name": "W",
+          "lsb": 0,
+          "width": 32,
+          "kind": "RO",
+          "reset": "0x0",
+          "irq": false,
+          "sync": false
+        }
+      ],
+      "external": true,
+      "mementries": 2
+    },
+    {
+      "name": "RAM",
+      "offset": "0x10",
+      "wr_strobe": false,
+      "rd_strobe": false,
+      "fields": [
+        {
+          "name": "LO",
+          "lsb": 0,
+          "width": 16,
+          "kind": "RW",
+          "reset": "0x0",
+          "irq": false,
+          "sync": false
+        },
+        {
+          "name": "HI",
+          "lsb": 24,
+          "width": 8,
+          "kind": "RW",
+          "reset": "0x0",
+          "irq": false,
+          "sync": false
+        }
+      ],
+      "external": true,
+      "mementries": 4
+    },
+    {
+      "name": "STAT",
+      "offset": "0x20",
+      "wr_strobe": false,
+      "rd_strobe": false,
+      "fields": [
+        {
+          "name": "ST",
+          "lsb": 0,
+          "width": 4,
+          "kind": "RO",
+          "reset": "0x0",
+          "irq": false,
+          "sync": false
+        }
+      ]
+    }
+  ]
+}
