@@ -131,6 +131,10 @@ passes them through, and the generator writes a `generic map` instead of editing
    core + wrapper pair is proven equal to the IP's previous AXI top at the transaction level (every
    read returns the same data, every write has the same effect), not clock by clock. Rolled out IP by
    IP after the pilot (step 3.3b); new IPs are written this way from the start.
+   Scope: IPs with a register slave (GPIO, UART, the register / memory side of `cmd_seq`, new IPs).
+   Not in scope: bus managers (the hexbus bridge `hbexecaxi`, the manager side of `cmd_seq`) and the
+   interconnect (`axilxbar`, `addrdecode`); they keep their AXI logic and are verified directly with the
+   AXI property sets (V5 with `faxil_master` / `faxil_slave` on every port).
 
 ---
 

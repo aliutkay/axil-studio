@@ -18,6 +18,13 @@ Geliştirme aşamaları: **early-alpha → alpha → beta → release**. AXIL St
 
 
 
+## (sürüm değişmedi) — Yol haritası: D9 kapsamı
+
+- İlke 8'e kapsam eklendi: üretilen bus tarafı register slave'i olan IP'ler için (GPIO, UART, `cmd_seq`'in
+  register/bellek tarafı, yeni IP'ler). Bus master'ları (hexbus `hbexecaxi`, `cmd_seq`'in master tarafı)
+  ve interconnect (`axilxbar`, `addrdecode`) kendi AXI mantığını korur, her portta AXI özellik setleriyle
+  doğrudan doğrulanır.
+
 ## early-alpha 0.1.109 — UART VHDL reset dönüşümü (yol haritası 1.2)
 
 - `ips/uart/vhdl/*.vhd` elle, süreç süreç `docs/RESET_STANDARD.md` biçimine çevrildi: kontrol
