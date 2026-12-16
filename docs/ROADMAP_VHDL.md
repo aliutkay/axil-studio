@@ -304,7 +304,8 @@ the generic editor records. Do this after Phase 1, when the generic editor exist
 | 0.5 | done | `tests/test_vhdl_rules.py` |
 | 1.1 | 272 / 288 proven, 0 failed; 16 LGFLEN=10 sets deferred (long run, low risk); 24 sets with one extra VHDL FF (HAS_TX=0, LGFLEN>=9) reported | `ips/uart/vhdl/sweep.log`, `ips/uart/docs/README.md` |
 | 1.2 – 1.6 | not started | |
-| 2.x | not started | |
+| 2.1 | done: V1 6 / 6, V2 88 / 88 proven | `ips/axilgpio/vhdl/`, `tests/test_gpio_vhdl.py` |
+| 2.2 – 2.6 | not started | |
 | 3.x | not started | |
 | 4.x | not started | |
 | a429 | not started | |

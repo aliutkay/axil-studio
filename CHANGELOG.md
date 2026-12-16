@@ -17,6 +17,23 @@ Geliştirme aşamaları: **early-alpha → alpha → beta → release**. AXIL St
 - early-alpha boyunca eski dosya biçimleriyle geriye dönük uyumluluk yoktur; alpha'dan itibaren sağlanır.
 
 
+## early-alpha 0.1.106 — GPIO IP'nin VHDL-93 çevirisi (yol haritası 2.1)
+
+- `ips/axilgpio/vhdl/axilgpio.vhd`: `hdl/axilgpio.v`'nin 1:1 VHDL-93 çevirisi (aynı entity, generic ve port
+  adları; senkron reset ve başlangıç değerleri 2.2'ye kadar korunuyor). UART için çevrilmiş
+  `ips/uart/vhdl/skidbuffer.vhd`'yi kullanıyor. `DEFAULT_OUTPUT` 32 bit generic (VHDL-93'te generic başka
+  generic'e bağlanamıyor).
+- `ips/axilgpio/vhdl/equiv.py`: V1 ispatı 6 / 6 set, V2 taraması 88 / 88 set (`vhdl/sweep.log`); FF sayıları
+  her sette eşit, LUT farkı −%10,0 … +%2,5.
+- Okuma çoklayıcısı `if` + `case` olarak yazıldı: tek düz `case` ile varsayılan ayarlarda 140 LUT (Verilog
+  110) çıkıyordu, şimdi 116.
+- `scripts/hdlproof.py`: `check_v1(..., no_match=[...])` seçeneği (`equiv_make -blacklist`). Hiçbir yere
+  bağlanmayan ve Yosys'in iki tarafta farklı sadeleştirdiği iç ağlar eşleştirilmez; çıkışlar yine
+  karşılaştırılır. GPIO'da `OPT_LOWPOWER` + skid buffer ayarında WDATA'nın kullanılmayan üst bitleri için
+  gerekli. Bilerek bozulmuş bir VHDL'in bu seçenekle de reddedildiği test ediliyor.
+- `tests/test_gpio_vhdl.py` (yeni); `tests/test_vhdl_rules.py`: GPIO dosyası 2.2'ye kadar bekleyen dönüşüm
+  listesinde.
+
 ## (sürüm değişmedi) — UART VHDL parametre taraması (yol haritası 1.1)
 
 - `ips/uart/vhdl/sweep.log`: `axiluart_phy` için 288 setin 272'si ispatlandı, başarısız set yok. LGFLEN 2–9

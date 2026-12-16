@@ -13,6 +13,8 @@ the RTL in `hdl/` and the HDL generator in `generator/`.
 | `hdl/axilgpio_pk.v` | HDL Designer wrapper with packed `SLAVE_AXI_REQ/RSP` ports |
 | `hdl/axilgpio_a32.v` | Wrapper with a 32-bit AXI address (the core uses `[4:0]`) |
 | `hdl/axilgpio_axi4.v` | Full AXI4 slave wrapper (IDs, one transfer at a time in each direction) |
+| `vhdl/axilgpio.vhd` | The same core in VHDL-93 (see *VHDL-93*); needs `ips/uart/vhdl/skidbuffer.vhd` |
+| `vhdl/equiv.py` | Its equivalence proof against `hdl/axilgpio.v` (V1 sets and V2 sweep) |
 | `generator/` | HDL generator: number of outputs and inputs, outputs after reset, skid buffer → `NOUT`, `NIN`, `DEFAULT_OUTPUT`, `OPT_SKIDBUFFER` |
 
 ## Registers
@@ -29,3 +31,41 @@ the RTL in `hdl/` and the HDL generator in `generator/`.
 
 In AXIL Studio the register map, the value meanings and the descriptions are in the library; the
 register structure is fixed (it is the core's), so the Register Map Editor keeps it locked.
+
+## VHDL-93
+`vhdl/axilgpio.vhd` is a hand translation of `hdl/axilgpio.v` (roadmap step 2.1): same entity, generic
+and port names, the same synchronous reset and initial values (the reset refactor is step 2.2). It
+uses the skid buffer already translated for the uart IP: compile `ips/uart/vhdl/skidbuffer.vhd`, then
+`vhdl/axilgpio.vhd`. `DEFAULT_OUTPUT` is a 32-bit generic (VHDL-93 generics cannot depend on `NOUT`);
+only its low `NOUT` bits are used. Not translated: the ZipCPU `FORMAL` section. The wrappers
+(`_pk`, `_a32`, `_axi4`) are still Verilog (step 2.3).
+
+How the translation is checked (`tests/test_gpio_vhdl.py`; needs Yosys with the GHDL plugin):
+- V1: `vhdl/equiv.py` proves the VHDL equal to the Verilog, cycle by cycle (Yosys `equiv_make` /
+  `equiv_simple` / `equiv_induct`, initial values included), for 6 parameter sets, and compares the
+  `synth_xilinx` resources. With `OPT_LOWPOWER` and the write skid buffer, Yosys simplifies the upper
+  bits of the skid buffer output that the GPIO never reads differently on the two sides; that one
+  internal net is left unpaired (`hdlproof` `no_match`). Every output is still compared, and a
+  deliberately wrong VHDL (SET of byte 3 as XOR) still fails with it.
+- V2: `vhdl/sweep.log`, 88 sets: `NOUT` 1, 2, 7, 8, 9, 15, 16, 17, 24, 31, 32 times `NIN` 0, 1, 5, 8, 9,
+  16, 31, 32, every `OPT_SKIDBUFFER` x `OPT_LOWPOWER` pair in turn, address widths 5 / 6 / 12 and a
+  random `DEFAULT_OUTPUT` per set. **88 / 88 proven**, FF counts equal in every set, LUT difference
+  -10.0 % .. +2.5 % (mean -0.8 %). About 3 minutes with 3 jobs.
+- GHDL analyses the file with `--std=93 -Wall` (no warnings) and elaborates it with several generics.
+
+| Set | LUT Verilog -> VHDL | FF |
+|---|---|---|
+| defaults (NOUT 30, NIN 5) | 110 -> 116 | 131 = 131 |
+| NOUT 32, NIN 32 | 279 -> 277 | 272 = 272 |
+| NOUT 8, NIN 0 | 30 -> 29 | 32 = 32 |
+| NOUT 1, NIN 1, no skid buffer | 14 -> 15 | 11 = 11 |
+| NOUT 12, NIN 9, OPT_LOWPOWER | 94 -> 94 | 95 = 95 |
+| NOUT 17, NIN 20, no skid buffer, OPT_LOWPOWER, 8-bit address | 123 -> 122 | 141 = 141 |
+
+The read data multiplexer is written as `if` + `case`: written as one flat `case` (the shape of the
+Verilog `casez`) it is still equivalent but Yosys maps it to about 25 more LUT5 cells (140 LUTs for the
+defaults).
+```
+python3 vhdl/equiv.py                                   # the 6 V1 sets
+python3 vhdl/equiv.py --sweep vhdl/sweep.log --jobs 3   # V2 sweep, add --resume to continue
+```

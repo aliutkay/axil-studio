@@ -212,6 +212,7 @@ def check_v1(
     seq=1,
     maxsteps=None,
     timeout=None,
+    no_match=(),
 ):
     """V1: Prove 1:1 equivalence between Verilog gold and VHDL gate.
 
@@ -219,6 +220,12 @@ def check_v1(
     value comparison (exact UART equivalence flow).
     `method="miter"` uses `prep -flatten; async2sync`, `miter -equiv -flatten -make_assert`, and
     `sat -verify -tempinduct -prove-asserts -set-init-undef` with optional reset asserted on step 1.
+
+    `no_match` (equiv method only): internal net names (gold spelling) that `equiv_make` must not
+    pair up (`equiv_make -blacklist`). Use it for nets that drive nothing and that Yosys simplifies
+    differently on the two sides, so they cannot be proven. Leaving a pair out only removes a cut
+    point: it can make a proof harder but never lets a different design pass, and every output is
+    still compared.
     """
     params = params or {}
     if method not in ("equiv", "miter"):
@@ -249,11 +256,18 @@ def check_v1(
                        if n.lower() in gold_names and gold_names[n.lower()] != n]
             rename = "\n".join(f"rename {_esc(a)} {_esc(b)}" for a, b in renames)
             status_path = os.path.join(work, "status.txt")
+            blacklist = ""
+            if no_match:
+                bl_path = os.path.join(work, "no_match.txt")
+                with open(bl_path, "w", encoding="utf-8", newline="\n") as fh:
+                    fh.write("".join(f"{n}\n" for n in no_match))
+                # equiv_make does not strip quotes: pass the name relative to `work` (the cwd)
+                blacklist = "-blacklist no_match.txt "
             ok, log = run_yosys(
                 f"read_rtlil {_q(gr)}\nrename {top} gold\n"
                 f"read_rtlil {_q(hr)}\nrename {top} gate\n"
                 f"cd gate\n{rename}\ncd ..\n"
-                f"equiv_make gold gate equiv\nhierarchy -top equiv\n"
+                f"equiv_make {blacklist}gold gate equiv\nhierarchy -top equiv\n"
                 f"equiv_simple -seq 5\nequiv_induct -seq 5\n"
                 f"tee -o {_q(status_path)} equiv_status\n",
                 work, tries=tries, ghdl=False,

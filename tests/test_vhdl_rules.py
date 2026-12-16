@@ -26,6 +26,7 @@ EXTRA_FILES = (ROOT / "docs" / "reset_templates" / "reset_bridge.vhd",)
 
 # 1:1 UART VHDL modules use synchronous reset and signal initializers until step 1.2.
 _UART_REASON = "1:1 UART VHDL uses synchronous reset and signal initial values until step 1.2"
+_GPIO_REASON = "1:1 GPIO VHDL uses synchronous reset and signal initial values until step 2.2"
 PENDING_CONVERSION = {
     "ips/uart/vhdl/axiluart_phy.vhd": _UART_REASON,
     "ips/uart/vhdl/axiluart_v2.vhd": _UART_REASON,
@@ -34,6 +35,7 @@ PENDING_CONVERSION = {
     "ips/uart/vhdl/txuart_v2.vhd": _UART_REASON,
     "ips/uart/vhdl/uart_phy_adapter.vhd": _UART_REASON,
     "ips/uart/vhdl/ufifo.vhd": _UART_REASON,
+    "ips/axilgpio/vhdl/axilgpio.vhd": _GPIO_REASON,
 }
 
 
