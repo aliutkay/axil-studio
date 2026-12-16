@@ -43,6 +43,8 @@ Geliştirme aşamaları: **early-alpha → alpha → beta → release**. AXIL St
 - `HAS_TX = 0` ve `LGFLEN` ≥ 9 olan 24 sette VHDL'de 1 fazla FF var; mantık eşdeğerliği ispatlı, fazla FF
   davranışı değiştirmiyor. Hangi sinyal olduğu henüz bulunmadı (açık iş). Ayrıntılar `ips/uart/docs/README.md`.
 - `scripts/bump_version.py`: `*.log` dosyaları (ör. `sweep.log` kanıt kaydı) da `*.md` gibi sürümü artırmaz.
+- `tests/test_hdlproof.py`: tarama kaydı testi sabit 268 set yerine kaydın tutarlılığını denetliyor (her satır
+  288 setten biri, eksikler yalnızca LGFLEN = 10).
 
 ## (sürüm değişmedi) — UART LUT toleransı: istisna açıkça işaretlendi
 

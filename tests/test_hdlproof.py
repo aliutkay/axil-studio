@@ -157,8 +157,10 @@ def test_uart_sweep_log_compatibility():
     all_sets = equiv.sweep_sets()
     remaining = [p for p in all_sets if equiv._label(p) not in done]
     assert len(all_sets) == 288
-    assert len(done) == 268
-    assert len(remaining) == 20
+    # every logged label is one of the 288 sets, and the sweep only ever runs in order of LGFLEN
+    assert done <= {equiv._label(p) for p in all_sets}
+    assert len(done) >= 272
+    assert len(remaining) == 288 - len(done)
     assert all(p["LGFLEN"][0] == 10 for p in remaining)
 
 
