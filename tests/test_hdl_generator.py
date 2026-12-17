@@ -60,42 +60,53 @@ def test_hexbus_and_gpio_values():
     r = GN.run_batch(gens["hexbus_axil_top"], _req("H", "hexbus_axil_top", {"clock_mhz": 100, "baud": 921600}))
     assert r["params"] == {"CLK_FREQ_HZ": 100000000, "BAUD_RATE": 921600, "C_AXI_ADDR_WIDTH": 32}
     r = GN.run_batch(gens["axilgpio"], _req("G", "axilgpio", {"outputs": 4, "inputs": 2, "default_hex": "5"}))
-    assert r["params"]["NOUT"] == 4 and r["params"]["DEFAULT_OUTPUT"] == "4'h5"
+    assert r["params"]["NOUT"] == 4 and r["params"]["DEFAULT_OUTPUT"] == "32'h00000005"
     with pytest.raises(GN.GeneratorError):
         GN.run_batch(gens["axilgpio"], _req("G", "axilgpio", {"outputs": 2, "default_hex": "F"}))
 
 
-@pytest.mark.skipif(not IVERILOG, reason="needs Icarus Verilog")
 def test_blocks_compile(tmp_path):
     gens = _gens()
-    files = {
-        "uart": [f"{UP}/{f}.v" for f in ("axiluart_phy", "axiluart_v2", "txuart_v2", "uart_phy_adapter")]
-        + [f"{V}/wbuart32/rxuart.v", f"{V}/wbuart32/ufifo.v", f"{V}/common/skidbuffer.v"],
-        "axilgpio": [f"{GP}/axilgpio.v", f"{V}/common/skidbuffer.v"],
-        "hexbus_axil_top": [f"{V}/hexbus/{f}" for f in os.listdir(f"{V}/hexbus") if f.startswith(("hexbus_axil_top.", "hb"))]
-        + [f"{V}/wbuart32/rxuartlite.v", f"{V}/wbuart32/txuartlite.v"],
-    }
+    hb_files = [f"{V}/hexbus/{f}" for f in os.listdir(f"{V}/hexbus") if f.startswith(("hexbus_axil_top.", "hb"))] \
+        + [f"{V}/wbuart32/rxuartlite.v", f"{V}/wbuart32/txuartlite.v"]
     for name, gid, st in (("UART1", "uart", {"baud": 9600, "fifo": 64}),
                           ("LEDS", "axilgpio", {"outputs": 4, "inputs": 2}),
                           ("DBG", "hexbus_axil_top", {"clock_mhz": 100})):
         r = GN.run_batch(gens[gid], _req(name, gid, st))
         p = GN.write_block(gens[gid], name, r["params"], str(tmp_path), r["summary"])
-        text = open(p).read()
-        assert os.path.basename(p) == f"{name.lower()}_pk.v" and f"module {name.lower()}_pk (" in text
-        res = subprocess.run(["iverilog", "-g2005", "-o", os.devnull, "-s", f"{name.lower()}_pk", p] + files[gid],
-                             capture_output=True, text=True)
-        assert res.returncode == 0, res.stderr
-    assert "output wire [3:0] o_gpio" in open(tmp_path / "leds_pk.v").read()
+        text = open(p, encoding="utf-8").read()
+        if gens[gid].is_vhdl:
+            assert os.path.basename(p) == f"{name.lower()}_pk.vhd" and f"entity {name.lower()}_pk is" in text
+            if GHDL:
+                work = tmp_path / f"work_{name.lower()}"
+                work.mkdir()
+                ar = subprocess.run([GHDL, "-a", "--std=93", "-Wall", f"--workdir={work}"] + gens[gid].vhdl_sources + [p],
+                                    capture_output=True, text=True)
+                assert ar.returncode == 0 and not ar.stderr.strip(), ar.stdout + ar.stderr
+                er = subprocess.run([GHDL, "-e", "--std=93", f"--workdir={work}", f"{name.lower()}_pk"],
+                                    cwd=work, capture_output=True, text=True)
+                assert er.returncode == 0 and not er.stderr.strip(), er.stdout + er.stderr
+        else:
+            assert os.path.basename(p) == f"{name.lower()}_pk.v" and f"module {name.lower()}_pk (" in text
+            if IVERILOG:
+                res = subprocess.run(["iverilog", "-g2005", "-o", os.devnull, "-s", f"{name.lower()}_pk", p] + hb_files,
+                                     capture_output=True, text=True)
+                assert res.returncode == 0, res.stderr
+    assert "o_gpio        : out std_logic_vector(3 downto 0)" in (tmp_path / "leds_pk.vhd").read_text(encoding="utf-8")
 
 
 @pytest.mark.skipif(not shutil.which("yosys"), reason="needs Yosys")
 def test_uart_defaults_equal_the_ready_block(tmp_path):
     """The UART generator with its defaults gives the same logic as ips/uart/hdl/axiluart_phy_pk.v
     except for the documented reset values (it writes DEF_CTRL / DEF_TIMING of a TTL line)."""
+    from axil_studio.core import axilpack as P
     g = _gens()["uart"]
     r = GN.run_batch(g, _req("U", "uart", {"line": "rs485_4w"}))
     assert r["params"]["DEF_CTRL"] == "32'h000000C2" and r["params"]["DEF_TIMING"] == "32'h00FA0032"
-    p = GN.write_block(g, "axiluart_phy", r["params"], str(tmp_path))
+    p = tmp_path / "axiluart_phy_pk.v"
+    with open(os.path.join(UP, "axiluart_phy.v"), encoding="utf-8") as fh:
+        info = P.parse_module(fh.read(), "axiluart_phy")
+    p.write_text(P.gen_pack_wrapper(info, "axiluart_phy_pk", r["params"]), encoding="utf-8")
     # Paths are quoted: the checkout path may contain spaces.
     cores = " ".join(f'"{UP}/{f}.v"' for f in ("axiluart_phy", "axiluart_v2", "txuart_v2", "uart_phy_adapter")) \
         + f' "{V}/wbuart32/rxuart.v" "{V}/wbuart32/ufifo.v" "{V}/common/skidbuffer.v"'
@@ -116,8 +127,8 @@ def test_rows_store_and_generate_all(tmp_path):
     GN.blocks(p)["DBG"] = {"generator": "hexbus_axil_top", "settings": {"clock_mhz": 50}, "free": True}
     GN.blocks(p)["UART1"] = {"generator": "uart", "settings": {"line": "rs485_4w", "baud": 57600}}
     paths, errors = GN.generate_all(p, _gens(), str(tmp_path))
-    assert not errors and sorted(os.path.basename(x) for x in paths) == ["dbg_pk.v", "gpio_pk.v", "hexbus_pk.v", "uart1_pk.v",
-                                                                                    "uart2_pk.v"]
+    assert not errors and sorted(os.path.basename(x) for x in paths) == ["dbg_pk.v", "gpio_pk.vhd", "hexbus_pk.v",
+                                                                        "uart1_pk.vhd", "uart2_pk.vhd"]
     e = p.hdl_gen["blocks"]["UART1"]
     assert e["summary"].startswith("57600 8N1") and e["params"]["DEF_CTRL"] == "32'h000000C2"
     again = Project.from_data(p.to_data())               # kept in the project file
@@ -142,7 +153,7 @@ def test_tool_page(qapp, no_dialogs, monkeypatch, tmp_path):
     assert sec["seqs"] == ["SEQ_MAIN", "SEQ_GPIO", "SEQ_UART"] and sec["xbars"] == ["axil_xbar_SEQ_MAIN", "axil_xbar_SEQ_UART"]
     assert page.todo_pill.text().startswith("4") and not page.todo_pill.isHidden()
     uart1 = page.block("instance:UART1")
-    assert [f.name for f in uart1.files][-2:] == ["uart1_pk.v", "uart1_axi.v"] and not uart1.configured
+    assert [f.name for f in uart1.files][-2:] == ["uart1_pk.vhd", "uart1_axi.vhd"] and not uart1.configured
     # configure: the generator's window is replaced by its batch run with chosen settings
     gens = page.gens
 
@@ -169,17 +180,17 @@ def test_tool_page(qapp, no_dialogs, monkeypatch, tmp_path):
     assert page.export_sel_btn.text().endswith("(1)")
     res = page.export_selected()
     assert res is not None
-    assert (tmp_path / "ip" / "uart" / "uart2_pk.v").exists()
-    assert (tmp_path / "ip" / "common" / "skidbuffer.v").exists()
-    assert not (tmp_path / "ip" / "uart" / "uart1_pk.v").exists() and not (tmp_path / "ip" / "DBG").exists()
-    assert "230400" in (tmp_path / "ip" / "uart" / "uart2_pk.v").read_text()
+    assert (tmp_path / "ip" / "uart" / "uart2_pk.vhd").exists()
+    assert (tmp_path / "ip" / "common" / "skidbuffer.vhd").exists()
+    assert not (tmp_path / "ip" / "uart" / "uart1_pk.vhd").exists() and not (tmp_path / "ip" / "DBG").exists()
+    assert "230400" in (tmp_path / "ip" / "uart" / "uart2_pk.vhd").read_text()
     # then everything
     res = page.export_all()
     assert res is not None and not res["kept"]
     assert (tmp_path / "ip" / "DBG" / "dbg_pk.v").exists() and (tmp_path / "ip" / "hexbus" / "hexbus_pk.v").exists()
-    assert (tmp_path / "ip" / "common" / "rxuartlite.v").exists()       # UART + hexbus: one copy
+    assert (tmp_path / "ip" / "common" / "reset_bridge.vhd").exists()
     listed = (tmp_path / "files.f").read_text().split()
-    assert listed[0] == "ip/common/skidbuffer.v" and "ip/DBG/dbg_pk.v" in listed
+    assert listed[0] == "ip/common/skidbuffer.vhd" and "ip/DBG/dbg_pk.v" in listed
     # a selected export later keeps the other files and their place in files.f
     page.export_selected(page.block("seq:SEQ_MAIN"))
     assert (tmp_path / "files.f").read_text().split() == listed
@@ -275,14 +286,14 @@ def test_tool_page_ip_settings(qapp, no_dialogs):
     page = HdlGeneratorPage(ctx)
     assert page.select("GPIO")
     assert page.slave_ip() is gpio and not page.packed_cb.isHidden() and page.packed_cb.isChecked()
-    assert "GPIO_pk.v" in [f.name for f in page.block("slave:GPIO").files]
+    assert "GPIO_pk.vhd" in [f.name for f in page.block("slave:GPIO").files]
     assert "Edit register map" in {a.text() for a in page.context_menu().actions()}
     page.pv_tabs.setCurrentWidget(page.spec_view)
     assert '"axil-ip-hdlspec"' in page.spec_view.text.toPlainText()
     page.packed_cb.setChecked(False)
     assert gpio.regspec["packed"] is False
     names = [f.name for f in page.block("slave:GPIO").files]
-    assert "GPIO_pk.v" not in names and "GPIO.v" in names
+    assert "GPIO_pk.vhd" not in names and "GPIO.vhd" in names
     # Add block → IP with a register map: placed once more in the address map
     n = len(ctx.project.instances_of("GPIO"))
     name = page.add_ip_block(("project", "GPIO"), "GPIO_B", packed=True)

@@ -9,23 +9,22 @@
     "tr": "uart (axiluart_phy): saat, baud, çerçeve, hat tipi (RS-232 / RS-422 / RS-485), DE zamanlaması, FIFO ve pinler -> INITIAL_SETUP, DEF_CTRL, DEF_TIMING, LGFLEN, HAS_*"
   },
   "module": "axiluart_phy",
-  "source": "../hdl/axiluart_phy.v",
+  "source": "../vhdl/axiluart_phy.vhd",
   "sources": [
-    "@studio/hdl/v2005/common/skidbuffer.v",
-    "@studio/hdl/v2005/wbuart32/ufifo.v",
-    "@studio/hdl/v2005/wbuart32/rxuartlite.v",
-    "@studio/hdl/v2005/wbuart32/txuartlite.v",
-    "@studio/hdl/v2005/wbuart32/rxuart.v",
-    "../hdl/txuart_v2.v",
-    "../hdl/axiluart_v2.v",
-    "../hdl/uart_phy_adapter.v",
-    "../hdl/axiluart_phy.v"
+    "@studio/hdl/vhdl/common/skidbuffer.vhd",
+    "../vhdl/ufifo.vhd",
+    "../vhdl/rxuart.vhd",
+    "../vhdl/txuart_v2.vhd",
+    "../vhdl/axiluart_v2.vhd",
+    "../vhdl/uart_phy_adapter.vhd",
+    "../vhdl/axiluart_phy.vhd",
+    "../vhdl/axiluart_phy_pk.vhd"
   ],
   "command": ["{python}", "gen.py"],
   "vhdl_source": "../vhdl/axiluart_phy.vhd",
   "vhdl_pk": "../vhdl/axiluart_phy_pk.vhd",
   "vhdl_sources": [
-    "../vhdl/skidbuffer.vhd",
+    "@studio/hdl/vhdl/common/skidbuffer.vhd",
     "../vhdl/ufifo.vhd",
     "../vhdl/rxuart.vhd",
     "../vhdl/txuart_v2.vhd",

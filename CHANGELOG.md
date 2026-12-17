@@ -18,6 +18,16 @@ Geliştirme aşamaları: **early-alpha → alpha → beta → release**. AXIL St
 
 
 
+## early-alpha 0.1.135 — yalnız VHDL dışa aktarım
+
+- Uygulama artık bitmiş araçların VHDL sürümlerini dağıtıyor: UART (`ips/uart/vhdl`), GPIO, interconnect
+  (`addrdecode`, `axilxbar`, `skidbuffer`), `reset_bridge`, axilgen / xbargen VHDL çıktıları ve IP sarmalayıcıları.
+- Dil seçimi kalktı (`hdl="verilog"|"vhdl"` uygulama yolundan çıkarıldı). VHDL'si henüz dağıtılmayan cmd_seq ve
+  hexbus Debug Bridge kendiliğinden Verilog olarak gidiyor. Verilog üreticileri yalnız kanıt ve altın
+  karşılaştırmaları için duruyor.
+- Manifestler (`axil-ip.json`, `*.axlib.json`, üreteç tanımları) ve örnek projeler VHDL dosyalarını listeliyor;
+  dışa aktarılan VHDL, WSL'de `ghdl -a --std=93` ile bağımlılık sırasında uyarısız derleniyor ve üst entity'ler
+  elaborate ediliyor (testlerde).
 ## early-alpha 0.1.134 — cmd_seq reset dönüşümü (3.4b) birleşik dala alındı
 
 - `cmd_seq_core`, `cmd_seq`, `cmd_seq_axi4` RST-01 stilinde (asenkron reset, ilk değer yok); 1:1 sürüm

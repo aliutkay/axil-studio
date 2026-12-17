@@ -53,7 +53,7 @@ def check_golden(files, subdir, update):
     assert sorted(os.listdir(folder)) == sorted(files), f"{subdir}: other files than the golden ones"
     for name, text in files.items():
         with open(os.path.join(folder, name), encoding="utf-8", newline="") as fh:
-            want = fh.read()
+            want = fh.read().replace("\r\n", "\n")
         assert text == want, f"{subdir}/{name} differs from the golden file (pytest --update-golden if intended)"
 
 

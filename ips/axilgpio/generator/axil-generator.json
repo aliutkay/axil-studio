@@ -9,10 +9,18 @@
     "tr": "axilgpio: çıkış ve giriş sayısı, reset sonrası çıkışlar -> NOUT, NIN, DEFAULT_OUTPUT"
   },
   "module": "axilgpio",
-  "source": "../hdl/axilgpio.v",
+  "source": "../vhdl/axilgpio.vhd",
   "sources": [
-    "@studio/hdl/v2005/common/skidbuffer.v",
-    "../hdl/axilgpio.v"
+    "@studio/hdl/vhdl/common/skidbuffer.vhd",
+    "../vhdl/axilgpio.vhd",
+    "../vhdl/axilgpio_pk.vhd"
   ],
-  "command": ["{python}", "gen.py"]
+  "command": ["{python}", "gen.py"],
+  "vhdl_source": "../vhdl/axilgpio.vhd",
+  "vhdl_pk": "../vhdl/axilgpio_pk.vhd",
+  "vhdl_sources": [
+    "@studio/hdl/vhdl/common/skidbuffer.vhd",
+    "../vhdl/axilgpio.vhd",
+    "../vhdl/axilgpio_pk.vhd"
+  ]
 }

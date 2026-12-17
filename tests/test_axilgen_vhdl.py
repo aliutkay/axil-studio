@@ -607,3 +607,37 @@ end architecture sim;
         text=True,
     )
     assert r.returncode == 0, f"simulation failed:\nstdout:\n{r.stdout}\nstderr:\n{r.stderr}"
+
+
+@pytest.mark.parametrize("label,spec", ALL_SPECS, ids=[a for a, _ in ALL_SPECS])
+def test_gen_pk_vhdl_v4_rules(label, spec):
+    pk_src = GV.gen_pk_vhdl(spec)
+    assert f"entity {spec.module}_pk is" in pk_src
+    assert f"u_core : entity work.{spec.module}" in pk_src
+    assert re.search(r"\bSLAVE_AXI_REQ\s*:\s*in\s+std_logic_vector\(110 downto 0\)", pk_src)
+    assert re.search(r"\bSLAVE_AXI_RSP\s*:\s*out\s+std_logic_vector\(40 downto 0\)", pk_src)
+    assert pk_src.isascii()
+    masked = V4._strip_comments_and_mask_strings(pk_src)
+    v = (V4.check_no_signal_init("<mem>", masked)
+         + V4.check_async_reset_condition("<mem>", masked)
+         + V4.check_no_vhdl2008("<mem>", masked))
+    assert not v, (label, v)
+
+
+@needs_ghdl
+@pytest.mark.parametrize("label,spec", ALL_SPECS[:3], ids=[a for a, _ in ALL_SPECS[:3]])
+def test_gen_pk_vhdl_ghdl(tmp_path, label, spec):
+    dut_file = tmp_path / f"{spec.module}.vhd"
+    pk_file = tmp_path / f"{spec.module}_pk.vhd"
+    dut_file.write_text(GV.gen_vhdl(spec), encoding="ascii")
+    pk_file.write_text(GV.gen_pk_vhdl(spec), encoding="ascii")
+    _ghdl_analyze(tmp_path, SKID_COMMON)
+    _ghdl_analyze(tmp_path, dut_file)
+    _ghdl_analyze(tmp_path, pk_file)
+    er = subprocess.run(
+        ["ghdl", "-e", "--std=93", f"--workdir={tmp_path}", f"{spec.module}_pk"],
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
+    )
+    assert er.returncode == 0 and not er.stderr.strip(), er.stdout + er.stderr

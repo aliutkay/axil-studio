@@ -246,52 +246,44 @@ def test_vhdl_ports_and_generics_match_verilog(cid, spec, kw):
     assert pk_ports == expected_pk
 
 
-def test_language_option_write_xbar_hdlspec_and_cli(tmp_path, monkeypatch):
+def test_vhdl_only_write_xbar_hdlspec_and_cli(tmp_path, monkeypatch):
     spec = X.XbarSpec(
         "my_xbar",
         [X.XbarMaster("m0")],
         [X.XbarSlave("s0", 0x0, 0xFFFFF000), X.XbarSlave("s1", 0x1000, 0xFFFFF000)],
         style="packed",
     )
-    assert X.output_names(spec) == ["my_xbar.v", "my_xbar_pk.v", "my_xbar.md", "my_xbar.hdlspec.json"]
-    assert X.output_names(spec, hdl="vhdl") == [
+    assert X.output_names(spec) == [
         "my_xbar.vhd", "my_xbar_pk.vhd", "my_xbar.md", "my_xbar.hdlspec.json"
     ]
 
     spec_sig = X.XbarSpec("my_xbar_sig", [X.XbarMaster("m0")], [X.XbarSlave("s0", 0x0, 0xFFFFF000)], style="signals")
-    assert X.output_names(spec_sig, hdl="vhdl") == ["my_xbar_sig.vhd", "my_xbar_sig.md", "my_xbar_sig.hdlspec.json"]
+    assert X.output_names(spec_sig) == ["my_xbar_sig.vhd", "my_xbar_sig.md", "my_xbar_sig.hdlspec.json"]
 
-    out_v = tmp_path / "out_v"
     out_vhd = tmp_path / "out_vhd"
-    X.write_xbar(spec, str(out_v))
-    X.write_xbar(spec, str(out_vhd), hdl="vhdl")
+    X.write_xbar(spec, str(out_vhd))
 
-    assert sorted(p.name for p in out_v.iterdir()) == sorted(X.output_names(spec))
-    assert sorted(p.name for p in out_vhd.iterdir()) == sorted(X.output_names(spec, hdl="vhdl"))
+    assert sorted(p.name for p in out_vhd.iterdir()) == sorted(X.output_names(spec))
     assert (out_vhd / "my_xbar.vhd").read_text(encoding="utf-8") == X.gen_xbar_vhdl(spec)
     assert (out_vhd / "my_xbar_pk.vhd").read_text(encoding="utf-8") == X.gen_xbar_pk_vhdl(spec)
-    assert (out_vhd / "my_xbar.hdlspec.json").read_text(encoding="utf-8") == (
-        out_v / "my_xbar.hdlspec.json"
-    ).read_text(encoding="utf-8")
     assert "my_xbar.vhd" in (out_vhd / "my_xbar.md").read_text(encoding="utf-8")
 
-    # hdlspec API
+    # hdlspec API (always VHDL)
     d = H.xbar_hdlspec(spec)
     assert H.vhdl_names(d) == ["my_xbar.vhd", "my_xbar_pk.vhd"]
     assert H.vhdl(d, "my_xbar.vhd") == X.gen_xbar_vhdl(spec)
     assert H.vhdl(d, "my_xbar_pk.vhd") == X.gen_xbar_pk_vhdl(spec)
+    gen_dir = tmp_path / "gen_xbar"
+    H.generate(d, str(gen_dir), with_spec=False)
+    assert sorted(p.name for p in gen_dir.iterdir()) == ["my_xbar.vhd", "my_xbar_pk.vhd"]
 
-    with pytest.raises(ValueError):
-        X.output_names(spec, hdl="systemverilog")
-    with pytest.raises(ValueError):
-        X.write_xbar(spec, str(out_vhd), hdl="systemverilog")
     with pytest.raises(H.HdlSpecError):
-        H.vhdl_names({"format": H.IP_FORMAT, "version": 1, "module": "ip0"})
+        H.vhdl_names({"format": "bad-format", "version": 1, "module": "ip0"})
 
-    # axilgen CLI: --xbar <rs485> --hdl vhdl
+    # axilgen CLI: --xbar <rs485> (VHDL-only, no --hdl flag)
     cli_out = tmp_path / "cli_vhd"
     rs485 = os.path.join(ROOT, "examples", "cmd_seq_rs485", "rs485_terminal.axproj.json")
-    monkeypatch.setattr(sys, "argv", ["axilgen", "--xbar", rs485, "--hdl", "vhdl", "-o", str(cli_out)])
+    monkeypatch.setattr(sys, "argv", ["axilgen", "--xbar", rs485, "-o", str(cli_out)])
     G.main()
     written = sorted(p.name for p in cli_out.iterdir())
     for mod in ("axil_xbar_SEQ_MAIN", "axil_xbar_SEQ_UART"):

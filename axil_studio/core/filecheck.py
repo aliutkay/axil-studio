@@ -102,8 +102,10 @@ def check_ip(ip, where):
 def check_regspec(d, where):
     """A register spec (dict) as the Register Map Editor and the HDL Generator read it."""
     from .axilgen import ModuleSpec
+    from . import regtemplate as T
     mapping(d, where, none=False)
-    spec = guard(tr("register spec"), lambda: ModuleSpec.from_dict(d))
+    plain = guard(tr("register spec"), lambda: T.elaborate_dict(d)[0] if T.is_template(d) else d)
+    spec = guard(tr("register spec"), lambda: ModuleSpec.from_dict(plain))
     text(spec.module, where + ".module")
     for i, r in enumerate(spec.registers):
         w = f"{where}.registers[{i}]"

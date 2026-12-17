@@ -54,12 +54,18 @@ import re
 
 from . import axilgen_vhdl as GV
 from . import regtemplate as T
+from . import sources as SRC
 from . import vhdlparse as VP
 from .axilgen import SpecError
 from axil_studio.i18n import tr
 
 IP_KEYS = ("derived", "checks", "core", "pins", "connect", "blocks", "generate", "top")   # also in regtemplate.TEMPLATE_KEYS
 GENERATE_MODES = ("wrapper", "regs")
+
+
+def is_ip_definition(d):
+    """True when register spec dict `d` is an IP definition or parameterized template."""
+    return isinstance(d, dict) and (T.is_template(d) or any(k in d for k in IP_KEYS))
 MIN_BLOCK = 0x100
 
 BUS_PORTS = {"aclk": "S_AXI_ACLK", "aresetn": "S_AXI_ARESETN"}
@@ -101,6 +107,17 @@ class Instance:
 # ============================================================================ values
 def resolve(d, values=None):
     """(names, check failures): parameters and derived values; failures are [(expr, msg)]."""
+    if values:
+        clean = {}
+        for k, v in values.items():
+            if isinstance(v, str) and ("'" in v or v.strip().lower() in ("true", "false")):
+                try:
+                    clean[k] = VP.parse_verilog_value(v)[0]
+                    continue
+                except VP.VhdlValueError:
+                    pass
+            clean[k] = v
+        values = clean
     names = T.resolve_values(d, values)
     for k, dv in enumerate(d.get("derived", []) or []):
         name = str(dv.get("name", ""))
@@ -345,7 +362,7 @@ def compose(d, names, base_dir="", inst=None):
         c = bd.get("core") or {}
         if c and ("if" not in c or T.evaluate(c["if"], bnames, f"block {bn} core.if")):
             out["cores"].append({"name": bn, "entity": c.get("entity", ""),
-                                 "sources": [os.path.normpath(os.path.join(bdir, s_)) for s_ in c.get("sources", [])],
+                                 "sources": [SRC.resolve(s_, bdir) for s_ in c.get("sources", [])],
                                  "generics": {g: T.evaluate(e, bnames, f"block {bn} core.generics.{g}")
                                               for g, e in (c.get("generics") or {}).items()}})
         for j, p in enumerate(bd.get("pins", []) or []):
@@ -417,7 +434,7 @@ def _core_only(inst, d, names, base_dir):
 
 def _core(inst, core, names, base_dir, ends, label=""):
     ent_name = str(core.get("entity", ""))
-    srcs = [os.path.normpath(os.path.join(base_dir, s)) for s in core.get("sources", [])]
+    srcs = [SRC.resolve(s, base_dir) for s in core.get("sources", [])]
     if label:
         inst.core_sources = inst.core_sources + [s for s in srcs if s not in inst.core_sources]
     else:

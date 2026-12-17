@@ -1741,7 +1741,7 @@ class RegMapEditorPage(ToolPage):
             w.setWindowTitle(f"{self.title}: Spec")
             lay = QVBoxLayout(w)
             lay.setContentsMargins(0, 0, 0, 0)
-            w.view = ui.SpecView(tr("HDL spec (read-only): the data that goes from this register map to the Verilog, only what changes the code (registers, bit fields, their types, strobes, reset values). Follows the edits."))
+            w.view = ui.SpecView(tr("HDL spec (read-only): the data that goes from this register map to the VHDL, only what changes the code (registers, bit fields, their types, strobes, reset values). Follows the edits."))
             lay.addWidget(w.view)
             w.resize(640, 720)
         self._spec_win.show()

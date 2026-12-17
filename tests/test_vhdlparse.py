@@ -1,6 +1,8 @@
 """Unit tests for axil_studio/core/vhdlparse.py (roadmap step 1.4)."""
 
 import os
+import shutil
+import subprocess
 import pytest
 
 from axil_studio.core import vhdlparse as VP
@@ -247,3 +249,74 @@ def test_generic_map_inst_and_wrapper():
         w = VP.gen_vhdl_wrapper(gpio, "leds_axi", {"NOUT": 4, "NIN": 0, "DEFAULT_OUTPUT": "32'h00000005"})
         assert "o_gpio        : out std_logic_vector(3 downto 0)" in w
         assert "i_gpio        : in  std_logic_vector(0 downto 0)" in w
+
+
+def test_gen_vhdl_pack_wrapper(tmp_path):
+    gpio_path = os.path.join(ROOT, "ips", "axilgpio", "vhdl", "axilgpio.vhd")
+    if os.path.isfile(gpio_path):
+        ent = VP.parse_entity_file(gpio_path)
+        assert VP.axi_groups(ent) == ["S"]
+        w = VP.gen_vhdl_pack_wrapper(ent, "gpio_custom_pk", {"NOUT": 4, "DEFAULT_OUTPUT": "32'h00000005"})
+        assert "entity gpio_custom_pk is" in w
+        assert "u_core : entity work.axilgpio" in w
+        assert "SLAVE_AXI_REQ" in w and "SLAVE_AXI_RSP" in w
+        assert "NOUT           => 4" in w or "NOUT          => 4" in w
+        assert 'DEFAULT_OUTPUT => x"00000005"' in w
+        assert w.isascii()
+
+    # Master + Slave AXI groups with fixed and pass-through generics
+    m_src = (
+        "library ieee;\nuse ieee.std_logic_1164.all;\n"
+        "entity m_and_s is\n"
+        "    generic (C_AXI_ADDR_WIDTH : integer := 16; BAUD : integer := 115200);\n"
+        "    port (\n"
+        "        ACLK : in std_logic; ARESETN : in std_logic;\n"
+        "        S_AXI_AWVALID : in std_logic; S_AXI_AWREADY : out std_logic;\n"
+        "        S_AXI_AWADDR : in std_logic_vector(C_AXI_ADDR_WIDTH-1 downto 0);\n"
+        "        S_AXI_AWPROT : in std_logic_vector(2 downto 0);\n"
+        "        S_AXI_WVALID : in std_logic; S_AXI_WREADY : out std_logic;\n"
+        "        S_AXI_WDATA : in std_logic_vector(31 downto 0); S_AXI_WSTRB : in std_logic_vector(3 downto 0);\n"
+        "        S_AXI_BVALID : out std_logic; S_AXI_BREADY : in std_logic; S_AXI_BRESP : out std_logic_vector(1 downto 0);\n"
+        "        S_AXI_ARVALID : in std_logic; S_AXI_ARREADY : out std_logic;\n"
+        "        S_AXI_ARADDR : in std_logic_vector(C_AXI_ADDR_WIDTH-1 downto 0);\n"
+        "        S_AXI_ARPROT : in std_logic_vector(2 downto 0);\n"
+        "        S_AXI_RVALID : out std_logic; S_AXI_RREADY : in std_logic;\n"
+        "        S_AXI_RDATA : out std_logic_vector(31 downto 0); S_AXI_RRESP : out std_logic_vector(1 downto 0);\n"
+        "        M_AXI_AWVALID : out std_logic; M_AXI_AWREADY : in std_logic;\n"
+        "        M_AXI_AWADDR : out std_logic_vector(31 downto 0); M_AXI_AWPROT : out std_logic_vector(2 downto 0);\n"
+        "        M_AXI_WVALID : out std_logic; M_AXI_WREADY : in std_logic;\n"
+        "        M_AXI_WDATA : out std_logic_vector(31 downto 0); M_AXI_WSTRB : out std_logic_vector(3 downto 0);\n"
+        "        M_AXI_BVALID : in std_logic; M_AXI_BREADY : out std_logic; M_AXI_BRESP : in std_logic_vector(1 downto 0);\n"
+        "        M_AXI_ARVALID : out std_logic; M_AXI_ARREADY : in std_logic;\n"
+        "        M_AXI_ARADDR : out std_logic_vector(31 downto 0); M_AXI_ARPROT : out std_logic_vector(2 downto 0);\n"
+        "        M_AXI_RVALID : in std_logic; M_AXI_RREADY : out std_logic;\n"
+        "        M_AXI_RDATA : in std_logic_vector(31 downto 0); M_AXI_RRESP : in std_logic_vector(1 downto 0)\n"
+        "    );\nend entity m_and_s;\n"
+        "architecture rtl of m_and_s is\nbegin\n"
+        "    S_AXI_AWREADY <= '0'; S_AXI_WREADY <= '0'; S_AXI_BVALID <= '0'; S_AXI_BRESP <= \"00\";\n"
+        "    S_AXI_ARREADY <= '0'; S_AXI_RVALID <= '0'; S_AXI_RDATA <= (others => '0'); S_AXI_RRESP <= \"00\";\n"
+        "    M_AXI_AWVALID <= '0'; M_AXI_AWADDR <= (others => '0'); M_AXI_AWPROT <= \"000\";\n"
+        "    M_AXI_WVALID <= '0'; M_AXI_WDATA <= (others => '0'); M_AXI_WSTRB <= \"0000\"; M_AXI_BREADY <= '0';\n"
+        "    M_AXI_ARVALID <= '0'; M_AXI_ARADDR <= (others => '0'); M_AXI_ARPROT <= \"000\"; M_AXI_RREADY <= '0';\n"
+        "end architecture rtl;\n"
+    )
+    f = tmp_path / "m_and_s.vhd"
+    f.write_text(m_src, encoding="utf-8")
+    ms_ent = VP.parse_entity_file(str(f))
+    w_ms = VP.gen_vhdl_pack_wrapper(ms_ent, "m_and_s_pk", {"BAUD": 9600})
+    assert "SLAVE_AXI_REQ" in w_ms and "MASTER_AXI_REQ" in w_ms
+    assert "C_AXI_ADDR_WIDTH : integer range 1 to 32 := 16" in w_ms
+    assert "std_logic_vector(C_AXI_ADDR_WIDTH-1 downto 0)" in w_ms
+    assert "BAUD             => 9600" in w_ms or "BAUD => 9600" in w_ms
+    ghdl = shutil.which("ghdl")
+    if ghdl:
+        pk_f = tmp_path / "m_and_s_pk.vhd"
+        pk_f.write_text(w_ms, encoding="ascii")
+        work = tmp_path / "work"
+        work.mkdir()
+        ar = subprocess.run([ghdl, "-a", "--std=93", "-Wall", f"--workdir={work}", str(f), str(pk_f)],
+                            capture_output=True, text=True)
+        assert ar.returncode == 0 and not ar.stderr.strip(), ar.stdout + ar.stderr
+        er = subprocess.run([ghdl, "-e", "--std=93", f"--workdir={work}", "m_and_s_pk"],
+                            cwd=work, capture_output=True, text=True)
+        assert er.returncode == 0 and not er.stderr.strip(), er.stdout + er.stderr

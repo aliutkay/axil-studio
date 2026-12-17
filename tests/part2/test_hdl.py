@@ -3,6 +3,7 @@ input of the generators (core/hdlspec.py): the files must match the golden ones 
 
 import copy
 import os
+import shutil
 import subprocess
 import sys
 
@@ -32,14 +33,14 @@ def test_verilog_matches_golden(name, update_golden):
 
 @pytest.mark.parametrize("name", HDLSPECS)
 def test_command_line_script_writes_the_same_files(name, tmp_path):
-    """python -m axil_studio.core.hdlspec <file> -o <dir>: the Verilog of the file, nothing else."""
+    """python -m axil_studio.core.hdlspec <file> -o <dir>: the VHDL of the file, nothing else."""
     src = os.path.join(DATA, "hdl", name)
     subprocess.run([sys.executable, "-m", "axil_studio.core.hdlspec", src, "-o", str(tmp_path)], check=True,
                    capture_output=True, cwd=ROOT)
     d = load(name)
-    assert sorted(os.listdir(tmp_path)) == sorted(H.verilog_names(d))
-    for n, text in H.verilog(d).items():
-        assert (tmp_path / n).read_text() == text
+    assert sorted(os.listdir(tmp_path)) == sorted(H.vhdl_names(d))
+    for n, text in H.vhdl(d).items():
+        assert (tmp_path / n).read_text(encoding="utf-8") == text
 
 
 @pytest.mark.parametrize("name", HDLSPECS)
@@ -95,7 +96,8 @@ def test_ip_testbench_passes_in_simulation(name, tmp_path):
     """The generated self-checking testbench: reset values, RW / WSTRB, PULSE, W1C, IRQ, strobes,
     RO inputs (with synchronizers), unused offsets, final read-back."""
     d = load(name)
-    H.generate(d, str(tmp_path))
+    for n, text in H.verilog(d).items():
+        (tmp_path / n).write_text(text, encoding="utf-8", newline="\n")
     m = d["module"]
     hdl = [f"{m}_pk.v", f"{m}.v"] if d["hdl_designer_wrapper"] else [f"{m}.v"]
     srcs = [str(tmp_path / f) for f in [f"{m}_tb.v"] + hdl] + [SKID]
@@ -108,7 +110,9 @@ def test_ip_testbench_passes_in_simulation(name, tmp_path):
 @pytest.mark.parametrize("name", HDLSPECS)
 def test_verilog_compiles(name, tmp_path):
     d = load(name)
-    H.generate(d, str(tmp_path), with_spec=False)
+    for n, text in H.verilog(d).items():
+        if not n.endswith(("_inst.v", "_tb.v")):
+            (tmp_path / n).write_text(text, encoding="utf-8", newline="\n")
     m = d["module"]
     tops = [m] + ([f"{m}_pk"] if d["hdl_designer_wrapper"] else [])
     srcs = [str(tmp_path / f) for f in (f"{m}.v", f"{m}_pk.v") if (tmp_path / f).exists()]
@@ -116,6 +120,28 @@ def test_verilog_compiles(name, tmp_path):
     for top in tops:
         subprocess.run(["iverilog", "-g2012", "-s", top, "-o", str(tmp_path / "x"), *srcs], check=True,
                        capture_output=True)
+
+
+@pytest.mark.skipif(not shutil.which("ghdl"), reason="needs ghdl")
+@pytest.mark.parametrize("name", HDLSPECS)
+def test_vhdl_analyzes_and_elaborates_ghdl(name, tmp_path):
+    d = load(name)
+    written = H.generate(d, str(tmp_path), with_spec=False)
+    assert all(p.endswith(".vhd") for p in written)
+    vhdl_deps = [os.path.join(HDL, "vhdl", "common", "skidbuffer.vhd"),
+                 os.path.join(HDL, "vhdl", "common", "reset_bridge.vhd")]
+    if d["format"] == H.XBAR_FORMAT:
+        vhdl_deps += [os.path.join(HDL, "vhdl", "interconnect", "addrdecode.vhd"),
+                      os.path.join(HDL, "vhdl", "interconnect", "axilxbar.vhd")]
+    m = d["module"]
+    tops = [m] + ([f"{m}_pk"] if (tmp_path / f"{m}_pk.vhd").exists() else [])
+    srcs = [str(tmp_path / f) for f in (f"{m}.vhd", f"{m}_pk.vhd") if (tmp_path / f).exists()]
+    res = subprocess.run(["ghdl", "-a", "--std=93", "-Wall"] + vhdl_deps + srcs,
+                         cwd=tmp_path, capture_output=True, text=True)
+    assert res.returncode == 0 and not res.stderr.strip(), res.stdout + res.stderr
+    for top in tops:
+        er = subprocess.run(["ghdl", "-e", "--std=93", top], cwd=tmp_path, capture_output=True, text=True)
+        assert er.returncode == 0 and not er.stderr.strip(), (top, er.stdout + er.stderr)
 
 
 # ------------------------------------------------------------------ cascade simulation
@@ -240,10 +266,16 @@ def test_cascaded_crossbars_route_global_addresses(tmp_path):
     assert A.validate(p) == []
     xspecs = H.project_xbar_specs(p, "packed")
     srcs = []
-    for s in xspecs:                                     # every crossbar from its HDL spec alone
-        srcs += [q for q in H.generate(H.xbar_hdlspec(s), str(tmp_path), with_spec=False)]
-    H.generate(H.ip_hdlspec(spec), str(tmp_path / "ip"), with_spec=False)
-    srcs = [q for q in srcs if q.endswith(".v")]
+    for s in xspecs:                                     # every crossbar from its Verilog gold for iverilog sim
+        for fn, txt in H.verilog(H.xbar_hdlspec(s)).items():
+            if fn.endswith(".v"):
+                q = tmp_path / fn
+                q.write_text(txt, encoding="utf-8", newline="\n")
+                srcs.append(str(q))
+    (tmp_path / "ip").mkdir()
+    for fn, txt in H.verilog(H.ip_hdlspec(spec)).items():
+        if fn.endswith(".v") and not fn.endswith(("_inst.v", "_tb.v")):
+            (tmp_path / "ip" / fn).write_text(txt, encoding="utf-8", newline="\n")
     srcs += [str(tmp_path / "ip" / f) for f in (f"{spec.module}_pk.v", f"{spec.module}.v")]
     tb = tmp_path / "tb.v"
     tb.write_text(cascade_testbench(p, xspecs, spec.module))

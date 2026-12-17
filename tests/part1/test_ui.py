@@ -100,13 +100,14 @@ def test_exported_slaves_are_made_from_the_hdl_spec_alone(ctx, tmp_path, monkeyp
             assert not (out / "ip" / ip.name).exists()
             continue
         d = H.ip_hdlspec(G.spec_from_ipblock(ip))
-        H.generate(d, str(tmp_path / "ref" / ip.name), with_spec=False)    # Verilog from the HDL spec alone
-        for n in H.verilog_names(d):
+        H.generate(d, str(tmp_path / "ref" / ip.name), with_spec=False)    # VHDL from the HDL spec alone
+        for n in H.vhdl_names(d):
             exported = out / "ip" / ip.name / n
-            if n.endswith(("_inst.v", "_tb.v")):
+            if n.endswith(("_inst.vhd", "_tb.vhd")):
                 assert not exported.exists()                 # templates and testbenches stay out
             else:
                 assert exported.read_bytes() == (tmp_path / "ref" / ip.name / n).read_bytes(), n
+        assert not any(p.suffix == ".v" for p in (out / "ip" / ip.name).iterdir())
 
 
 # ------------------------------------------------------------------ System Builder
@@ -154,12 +155,13 @@ def test_exported_crossbars_match_the_command_line(ctx, tmp_path, monkeypatch):
     page, out = _export(ctx, tmp_path, monkeypatch)
     subprocess.run([sys.executable, "-m", "axil_studio.core.axilgen", "--xbar", str(path), "-o",
                     str(tmp_path / "cli")], cwd=ROOT, check=True, capture_output=True)
-    names = sorted(n for n in os.listdir(tmp_path / "cli") if n.endswith(".v"))
+    names = sorted(n for n in os.listdir(tmp_path / "cli") if n.endswith(".vhd"))
     xdir = out / "ip" / "interconnect"
-    assert sorted(n for n in os.listdir(xdir) if n not in ("axilxbar.v", "addrdecode.v")) == names
+    assert sorted(n for n in os.listdir(xdir) if n not in ("axilxbar.vhd", "addrdecode.vhd")) == names
     for n in names:
         assert (xdir / n).read_bytes() == (tmp_path / "cli" / n).read_bytes(), n
-    assert (out / "ip" / "common" / "skidbuffer.v").exists()          # axilxbar and the slaves share it
+    assert (out / "ip" / "common" / "skidbuffer.vhd").exists()        # axilxbar and the slaves share it
+    assert (out / "ip" / "common" / "reset_bridge.vhd").exists()
 
 
 def test_project_round_trip_through_the_tools(ctx, tmp_path):

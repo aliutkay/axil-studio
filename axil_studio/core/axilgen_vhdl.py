@@ -1785,3 +1785,13 @@ def gen_vhdl(spec: ModuleSpec) -> str:
     a("")
 
     return "\n".join(H + E + D + B)
+
+
+def gen_pk_vhdl(spec: ModuleSpec) -> str:
+    """Generate a VHDL-93 packed AXI4-Lite wrapper (<module>_pk.vhd) around gen_vhdl(spec)."""
+    from . import vhdlparse as VP
+
+    rtl = gen_vhdl(spec)
+    entity = VP.parse_entity(rtl, spec.module)
+    return VP.gen_vhdl_pack_wrapper(entity, f"{spec.module}_pk")
+

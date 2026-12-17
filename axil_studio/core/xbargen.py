@@ -44,7 +44,7 @@ AXIL_SIGNALS = (
 WIDTH_EXPR = {"AW": "C_AXI_ADDR_WIDTH", "DW": "C_AXI_DATA_WIDTH", "SW": "C_AXI_DATA_WIDTH/8"}
 IDENT = re.compile(r"^[A-Za-z][A-Za-z0-9_]*$")
 STYLES = {
-    "packed": tr("Separate AXI ports + packed wrapper for HDL Designer (<name>_pk.v: MASTER0_AXI_REQ/RSP, SLAVE0_AXI_REQ/RSP)"),
+    "packed": tr("Separate AXI ports + packed wrapper for HDL Designer (<name>_pk.vhd: MASTER0_AXI_REQ/RSP, SLAVE0_AXI_REQ/RSP)"),
     "signals": tr("Separate AXI ports only (MASTER0_AXI_AWADDR …, 19 signals per port)"),
 }
 
@@ -443,7 +443,7 @@ def gen_xbar_vhdl(spec: XbarSpec, opt_lowpower=1, opt_linger=4, lgmaxburst=5):
         "address is answered with DECERR by axilxbar."])
     L += ["--",
           "-- Requires hdl/vhdl/interconnect/axilxbar.vhd, addrdecode.vhd and",
-          "-- ips/uart/vhdl/skidbuffer.vhd (wb2axip VHDL-93, Apache 2.0).",
+          "-- hdl/vhdl/common/skidbuffer.vhd (wb2axip VHDL-93, Apache 2.0).",
           "-- Strict VHDL-93, no signal initial values.",
           "--------------------------------------------------------------------------------",
           "",
@@ -566,7 +566,7 @@ def gen_xbar_pk_vhdl(spec: XbarSpec, opt_lowpower=1, opt_linger=4, lgmaxburst=5)
         "Packed bus: 32-bit address and data."] + [x[3:] for x in PK.layout_lines(prefix="--   ")])
     L += ["--",
           f"-- Requires {mod}.vhd, hdl/vhdl/interconnect/axilxbar.vhd, addrdecode.vhd and",
-          "-- ips/uart/vhdl/skidbuffer.vhd. Strict VHDL-93, no signal initial values.",
+          "-- hdl/vhdl/common/skidbuffer.vhd. Strict VHDL-93, no signal initial values.",
           "--",
           "-- Address generics (SLAVE<j>_ADDR / SLAVE<j>_MASK) are passed through to the",
           f"-- {mod} instance as 32-bit std_logic_vector generics.",
@@ -644,16 +644,7 @@ def gen_xbar_pk_vhdl(spec: XbarSpec, opt_lowpower=1, opt_linger=4, lgmaxburst=5)
     return "\n".join(L)
 
 
-# ============================================================================ HDL helpers
-HDL_LANGS = ("verilog", "vhdl")
-
-
-def _check_hdl(hdl):
-    if hdl not in HDL_LANGS:
-        raise ValueError(f"Unsupported HDL language: {hdl}")
-    return hdl
-
-
+# ============================================================================ VHDL helpers
 def _vhdl_h32(v):
     return f'x"{v & 0xFFFFFFFF:08X}"'
 
@@ -707,9 +698,7 @@ def _pk_slices(fields, total):
     return out
 
 
-def gen_xbar_markdown(spec: XbarSpec, hdl="verilog"):
-    _check_hdl(hdl)
-    ext = "vhd" if hdl == "vhdl" else "v"
+def gen_xbar_markdown(spec: XbarSpec):
     L = [f"# {spec.module}", "",
          f"AXI4-Lite crossbar (ZipCPU axilxbar), {spec.nm} master port(s) x {spec.ns} slave port(s).", "",
          "| Port | Name | Base | Mask | Window | Used |", "|---|---|---|---|---|---|"]
@@ -718,36 +707,29 @@ def gen_xbar_markdown(spec: XbarSpec, hdl="verilog"):
     for j, s in enumerate(spec.slaves):
         L.append(f"| SLAVE{j} | {s.name} | {hex32(s.base)} | {hex32(s.mask)} | {s.window:#x} | "
                  f"{f'0x{s.span:X}' if s.span else ''} |")
-    L += ["", f"`{spec.module}.{ext}`: master i connects to `MASTER<i>_AXI_*`, slave j to `SLAVE<j>_AXI_*`."]
+    L += ["", f"`{spec.module}.vhd`: master i connects to `MASTER<i>_AXI_*`, slave j to `SLAVE<j>_AXI_*`."]
     if spec.packed:
-        if hdl == "vhdl":
-            L.append(f"`{spec.module}_pk.vhd` (HDL Designer): `MASTER<i>_AXI_REQ/RSP`, `SLAVE<j>_AXI_REQ/RSP`; "
-                     "address generics (`SLAVE<j>_ADDR` / `SLAVE<j>_MASK`) are passed through.")
-        else:
-            L.append(f"`{spec.module}_pk.v` (HDL Designer): `MASTER<i>_AXI_REQ/RSP`, `SLAVE<j>_AXI_REQ/RSP`; no "
-                     "parameters, the address map is fixed in it (generate again after a change).")
-    L += [f"Move a slave by changing `SLAVE<j>_ADDR` / `SLAVE<j>_MASK` of `{spec.module}.{ext}`; unmapped addresses return DECERR.",
+        L.append(f"`{spec.module}_pk.vhd` (HDL Designer): `MASTER<i>_AXI_REQ/RSP`, `SLAVE<j>_AXI_REQ/RSP`; "
+                 "address generics (`SLAVE<j>_ADDR` / `SLAVE<j>_MASK`) are passed through.")
+    L += [f"Move a slave by changing `SLAVE<j>_ADDR` / `SLAVE<j>_MASK` of `{spec.module}.vhd`; unmapped addresses return DECERR.",
           "Keep the project's address map (System Builder) in sync.", ""]
     return "\n".join(L)
 
 
-def output_names(spec: XbarSpec, hdl="verilog"):
+def output_names(spec: XbarSpec):
     """Names of the files write_xbar() writes, in order."""
-    _check_hdl(hdl)
-    ext = "vhd" if hdl == "vhdl" else "v"
     m = spec.module
-    return [f"{m}.{ext}"] + ([f"{m}_pk.{ext}"] if spec.packed else []) + [f"{m}.md", f"{m}.hdlspec.json"]
+    return [f"{m}.vhd"] + ([f"{m}_pk.vhd"] if spec.packed else []) + [f"{m}.md", f"{m}.hdlspec.json"]
 
 
-def write_xbar(spec: XbarSpec, outdir, hdl="verilog"):
-    """<module>.v/.vhd and <module>_pk.v/.vhd (packed style), made from the HDL spec alone
+def write_xbar(spec: XbarSpec, outdir):
+    """<module>.vhd and <module>_pk.vhd (packed style), made from the HDL spec alone
     (hdlspec.py: port counts, slave addresses and masks); <module>.md (with the port names) and
     <module>.hdlspec.json, the HDL spec itself."""
-    _check_hdl(hdl)
     from . import hdlspec as H
     d = H.xbar_hdlspec(spec)
-    files = dict(H.vhdl(d) if hdl == "vhdl" else H.verilog(d))
-    files[f"{spec.module}.md"] = gen_xbar_markdown(spec, hdl=hdl)
+    files = dict(H.vhdl(d))
+    files[f"{spec.module}.md"] = gen_xbar_markdown(spec)
     os.makedirs(outdir, exist_ok=True)
     paths = []
     for name, text in files.items():

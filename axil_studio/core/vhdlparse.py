@@ -999,3 +999,303 @@ def gen_vhdl_wrapper(
         "",
     ]
     return "\n".join(lines)
+
+
+_PACK_REQ_FIELDS = (
+    ("AWADDR", 32), ("AWPROT", 3), ("AWVALID", 1),
+    ("WDATA", 32), ("WSTRB", 4), ("WVALID", 1), ("BREADY", 1),
+    ("ARADDR", 32), ("ARPROT", 3), ("ARVALID", 1), ("RREADY", 1),
+)
+_PACK_RSP_FIELDS = (
+    ("AWREADY", 1), ("WREADY", 1), ("BRESP", 2), ("BVALID", 1),
+    ("ARREADY", 1), ("RDATA", 32), ("RRESP", 2), ("RVALID", 1),
+)
+_PACK_REQ_SIGS = {n for n, _ in _PACK_REQ_FIELDS}
+_PACK_RSP_SIGS = {n for n, _ in _PACK_RSP_FIELDS}
+_PACK_REQ_W = sum(w for _, w in _PACK_REQ_FIELDS)  # 111
+_PACK_RSP_W = sum(w for _, w in _PACK_RSP_FIELDS)  # 41
+_PACK_NAME = {"S": "SLAVE_AXI", "M": "MASTER_AXI"}
+
+
+def axi_groups(entity: Entity) -> List[str]:
+    """Return AXI4-Lite port prefixes ('S' and/or 'M') present on ``entity``."""
+    names = {p.name.upper() for p in entity.ports}
+    out: List[str] = []
+    for pre in ("S", "M"):
+        if f"{pre}_AXI_AWVALID" in names and f"{pre}_AXI_ARVALID" in names:
+            out.append(pre)
+    return out
+
+
+def _pack_generic_decl(g: Generic) -> str:
+    """Format a forwarded generic declaration for a packed VHDL-93 wrapper."""
+    type_text = g.type_text
+    default = g.default
+    if g.name.upper() == "C_AXI_ADDR_WIDTH" and g.kind in ("integer", "natural", "positive"):
+        lo = max(g.range_low, 1) if g.range_low is not None else 1
+        hi = min(g.range_high, 32) if g.range_high is not None else 32
+        type_text = f"{g.kind} range {lo} to {hi}"
+        if default is not None:
+            try:
+                dv = eval_vhdl_int(default)
+                if dv > hi:
+                    default = str(hi)
+            except VhdlParseError:
+                pass
+    decl = f"{g.name} : {type_text}"
+    if default is not None:
+        decl += f" := {default}"
+    return decl
+
+
+def _addr_slice_expr(type_text: str, base_bit: int) -> Optional[str]:
+    """Return ``(msb downto base_bit)`` for slicing a 32-bit packed address to ``type_text``."""
+    m = _SLV_RANGE_RE.match(type_text.strip())
+    if not m or m.group(2).lower() != "downto":
+        return None
+    hi_s = m.group(1).strip()
+    lo_s = m.group(3).strip()
+    if lo_s != "0":
+        return None
+    try:
+        hi_v = eval_vhdl_int(hi_s)
+        return f"({base_bit + hi_v} downto {base_bit})"
+    except VhdlParseError:
+        return f"({base_bit} + {hi_s} downto {base_bit})"
+
+
+def gen_vhdl_pack_wrapper(
+    entity: Entity,
+    wrapper_name: Optional[str] = None,
+    params: Optional[Mapping[str, Any]] = None,
+    summary: str = "",
+    library: str = "work",
+    inst_name: str = "u_core",
+) -> str:
+    """Emit a VHDL-93 wrapper with packed REQ/RSP AXI4-Lite ports around ``entity``.
+
+    When ``params`` is ``None``, non-data-width generics are passed through on the wrapper
+    (clamping ``C_AXI_ADDR_WIDTH`` to at most 32 and fixing ``C_AXI_DATA_WIDTH => 32``).
+    When ``params`` is given, the specified generic values are fixed in the inner
+    ``generic map`` and omitted from the wrapper's generic list.
+    """
+    wrapper = wrapper_name or f"{entity.name}_pk"
+    groups = axi_groups(entity)
+    if not groups:
+        raise VhdlParseError(f"{entity.name}: no S_AXI_* or M_AXI_* AXI4-Lite port group found")
+
+    axi_port_names = {f"{g}_AXI_{s}" for g in groups for s in (_PACK_REQ_SIGS | _PACK_RSP_SIGS)}
+    ports_by_upper = {p.name.upper(): p for p in entity.ports}
+
+    fixed_entries = generic_map_entries(entity, params) if params is not None else []
+    fixed_low = {k.lower(): lit for k, lit in fixed_entries}
+    all_num = _numeric_generic_env(entity, params)
+    num_env = {k: v for k, v in all_num.items() if k in fixed_low}
+    if any(g.name.lower() == "c_axi_data_width" for g in entity.generics):
+        num_env.setdefault("c_axi_data_width", 32)
+
+    forwarded: List[Generic] = []
+    gmap_pairs: List[Tuple[str, str]] = []
+    for g in entity.generics:
+        gl = g.name.lower()
+        if gl in fixed_low:
+            gmap_pairs.append((g.name, fixed_low[gl]))
+        elif gl == "c_axi_data_width":
+            gmap_pairs.append((g.name, "32"))
+        else:
+            forwarded.append(g)
+            gmap_pairs.append((g.name, g.name))
+
+    lines = [
+        "--------------------------------------------------------------------------------",
+        f"-- Entity      : {wrapper}",
+        "-- Standard    : VHDL-93",
+        f"-- Description : Packed AXI4-Lite wrapper around {library}.{entity.name}",
+    ]
+    clean_sum = _ascii_comment(summary)
+    if clean_sum:
+        lines.append(f"-- Settings    : {clean_sum}")
+    if fixed_entries:
+        lines.append("-- Generics    :")
+        gw = max(len(k) for k, _ in fixed_entries)
+        for k, lit in fixed_entries:
+            lines.append(f"--   {k:<{gw}} => {lit}")
+    lines += [
+        "-- Packed layout:",
+        "--   REQ [110:0] = AWADDR[110:79] AWPROT[78:76] AWVALID[75] WDATA[74:43]",
+        "--                 WSTRB[42:39] WVALID[38] BREADY[37] ARADDR[36:5] ARPROT[4:2]",
+        "--                 ARVALID[1] RREADY[0]",
+        "--   RSP [40:0]  = AWREADY[40] WREADY[39] BRESP[38:37] BVALID[36] ARREADY[35]",
+        "--                 RDATA[34:3] RRESP[2:1] RVALID[0]",
+        "--------------------------------------------------------------------------------",
+        "library ieee;",
+        "use ieee.std_logic_1164.all;",
+        "",
+        f"entity {wrapper} is",
+    ]
+    if forwarded:
+        lines.append("    generic (")
+        decls = [_pack_generic_decl(g) for g in forwarded]
+        for idx, decl in enumerate(decls):
+            semi = ";" if idx < len(decls) - 1 else ""
+            lines.append(f"        {decl}{semi}")
+        lines.append("    );")
+
+    out_ports: List[Tuple[str, str, str]] = []
+    for p in entity.ports:
+        if p.name.upper() in axi_port_names:
+            continue
+        out_ports.append((p.name, p.direction, _resolve_port_type(p.type_text, num_env)))
+    for g in groups:
+        pname = _PACK_NAME[g]
+        if g == "S":
+            out_ports.append((f"{pname}_REQ", "in", f"std_logic_vector({_PACK_REQ_W - 1} downto 0)"))
+            out_ports.append((f"{pname}_RSP", "out", f"std_logic_vector({_PACK_RSP_W - 1} downto 0)"))
+        else:
+            out_ports.append((f"{pname}_REQ", "out", f"std_logic_vector({_PACK_REQ_W - 1} downto 0)"))
+            out_ports.append((f"{pname}_RSP", "in", f"std_logic_vector({_PACK_RSP_W - 1} downto 0)"))
+
+    pw = max(len(n) for n, _, _ in out_ports)
+    dw = max(len(d) for _, d, _ in out_ports)
+    lines.append("    port (")
+    for idx, (pname, pdir, ptype) in enumerate(out_ports):
+        semi = ";" if idx < len(out_ports) - 1 else ""
+        lines.append(f"        {pname:<{pw}} : {pdir:<{dw}} {ptype}{semi}")
+    lines += [
+        "    );",
+        f"end entity {wrapper};",
+        "",
+        f"architecture rtl of {wrapper} is",
+        "",
+    ]
+
+    # Precompute packed REQ/RSP field bit offsets
+    req_pos = _PACK_REQ_W
+    req_offsets: Dict[str, Tuple[int, int]] = {}
+    for fn, fw in _PACK_REQ_FIELDS:
+        req_offsets[fn] = (req_pos - 1, req_pos - fw)
+        req_pos -= fw
+
+    rsp_pos = _PACK_RSP_W
+    rsp_offsets: Dict[str, Tuple[int, int]] = {}
+    for fn, fw in _PACK_RSP_FIELDS:
+        rsp_offsets[fn] = (rsp_pos - 1, rsp_pos - fw)
+        rsp_pos -= fw
+
+    sig_decls: List[str] = []
+    stmts: List[str] = []
+    port_map_pairs: List[Tuple[str, str]] = []
+
+    core_sigs: Dict[str, str] = {}
+    for g in groups:
+        pre = g.lower() + "_"
+        pname = _PACK_NAME[g]
+        all_fields = _PACK_REQ_FIELDS + _PACK_RSP_FIELDS
+        for fn, fw in all_fields:
+            up = f"{g}_AXI_{fn}"
+            core_p = ports_by_upper.get(up)
+            sname = f"{pre}{fn.lower()}"
+            if core_p is not None:
+                ptype = _resolve_port_type(core_p.type_text, num_env)
+                sig_decls.append(f"    signal {sname:<12} : {ptype};")
+                core_sigs[up] = sname
+            elif (g == "S" and fn in _PACK_RSP_SIGS) or (g == "M" and fn in _PACK_REQ_SIGS):
+                # Output field on packed interface not driven by core -> constant default
+                stype = "std_logic" if fw == 1 else f"std_logic_vector({fw - 1} downto 0)"
+                sig_decls.append(f"    signal {sname:<12} : {stype};")
+
+        stmts.append(f"    -- {pname}: packed <-> {g}_AXI_*")
+        if g == "S":
+            for fn, fw in _PACK_REQ_FIELDS:
+                up = f"{g}_AXI_{fn}"
+                if up not in core_sigs:
+                    continue
+                sname = core_sigs[up]
+                msb, lsb = req_offsets[fn]
+                if fw == 1:
+                    stmts.append(f"    {sname:<12} <= {pname}_REQ({msb});")
+                elif fn in ("AWADDR", "ARADDR"):
+                    slc = _addr_slice_expr(_resolve_port_type(ports_by_upper[up].type_text, num_env), lsb)
+                    slc = slc or f"({msb} downto {lsb})"
+                    stmts.append(f"    {sname:<12} <= {pname}_REQ{slc};")
+                else:
+                    stmts.append(f"    {sname:<12} <= {pname}_REQ({msb} downto {lsb});")
+
+            rsp_parts = []
+            for fn, fw in _PACK_RSP_FIELDS:
+                up = f"{g}_AXI_{fn}"
+                sname = f"{pre}{fn.lower()}"
+                if up not in core_sigs:
+                    default_val = '"00"' if fn in ("BRESP", "RRESP") else ("'0'" if fw == 1 else f'"{ "0" * fw }"')
+                    stmts.append(f"    {sname:<12} <= {default_val};")
+                rsp_parts.append(sname)
+            stmts.append(f"    {pname}_RSP <= " + " & ".join(rsp_parts) + ";")
+        else:
+            req_parts = []
+            for fn, fw in _PACK_REQ_FIELDS:
+                up = f"{g}_AXI_{fn}"
+                sname = f"{pre}{fn.lower()}"
+                if up not in core_sigs:
+                    default_val = '"1111"' if fn == "WSTRB" else ("'0'" if fw == 1 else f'"{ "0" * fw }"')
+                    stmts.append(f"    {sname:<12} <= {default_val};")
+                    req_parts.append(sname)
+                elif fn in ("AWADDR", "ARADDR"):
+                    ptype = _resolve_port_type(ports_by_upper[up].type_text, num_env)
+                    m_slv = _SLV_RANGE_RE.match(ptype.strip())
+                    full32 = m_slv is not None and m_slv.group(1).strip() == "31" and m_slv.group(3).strip() == "0"
+                    if full32:
+                        req_parts.append(sname)
+                    else:
+                        ext_sig = f"{sname}_32"
+                        sig_decls.append(f"    signal {ext_sig:<12} : std_logic_vector(31 downto 0);")
+                        stmts.append(f"    {sname}_pad : process ({sname})")
+                        stmts.append("    begin")
+                        stmts.append(f"        {ext_sig} <= (others => '0');")
+                        stmts.append(f"        {ext_sig}({sname}'range) <= {sname};")
+                        stmts.append(f"    end process {sname}_pad;")
+                        req_parts.append(ext_sig)
+                else:
+                    req_parts.append(sname)
+            stmts.append(f"    {pname}_REQ <= " + " & ".join(req_parts) + ";")
+
+            for fn, fw in _PACK_RSP_FIELDS:
+                up = f"{g}_AXI_{fn}"
+                if up not in core_sigs:
+                    continue
+                sname = core_sigs[up]
+                msb, lsb = rsp_offsets[fn]
+                if fw == 1:
+                    stmts.append(f"    {sname:<12} <= {pname}_RSP({msb});")
+                else:
+                    stmts.append(f"    {sname:<12} <= {pname}_RSP({msb} downto {lsb});")
+        stmts.append("")
+
+    for p in entity.ports:
+        up = p.name.upper()
+        port_map_pairs.append((p.name, core_sigs.get(up, p.name)))
+
+    lines.extend(sig_decls)
+    lines.extend(["", "begin", ""])
+    lines.extend(stmts)
+
+    lines.append(f"    {inst_name} : entity {library}.{entity.name}")
+    if gmap_pairs:
+        gw = max(len(g) for g, _ in gmap_pairs)
+        lines.append("        generic map (")
+        for idx, (gname, expr) in enumerate(gmap_pairs):
+            comma = "," if idx < len(gmap_pairs) - 1 else ""
+            lines.append(f"            {gname:<{gw}} => {expr}{comma}")
+        lines.append("        )")
+    pm_w = max(len(p) for p, _ in port_map_pairs)
+    lines.append("        port map (")
+    for idx, (pname, sname) in enumerate(port_map_pairs):
+        comma = "," if idx < len(port_map_pairs) - 1 else ""
+        lines.append(f"            {pname:<{pm_w}} => {sname}{comma}")
+    lines += [
+        "        );",
+        "",
+        "end architecture rtl;",
+        "",
+    ]
+    return "\n".join(lines)
+

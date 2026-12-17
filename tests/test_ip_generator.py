@@ -79,7 +79,7 @@ def test_each_instance_its_own_register_map_and_files(setup):
     a, b = [i.name for i, _ in proj.walk()]
     ip = proj.get_ip("MYIP")
     pl = E.plan(proj, gens, pdir)
-    assert not pl.errors and {it.name for it in pl.items if it.group == "MYIP"} >= {"core.vhd", "top.vhd", "myip_axil.v"}
+    assert not pl.errors and {it.name for it in pl.items if it.group == "MYIP"} >= {"core.vhd", "top.vhd", "myip_axil.vhd"}
     GN.blocks(proj)[a] = {"generator": "myip", "settings": {"regs": 5}}
     assert GN.run_all(proj, gens) == []               # b: its defaults (2 registers)
     da, db = proj.definition_of(proj.get_instance(a)), proj.definition_of(proj.get_instance(b))
@@ -90,17 +90,16 @@ def test_each_instance_its_own_register_map_and_files(setup):
     pl = E.plan(proj, gens, pdir)
     assert not pl.errors
     names = [it.name for it in pl.items if it.group == "MYIP"]
-    assert "top.vhd" not in names and "myip_axil.v" not in names         # dropped by every instance
+    assert "top.vhd" not in names and "myip_axil.vhd" not in names       # dropped by every instance
     for n in (a, b):
-        assert f"{n.lower()}_axil.v" in names and f"{n.lower()}_top.vhd" in names
+        assert f"{n.lower()}_axil.vhd" in names and f"{n.lower()}_top.vhd" in names
     top = next(it for it in pl.items if it.name == f"{a.lower()}_top.vhd")
     assert top.text() == f"-- top of {a.lower()}_axil: 5 registers\n" and top.owner == a
-    slave = next(it for it in pl.items if it.name == f"{a.lower()}_axil.v")
+    slave = next(it for it in pl.items if it.name == f"{a.lower()}_axil.vhd")
     assert "r4" in slave.text().lower()
     blk = {x.name: x for x in E.blocks(proj, pl)}
     assert blk[a].configured and f"{b.lower()}_top.vhd" not in {f.name for f in blk[a].files}
     # renaming the instance keeps its settings
-    from axil_studio.tools.address_map import AddressMapPage  # noqa: F401  (the rename is the page's)
     GN.rename_block(proj, a, "NEWNAME")
     proj.get_instance(a).name = "NEWNAME"
     assert len(proj.definition_of(proj.get_instance("NEWNAME")).registers) == 5
