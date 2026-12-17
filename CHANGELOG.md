@@ -21,6 +21,7 @@ Geliştirme aşamaları: **early-alpha → alpha → beta → release**. AXIL St
 ## (dal feature/vhdl-step-3.4b-cmdseq-reset) — cmd_seq reset dönüşümü (V3), birleştirilmedi
 
 - Açık maddeler: V3 betiği ve mutasyonlar güncellendi (tümü yakalanıyor); Libero FF / RAM kontrolü bekliyor.
+- Libero V8: RAM eşit; DFF farkı (1389→1357) tümüyle Synplify'ın ref'teki reset'siz `pc`'yi 41 `pc_ret` FF'ye itmesinden (yenide `pc` 9 FF, async reset buna izin vermez). ARI1 farkı +1 / −3, sahibin onayını bekliyor (`hdl/vhdl/cmd_seq/libero.log`).
 
 - `cmd_seq_core`, `cmd_seq`, `cmd_seq_axi4` RST-01 stiline çevrildi (asenkron reset, ilk değer yok);
   1:1 sürüm `hdl/vhdl/cmd_seq/ref/` altında altın model.
