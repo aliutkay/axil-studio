@@ -82,7 +82,7 @@ Son güncelleme: 2026-12-17. Bu dosya, işi devralan asistanın kaldığı yerde
    `.vm` netlistlerinde ARI1 zincirlerini ref / yeni karşılaştır (`par-scratch\ffdiff.py` benzeri; projeler
    `v8-libero-scratch\c34b_ref`, `c34b_new`). Gerçek bir tasarım farkıysa kurallara göre elle düzelt;
    Synplify eşleme farkıysa belgele.
-4. **Klasör düzeni (sahip istedi):** dışa aktarım ile 3.4b / 3.5b birleştirildikten sonra yapılacak
+4. **Klasör düzeni, 2. kısım:** 3.5b kararından sonra yapılacak
    (önce yapılırsa o dallarla çakışır). Plan:
    - Her VHDL blok klasöründe (`ips/uart/vhdl`, `ips/axilgpio/vhdl`, `hdl/vhdl/{interconnect,cmd_seq,hexbus}`)
      kökte yalnız dağıtılan `.vhd` kalsın. `ref/` (1:1 altın) yerinde kalır. Kanıt betikleri (`equiv*.py`,
