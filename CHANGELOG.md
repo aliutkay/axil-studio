@@ -18,6 +18,27 @@ Geliştirme aşamaları: **early-alpha → alpha → beta → release**. AXIL St
 
 
 
+## early-alpha 0.1.124 — birleşik dala 3.4 1. kısım eklendi
+
+- `feature/vhdl-step-3.4-cmdseq` (cmd_seq 1:1 VHDL, V1 / V2, Libero raporu) birleşik dala alındı.
+
+## (dal feature/vhdl-step-3.4-cmdseq, 0.1.119) — cmd_seq VHDL, 1:1 çeviri (3.4, 1. kısım)
+
+- `hdl/vhdl/cmd_seq/` (yeni): `cmd_seq_core`, `cmd_seq`, `cmd_seq_axi4` VHDL-93'e elle, 1:1 çevrildi
+  (Verilog'un senkron reseti ve ilk değerleri korunarak; bu sürüm reset dönüşümünün altın referansı).
+- Denklik (`hdl/vhdl/cmd_seq/equiv_cmdseq.py`): V1 10 / 10, V2 48 / 48 parametre seti sınırsız kanıtlı
+  (üç entity, bileşimsel); 3 / 3 hata enjeksiyonu yakalandı (ALU, generic map, bellek yazma önceliği);
+  `ghdl --std=93 -Wall` temiz.
+- Kaynak koruması: PolarFire'da Yosys, Verilog register dosyasının okuma mux'larını `MX4`'e, GHDL'den
+  gelen aynı yapıyı CFG LUT'larına eşliyor (Verilog dizisi Yosys'ta bellek olarak, VHDL dizisi ayrı
+  register + `$bmux` olarak geliyor). Sahibin kararı: patlama korumasında her `MX4` 2 LUT sayılır;
+  asıl karşılaştırma Libero raporuyla yapılır. FF ve RAM eşit; Cyclone V LUT farkı %2–5.
+- Libero (Synplify Pro, PolarFire MPF100T, varsayılan generic'ler): LUT farkı %1–2 (Yosys'taki `MX4` farkı
+  Libero'da yok), FF ve RAM eşit veya çok yakın; `cmd_seq` sarmalayıcısında VHDL %20 fazla carry hücresi (ARI1)
+  kullanıyor, sınırın altında, ayrıca incelenecek. Rapor: `hdl/vhdl/cmd_seq/libero.log`.
+- Test: `tests/test_cmdseq_vhdl.py`; 1:1 dosyalar reset dönüşümüne kadar `tests/test_vhdl_rules.py`'de
+  bekleyen listede.
+
 ## early-alpha 0.1.123 — birleşik dala 3.3 2. parti eklendi
 
 - `feature/vhdl-step-3.3-axilgen-vhdl` (axilgen VHDL çıktısı, tüm özellikler) birleşik dala alındı.

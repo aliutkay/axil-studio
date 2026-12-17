@@ -14,6 +14,11 @@ VHDL-93 RTL translations and shared infrastructure blocks for AXIL Studio (`docs
 | `interconnect/equiv_axilxbar.py` | V1 equivalence sets and V2 sweep for `ref/axilxbar.vhd` | Step 3.1 done |
 | `interconnect/sweep_axilxbar.log` | V2 sweep proof log (36 / 36 proven) | Step 3.1 done |
 | `interconnect/xbar_reset_v3.py` | V3 equivalence proof runner (`ref/` vs reset-refactored) | Step 3.1 done |
+| `cmd_seq/cmd_seq_core.vhd` | 1:1 VHDL-93 translation of `hdl/cmd_seq/rtl/cmd_seq_core.v` | Step 3.4 (1:1) done |
+| `cmd_seq/cmd_seq.vhd` | 1:1 VHDL-93 translation of `hdl/cmd_seq/rtl/cmd_seq.v` | Step 3.4 (1:1) done |
+| `cmd_seq/cmd_seq_axi4.vhd` | 1:1 VHDL-93 translation of `hdl/cmd_seq/rtl/cmd_seq_axi4.v` | Step 3.4 (1:1) done |
+| `cmd_seq/equiv_cmdseq.py` | V1 compositional equivalence and V2 sweep for `cmd_seq*` | Step 3.4 (1:1) done |
+| `cmd_seq/sweep.log` | V2 sweep proof log (48 / 48 proven) | Step 3.4 (1:1) done |
 
 ## VHDL-93 — addrdecode
 
@@ -144,4 +149,36 @@ Target families only: Microchip PolarFire (`synth_microchip`) and Intel Cyclone 
 python3 hdl/vhdl/interconnect/equiv_axilxbar.py
 python3 hdl/vhdl/interconnect/equiv_axilxbar.py --sweep hdl/vhdl/interconnect/sweep_axilxbar.log --jobs 1
 python3 hdl/vhdl/interconnect/xbar_reset_v3.py axilxbar
+
+## VHDL-93 — cmd_seq
+
+`cmd_seq/cmd_seq_core.vhd`, `cmd_seq/cmd_seq.vhd`, and `cmd_seq/cmd_seq_axi4.vhd` are 1:1 hand translations of `hdl/cmd_seq/rtl/cmd_seq_core.v`, `cmd_seq.v`, and `cmd_seq_axi4.v` (roadmap step 3.4, part 1): identical entity, generic, and port names, cycle-by-cycle behaviour, synchronous reset, and `:=` signal initial values kept until the reset-refactor step.
+
+- **Memories and write-port priority:** `imem` (`2^IMEM_AW x 64`), `dmem` (`2^(DMEM_AW+1) x 32`, dual-port read-first), and `stk` (`4 x IMEM_AW`) are inferred as VHDL array signals with `syn_ramstyle = "lsram"` and `ram_style = "block"` on `imem` / `dmem`. Inside `dmem_proc`, Port B (`b_we`) precedes Port A (`core_d_we`) so Port A wins on a same-address simultaneous write, matching Yosys's write-port priority for the two `always @(posedge clk)` blocks in `cmd_seq.v`.
+- **No `skidbuffer`, no `` `ifdef FORMAL ``:** `cmd_seq` does not instantiate `skidbuffer`; ZipCPU `` `ifdef FORMAL `` blocks stay in `hdl/cmd_seq/rtl/`.
+
+### Verification (`tests/test_cmdseq_vhdl.py`)
+
+Requires Yosys with the GHDL plugin (`yosys -m ghdl`):
+
+- **V1:** `cmd_seq/equiv_cmdseq.py` proves 10 / 10 parameter sets unbounded (`0` unproven, identical FF initial values): `cmd_seq_core` directly via `hdlproof.check_v1`, and `cmd_seq` / `cmd_seq_axi4` compositionally across explicit cut-point boundaries (`u_core`, `u_cmd_seq`) on a single elaboration per side so generic propagation and all RAM contents are checked.
+- **V2:** `cmd_seq/sweep.log`, 48 seeded sets across `cmd_seq_core` (16 sets, `IMEM_AW` 1..16, `DMEM_AW` 1..13, `BUS_TIMEOUT` 0..65535), `cmd_seq` (24 sets, `IMEM_AW` 1..10, `DMEM_AW` 1..9, `ADDR_CHECK` 0/1, `PT_TIMEOUT` 1..65535, `BUS_TIMEOUT` 0..1024, MSB-set 32-bit `FWD_*` masks and empty-subsystem `FWD_BASE=1, FWD_MASK=0`), and `cmd_seq_axi4` (8 sets, `S_ID_WIDTH`/`M_ID_WIDTH` 1..16, including defaults). **48 / 48 proven**.
+- **Mutations & Strict VHDL-93:** `tests/test_cmdseq_vhdl.py` catches 3 / 3 injected mutations (core ALU error, hardcoded `u_core` `SELF_ID` generic, swapped `dmem_proc` priority) and passes `ghdl -a --std=93 -Wall`, `ghdl -e --std=93`, and `ghdl --synth --std=93` across defaults and non-default generics.
+
+### Resources, Verilog -> VHDL (Yosys)
+
+On PolarFire (`synth_microchip`), `init` attributes are cleared after `map_ffram` (`-run :map_ffs; setattr -unset init w:*; -run map_ffs:`) so initialized `stk` / small arrays legalize cleanly. Yosys maps Verilog `R[0..15]` muxes to `MX4` cells (`489` on core defaults) and GHDL's flattened muxes to `CFG4` (`9 MX4`), so raw `CFG` counts are higher while `CFG + 2*MX4` is within `+12%` and `FF` / `RAM` counts match 1:1 on both PolarFire and Cyclone V:
+
+| Set | PolarFire `CFG` | PolarFire `FF` | PolarFire `RAM` | Cyclone V `LUT` | Cyclone V `FF` | Cyclone V `RAM` |
+|---|---|---|---|---|---|---|
+| `core_defaults` (`cmd_seq_core`) | 1344 -> 2578 | 795 -> 795 | 0 -> 0 | 1665 -> 1987 | 795 -> 795 | 0 -> 0 |
+| `seq_defaults` (`cmd_seq`, 9/8) | 2515 -> 3831 | 1420 -> 1420 | 4 -> 4 | 36681 -> 36677 | 17867 -> 17867 | 4 -> 4 |
+| `seq_small` (`cmd_seq`, 3/2) | 2331 -> 3579 | 1406 -> 1406 | 8 -> 8 | 3298 -> 3345 | 2236 -> 2236 | 0 -> 0 |
+| `seq_addr_check` (`cmd_seq`, 4/3) | 2354 -> 3606 | 1419 -> 1419 | 8 -> 8 | 3607 -> 3750 | 1930 -> 1930 | 2 -> 2 |
+| `axi4_defaults` (`cmd_seq_axi4`, 9/8) | 2491 -> 3846 | 1422 -> 1422 | 4 -> 4 | 36575 -> 36760 | 17869 -> 17869 | 4 -> 4 |
+| `axi4_ids_addr_check` (`cmd_seq_axi4`, 3/2) | 2345 -> 3528 | 1414 -> 1414 | 8 -> 8 | 3180 -> 3335 | 2244 -> 2244 | 0 -> 0 |
+
+```bash
+python3 hdl/vhdl/cmd_seq/equiv_cmdseq.py
+python3 hdl/vhdl/cmd_seq/equiv_cmdseq.py --sweep hdl/vhdl/cmd_seq/sweep.log --jobs 2
 ```

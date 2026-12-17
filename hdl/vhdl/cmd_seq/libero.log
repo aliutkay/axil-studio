@@ -1,0 +1,14 @@
+# Libero V8 synthesis report
+# block: cmd_seq_core
+# libero_version: 2026.1.0.17
+# synplify_version: Synplify Pro (R) Y-2026.03M, Build 112R, May 25 2026
+# device: PolarFire MPF100T FCG484 STD
+# param_method: configure_tool SYNTHESIZE SYNPLIFY_OPTIONS set_option -hdl_param -set (VHDL_93 via project_settings -vhdl_mode {VHDL_93})
+FAIL | block=cmd_seq_core | set=defaults | lang=verilog | LUT4=4214 | DFF=1123 | ARI1=897 | RAM=1 | MACC=0 | errors=1 | warnings=130 | design_warnings=59 | ram_detail=RAM64x12:1 | generics=defaults | error_msg=Error: Number of I/O modules (899) exceeds the limit (244) of the selected device.
+FAIL | block=cmd_seq_core | set=defaults | lang=vhdl | LUT4=4256 | DFF=1082 | ARI1=900 | RAM=1 | MACC=0 | errors=1 | warnings=125 | design_warnings=54 | ram_detail=RAM64x12:1 | generics=defaults | error_msg=Error: Number of I/O modules (899) exceeds the limit (244) of the selected device.
+
+FAIL | block=cmd_seq | set=defaults | lang=verilog | LUT4=4867 | DFF=1387 | ARI1=1269 | RAM=5 | MACC=0 | errors=1 | warnings=185 | design_warnings=114 | ram_detail=RAM1K20:4,RAM64x12:1 | generics=defaults | error_msg=Error: Number of I/O modules (325) exceeds the limit (244) of the selected device.
+FAIL | block=cmd_seq | set=defaults | lang=vhdl | LUT4=4800 | DFF=1389 | ARI1=1520 | RAM=5 | MACC=0 | errors=1 | warnings=170 | design_warnings=99 | ram_detail=RAM1K20:4,RAM64x12:1 | generics=defaults | error_msg=Error: Number of I/O modules (325) exceeds the limit (244) of the selected device.
+
+FAIL | block=cmd_seq_axi4 | set=defaults | lang=verilog | LUT4=4931 | DFF=1389 | ARI1=1261 | RAM=5 | MACC=0 | errors=1 | warnings=185 | design_warnings=114 | ram_detail=RAM1K20:4,RAM64x12:1 | generics=defaults | error_msg=Error: Number of I/O modules (385) exceeds the limit (244) of the selected device.
+FAIL | block=cmd_seq_axi4 | set=defaults | lang=vhdl | LUT4=4811 | DFF=1391 | ARI1=1558 | RAM=5 | MACC=0 | errors=1 | warnings=171 | design_warnings=100 | ram_detail=RAM1K20:4,RAM64x12:1 | generics=defaults | error_msg=Error: Number of I/O modules (385) exceeds the limit (244) of the selected device.

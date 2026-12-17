@@ -32,11 +32,15 @@ _GPIO_REF_REASON = "1:1 GPIO VHDL (V3 gold, not exported) keeps synchronous rese
 _INTERCONNECT_REF_REASON = "1:1 interconnect VHDL (V3 gold, not exported) keeps synchronous reset and initial values"
 # Note: hdl/vhdl/interconnect/ref/axilxbar.vhd has no signal initial values or async reset branches,
 # so it already passes the static rules (listing it here would XPASS).
+_CMD_SEQ_REASON = "1:1 cmd_seq VHDL uses synchronous reset and signal initial values until its reset step"
+# Note: hdl/vhdl/cmd_seq/cmd_seq_axi4.vhd has no signal initializers and awaits its async-reset refactor.
 PENDING_CONVERSION = {
     **{f"ips/uart/vhdl/ref/{n}.vhd": _UART_REF_REASON
        for n in ("axiluart_phy", "axiluart_v2", "rxuart", "skidbuffer", "txuart_v2", "uart_phy_adapter", "ufifo")},
     "ips/axilgpio/vhdl/ref/axilgpio.vhd": _GPIO_REF_REASON,
     "hdl/vhdl/interconnect/ref/addrdecode.vhd": _INTERCONNECT_REF_REASON,
+    "hdl/vhdl/cmd_seq/cmd_seq_core.vhd": _CMD_SEQ_REASON,
+    "hdl/vhdl/cmd_seq/cmd_seq.vhd": _CMD_SEQ_REASON,
 }
 
 
