@@ -1,0 +1,15 @@
+# Libero V8 synthesis report, hexbus reset refactor (3.5b): ref = 1:1 VHDL (hdl/vhdl/hexbus/ref), new = reset style
+# Libero 2026.1, Synplify Pro, PolarFire MPF100T FCG484 STD, VHDL-93, defaults
+ref | OK | block=hexbus_axil_top | set=defaults | lang=vhdl | LUT4=676 | DFF=661 | ARI1=219 | RAM=3 | MACC=0 | errors=0 | ram_detail=RAM64x12:3 
+ref | OK | block=hbauto | set=defaults | lang=vhdl | LUT4=265 | DFF=202 | ARI1=87 | RAM=3 | MACC=0 | errors=0 | ram_detail=RAM64x12:3 
+ref | OK | block=hbidle | set=defaults | lang=vhdl | LUT4=7 | DFF=66 | ARI1=30 | RAM=0 | MACC=0 | errors=0 | ram_detail=none 
+ref | OK | block=rxuartlite | set=defaults | lang=vhdl | LUT4=32 | DFF=46 | ARI1=22 | RAM=0 | MACC=0 | errors=0 | ram_detail=none 
+new | OK | block=hexbus_axil_top | set=defaults | lang=vhdl | LUT4=718 | DFF=660 | ARI1=254 | RAM=3 | MACC=0 | errors=0 | ram_detail=RAM64x12:3 
+new | OK | block=hbauto | set=defaults | lang=vhdl | LUT4=331 | DFF=202 | ARI1=87 | RAM=3 | MACC=0 | errors=0 | ram_detail=RAM64x12:3 
+new | OK | block=hbidle | set=defaults | lang=vhdl | LUT4=36 | DFF=66 | ARI1=30 | RAM=0 | MACC=0 | errors=0 | ram_detail=none 
+new | OK | block=rxuartlite | set=defaults | lang=vhdl | LUT4=30 | DFF=46 | ARI1=22 | RAM=0 | MACC=0 | errors=0 | ram_detail=none 
+# per module inside hexbus_axil_top (ARI1, SLE, CFG) ref -> new:
+#   hbauto_16_4 (86,202,328) -> (118,202,367): extra 32-bit subtractor period_cnt_10 in ctrl_proc; ref shares one (un5)
+#   hbidle (30,66,6) -> (30,66,36): idl_word_r async reset to IDLE_WORD; the i_busy='0' reload to IDLE_WORD no longer maps to the SLE sync inputs
+#   rxuartlite_24_434 (49,73,75) -> (50,71,45), txuartlite_24_434 (24,39,61) -> (24,38,32), hbgenhex (0,8,13) -> (2,8,19)
+#   standalone hbauto (defaults) ARI1 87 = 87: the difference appears only with the top's generics

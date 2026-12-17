@@ -23,6 +23,7 @@ Geliştirme aşamaları: **early-alpha → alpha → beta → release**. AXIL St
 - 1:1 dosyalar `hdl/vhdl/hexbus/ref/` altında V3 altını; `hdl/vhdl/hexbus/*.vhd` elle yeni reset stiline
   çevrildi (RST-01), `hexbus_reset_v3.py` ile V3 denkliği. Durum: yapılıyor; Libero FF / CARRY / RAM
   karşılaştırması bekliyor (Yosys'te `hbauto` CARRY 160→162, `hbidle` LUT artışı).
+- Libero V8 (`hdl/vhdl/hexbus/libero.log`): hbauto / hbidle / rxuartlite tek başına FF, ARI1, RAM eşit. `hexbus_axil_top`: RAM eşit, DFF 661→660, ARI1 219→254 (hbauto içinde paylaşılmayan `period_cnt` çıkarıcısı, +32), LUT 676→718; hbidle LUT 7→36 (`idl_word_r` sabite yeniden yükleme). Sahibin kararı bekleniyor.
 
 ## (dal feature/vhdl-step-3.5-hexbus) — hexbus VHDL, 1:1 çeviri (3.5)
 
