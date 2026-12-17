@@ -18,6 +18,15 @@ Geliştirme aşamaları: **early-alpha → alpha → beta → release**. AXIL St
 
 
 
+## (dal feature/vhdl-step-3.5-hexbus) — hexbus VHDL, 1:1 çeviri (3.5)
+
+- `hdl/vhdl/hexbus/`: hexbus_axil_top ve hexbus_axil_top_pk için gereken 13 modül elle VHDL-93'e çevrildi
+  (senkron reset ve ilk değerler korunarak; sonraki V3 adımının altın modeli).
+- V1/V2 denkliği `equiv_hexbus.py --sweep`: 67/67 set, çoğu PROVEN, `hbauto` setleri BOUNDED(32) (`sweep.log`).
+  6 mutasyon testi kanıtça yakalanıyor; `tests/test_hexbus_vhdl.py`.
+- `hbauto`: `scan_mem` yazması reset'siz ayrı bir saat sürecinde (davranış aynı, kanıtlı); Libero raporunda
+  ayrıca değerlendirilecek.
+
 ## early-alpha 0.1.128 — IP editörü: daha okunur wrapper şeması
 
 - Bağlantı şemasında hiçbir kablo artık bir bloğun üstünden geçmiyor: pinlere doğrudan giden register
@@ -102,7 +111,6 @@ Geliştirme aşamaları: **early-alpha → alpha → beta → release**. AXIL St
   senkronlayıcı girişlerinin reset çevresinde boşta olduğunu varsayar (VHDL senkronlayıcıları resette 0'lanır,
   Verilog'unkiler resetlenmez) ve OPT_LOWPOWER kapalıyken okuma verisini yalnızca RVALID varken karşılaştırır.
 - Testler: `tests/test_axilgen_vhdl.py`, `tests/test_axilgen_vhdl_eq.py` genişletildi.
-
 ## early-alpha 0.1.122 — GPIO çekirdeği VHDL (3.3b pilotu)
 
 - `ips/axilgpio/core/axilgpio_core.vhd` (yeni): GPIO çekirdeği VHDL-93'te, yeni reset biçiminde (asenkron

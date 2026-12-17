@@ -19,6 +19,9 @@ VHDL-93 RTL translations and shared infrastructure blocks for AXIL Studio (`docs
 | `cmd_seq/cmd_seq_axi4.vhd` | 1:1 VHDL-93 translation of `hdl/cmd_seq/rtl/cmd_seq_axi4.v` | Step 3.4 (1:1) done |
 | `cmd_seq/equiv_cmdseq.py` | V1 compositional equivalence and V2 sweep for `cmd_seq*` | Step 3.4 (1:1) done |
 | `cmd_seq/sweep.log` | V2 sweep proof log (48 / 48 proven) | Step 3.4 (1:1) done |
+| `hexbus/*.vhd` | 1:1 VHDL-93 translations of `hexbus_axil_top` + `_pk` + 11 leaves (V3 gold, not exported) | Step 3.5 part 1 done |
+| `hexbus/equiv_hexbus.py` | V1 / V2 SBY equivalence, compositional top proofs, and synth resource report | Step 3.5 part 1 done |
+| `hexbus/sweep.log` | V2 sweep log (67 / 67 passed: 43 proven, 24 bounded, 0 failed) | Step 3.5 part 1 done |
 
 ## VHDL-93 — addrdecode
 
@@ -181,4 +184,50 @@ On PolarFire (`synth_microchip`), `init` attributes are cleared after `map_ffram
 ```bash
 python3 hdl/vhdl/cmd_seq/equiv_cmdseq.py
 python3 hdl/vhdl/cmd_seq/equiv_cmdseq.py --sweep hdl/vhdl/cmd_seq/sweep.log --jobs 2
+```
+
+## VHDL-93 — hexbus (1:1)
+
+`hdl/vhdl/hexbus/` holds the 1:1 hand translation of the AXI4-Lite hexbus Debug Bridge master (`hexbus_axil_top`, `hexbus_axil_top_pk`, and all 11 leaf modules it instantiates, keeping synchronous reset and `:=` signal initial values as the V3 gold; the reset refactor is a later step).
+
+- **Translated (13 modules):** `hbdechex`, `hbpack`, `hbdeword`, `hbgenhex`, `hbidle`, `hbnewline`, `hbints`, `hbauto`, `hbexecaxi`, `rxuartlite`, `txuartlite`, `hexbus_axil_top`, `hexbus_axil_top_pk`.
+- **Skipped (5 unused modules in `hdl/v2005/hexbus/`):** `hbbus` (Wishbone top), `hbexec` (Wishbone executor), `hbconsole` (Wishbone + console top), `console` (Wishbone console slave), and `hbaxil` (standalone UART-less AXI4-Lite wrapper without `S_AXI_ARESETN`, unused by `hexbus_axil_top`, export, and tests).
+- **Translation notes:**
+  - `hbauto` places the `scan_mem` array write in a dedicated single-write-port clock-only `process (i_clk)` (combining `S1` and `S<period>` writes) and reads via `scan_rd_data <= scan_mem(to_integer(scan_idx))`, matching `ips/uart/vhdl/ref/ufifo.vhd` so synthesis infers distributed RAM (`RAM 3` PolarFire / `RAM 30` Cyclone V, `FF 202`) instead of 480 FFs.
+  - `hexbus_axil_top_pk` forwards `CLK_FREQ_HZ`, `BAUD_RATE`, and `C_AXI_ADDR_WIDTH` (range `8 to 32`) with defaults matching `hexbus_axil_top_pk.v` (`50 MHz`, `115200`, `32`), zero-extending narrow addresses to 32 bits inside `MASTER_AXI_REQ`.
+  - `` `ifdef FORMAL `` and `` `ifdef VERIFIC_SVA `` blocks are not translated.
+
+### Verification (`tests/test_hexbus_vhdl.py`, `tests/test_vhdl_rules.py`)
+
+Requires SymbiYosys (`sby`) and Yosys with the GHDL plugin (`yosys -m ghdl`):
+
+- **V1 (defaults, 13 / 13 passed, 0 failed):** `hbdechex`, `hbpack`, `hbdeword`, `hbgenhex`, `hbnewline`, `hbints`, `hbexecaxi`, `txuartlite` proven unbounded (`abc pdr`, 0.2–2.2 s); `hexbus_axil_top` (vs `.v`) and `hexbus_axil_top_pk` (vs `.v`) proven unbounded compositionally (`smtbmc yices`, 0.5 s); `hbidle` (`256`, 31.9 s, `btor btormc`), `rxuartlite` (`256`, 126.9 s, `btor btormc`), and `hbauto` (`32`, 241.5 s, `smtbmc bitwuzla`) bounded. Uninitialized-register leaves (`hbdechex`, `hbdeword`, `hbauto`, `hbexecaxi`, `rxuartlite`) are checked with both `setundef -init -zero` and secondary `setundef -init -one` (`depth 5`).
+- **V2 (`hdl/vhdl/hexbus/sweep.log`, 67 / 67 passed, 0 failed):** **43 proven** (6 parameterless leaves, `hbexecaxi` 16 / 16 across `AW` 2..30 x `OPT_LOWPOWER`, `rxuartlite` 3 / 12 at `TIMER_BITS=4`, `txuartlite` 5 / 12, `hexbus_axil_top` 8 / 8 compositional, `hexbus_axil_top_pk` 5 / 5 compositional: defaults vs `.v` and 4 non-default generic sets vs `hexbus_axil_top.vhd`), **24 bounded** (`hbidle` 256, `rxuartlite` 9 / 12 at 128–256, `txuartlite` 7 / 12 at 256, `hbauto` 7 / 7 at 32 across `MAX_SCAN` 1..32).
+- **Mutations (6 / 6 caught):** `hbdechex` `'T'` reset match, `hbpack` `cmd_loaded` strobe guard, `hbexecaxi` `inc` polarity, `hbnewline` `C_LF` byte, `hexbus_axil_top` `ext_reset` drop, and `hexbus_axil_top_pk` `AWVALID`/`WVALID` swap.
+- **Strict VHDL-93:** `ghdl -a --std=93 -Wall` (zero warnings), `ghdl -e --std=93`, and `ghdl --synth --std=93` pass across default and non-default generics and reject 4 out-of-range generics; the 11 initialized leaf files are listed in `PENDING_CONVERSION` (`xfail`) in `tests/test_vhdl_rules.py` while `hexbus_axil_top.vhd` and `hexbus_axil_top_pk.vhd` pass V4 static rules directly.
+
+### Resources — hexbus 1:1, Verilog -> VHDL (Yosys)
+
+PolarFire counts each `MX4` as 2 LUTs (`eff_LUT = LUT + 2 * MX4`). Zero blow-ups across all 13 modules (`<= 1.5x + 4`); `FF` and `RAM` counts are 100% identical on every module:
+
+| Module | PF eff_LUT (V -> VHDL) | PF CARRY | CV LUT (V -> VHDL) | CV CARRY | FF | RAM (PF / CV) |
+|---|---|---|---|---|---|---|
+| `hbdechex` | 36 -> 35 | 0 -> 0 | 23 -> 23 | 0 -> 0 | 7 -> 7 | 0 / 0 |
+| `hbpack` | 37 -> 37 | 0 -> 0 | 36 -> 36 | 0 -> 0 | 70 -> 70 | 0 / 0 |
+| `hbdeword` | 46 -> 46 | 4 -> 4 | 43 -> 43 | 5 -> 5 | 42 -> 42 | 0 / 0 |
+| `hbgenhex` | 32 (18+7xMX4) -> 31 | 0 -> 0 | 10 -> 10 | 0 -> 0 | 8 -> 8 | 0 / 0 |
+| `hbidle` | 8 -> 8 | 31 -> 31 | 15 -> 15 | 31 -> 31 | 66 -> 66 | 0 / 0 |
+| `hbnewline` | 20 -> 20 | 0 -> 0 | 24 -> 25 | 0 -> 0 | 11 -> 11 | 0 / 0 |
+| `hbints` | 14 -> 13 | 0 -> 0 | 17 -> 17 | 0 -> 0 | 39 -> 39 | 0 / 0 |
+| `hbauto` | 517 -> 462 | 160 -> 160 | 307 -> 331 | 198 -> 198 | 202 -> 202 | 3->3 / 30->30 |
+| `hbexecaxi` | 117 -> 121 | 60 -> 60 | 84 -> 84 | 62 -> 62 | 104 -> 104 | 0 / 0 |
+| `rxuartlite` | 49 -> 51 | 24 -> 24 | 56 -> 56 | 36 -> 36 | 46 -> 46 | 0 / 0 |
+| `txuartlite` | 36 -> 36 | 28 -> 28 | 38 -> 38 | 29 -> 29 | 39 -> 39 | 0 / 0 |
+| `hexbus_axil_top` | 885 (871+7xMX4) -> 869 | 335 -> 335 | 668 -> 708 | 400 -> 400 | 661 -> 661 | 3->3 / 30->30 |
+| `hexbus_axil_top_pk` | 914 (900+7xMX4) -> 853 | 335 -> 335 | 687 -> 652 | 403 -> 404 | 661 -> 661 | 3->3 / 30->30 |
+
+```bash
+python3 hdl/vhdl/hexbus/equiv_hexbus.py
+python3 hdl/vhdl/hexbus/equiv_hexbus.py --sweep hdl/vhdl/hexbus/sweep.log --jobs 2
+python3 hdl/vhdl/hexbus/equiv_hexbus.py --synth
 ```
