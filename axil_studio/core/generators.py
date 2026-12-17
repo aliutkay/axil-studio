@@ -77,6 +77,9 @@ class Generator:
     shadowed: List[str] = field(default_factory=list)
     sources: List[str] = field(default_factory=list)   # absolute paths: the module's HDL in compile order
     wrap: bool = True           # False: the generator writes the instance's HDL (no <instance>_pk.v)
+    vhdl_source: str = ""       # optional absolute path of the module's VHDL entity file
+    vhdl_pk: str = ""           # optional absolute path of the module's VHDL _pk entity file
+    vhdl_sources: List[str] = field(default_factory=list)   # optional VHDL sources in compile order
 
     @staticmethod
     def _text(v, lang):
@@ -116,9 +119,15 @@ def load_manifest(path):
     src = "" if not source else source if os.path.isabs(source) else os.path.normpath(os.path.join(folder, source))
     from axil_studio.core import sources as SRC
     srcs = [SRC.resolve(x, folder) for x in d.get("sources", []) if str(x).strip()] or ([src] if src else [])
+    vhdl_src_raw = str(d.get("vhdl_source", "")).strip()
+    vhdl_pk_raw = str(d.get("vhdl_pk", "")).strip()
+    vhdl_src = SRC.resolve(vhdl_src_raw, folder) if vhdl_src_raw else ""
+    vhdl_pk = SRC.resolve(vhdl_pk_raw, folder) if vhdl_pk_raw else ""
+    vhdl_srcs = ([SRC.resolve(x, folder) for x in d.get("vhdl_sources", []) if str(x).strip()]
+                 or ([vhdl_src] if vhdl_src else []))
     return Generator(gid, d.get("title") or gid, module, src, [str(c) for c in cmd], folder,
                      d.get("desc", ""), str(d.get("version", "")), int(d.get("protocol", PROTOCOL)),
-                     sources=srcs, wrap=wrap)
+                     sources=srcs, wrap=wrap, vhdl_source=vhdl_src, vhdl_pk=vhdl_pk, vhdl_sources=vhdl_srcs)
 
 
 def _manifests(folder, depth=2):
@@ -379,6 +388,62 @@ def axi_block_text(gen, name, params, summary=""):
 def write_block(gen, name, params, outdir, summary=""):
     path = os.path.join(outdir, module_name(name) + ".v")
     text = block_text(gen, name, params, summary)
+    with open(path, "w", encoding="utf-8", newline="\n") as fh:
+        fh.write(text)
+    return path
+
+
+def _vhdl_entity(gen, packed=True):
+    """Parse the VHDL entity (packed `_pk` wrapper or core) for `gen`."""
+    from . import vhdlparse
+    path = gen.vhdl_pk if packed else gen.vhdl_source
+    kind = "vhdl_pk" if packed else "vhdl_source"
+    if not path or not os.path.isfile(path):
+        raise GeneratorError(tr("{0}: no VHDL entity configured ({1})").format(gen.id, kind))
+    with open(path, encoding="utf-8", errors="replace") as fh:
+        entities = vhdlparse.parse_entities(fh.read())
+    if not entities:
+        raise GeneratorError(tr("{0}: no VHDL entity found in {1}").format(gen.id, path))
+    want = (f"{gen.module}_pk" if packed else gen.module).lower() if gen.module else ""
+    if want:
+        for ent in entities:
+            if ent.name.lower() == want:
+                return ent
+    return entities[0]
+
+
+def vhdl_generic_map(gen, params, packed=True, indent="        "):
+    """VHDL `generic map (...)` clause for `gen` and Verilog-style `params`."""
+    from . import vhdlparse
+    return vhdlparse.format_generic_map(_vhdl_entity(gen, packed=packed), params, indent=indent)
+
+
+def vhdl_inst_text(gen, name, params, packed=True, port_map=None, summary="", indent="    "):
+    """VHDL-93 direct entity instantiation (`entity work.<entity>`) with typed `generic map`."""
+    from . import vhdlparse
+    entity = _vhdl_entity(gen, packed=packed)
+    inst = vhdlparse.gen_vhdl_inst(entity, f"u_{name.lower()}", params=params, port_map=port_map, indent=indent)
+    if summary:
+        clean = vhdlparse._ascii_comment(summary)
+        if clean:
+            return f"{indent}-- HDL Generator ({gen.id}): {name}: {clean}\n{inst}"
+    return inst
+
+
+def vhdl_block_text(gen, name, params, summary="", packed=True):
+    """<name>_pk.vhd (packed=True) or <name>_axi.vhd (packed=False) instantiating the VHDL
+    entity with a typed `generic map`."""
+    from . import vhdlparse
+    entity = _vhdl_entity(gen, packed=packed)
+    wrapper = module_name(name) if packed else axi_module_name(name)
+    return vhdlparse.gen_vhdl_wrapper(entity, wrapper, params=params, summary=summary)
+
+
+def write_vhdl_block(gen, name, params, outdir, summary="", packed=True):
+    """Write <name>_pk.vhd (packed=True) or <name>_axi.vhd (packed=False) into `outdir`."""
+    wrapper = module_name(name) if packed else axi_module_name(name)
+    path = os.path.join(outdir, wrapper + ".vhd")
+    text = vhdl_block_text(gen, name, params, summary=summary, packed=packed)
     with open(path, "w", encoding="utf-8", newline="\n") as fh:
         fh.write(text)
     return path

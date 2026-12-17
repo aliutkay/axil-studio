@@ -8,6 +8,7 @@ import subprocess
 import pytest
 
 from axil_studio.core import generators as GN
+from axil_studio.core import vhdlparse as VP
 from axil_studio.core.model import Project
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -16,6 +17,7 @@ V = os.path.join(ROOT, "hdl", "v2005")
 UP = os.path.join(ROOT, "ips", "uart", "hdl")
 GP = os.path.join(ROOT, "ips", "axilgpio", "hdl")
 IVERILOG = shutil.which("iverilog")
+GHDL = shutil.which("ghdl")
 
 
 def _gens():
@@ -292,3 +294,287 @@ def test_tool_page_ip_settings(qapp, no_dialogs):
     assert dlg.stack.currentIndex() == 1
     dlg.deleteLater()
     page.deleteLater()
+
+
+UART_VHDL_CASES = [
+    ("defaults", {}),
+    (
+        "baud9600_rs485_fifo1024",
+        {"clock_mhz": 50, "baud": 9600, "parity": "even", "stop_bits": 2, "line": "rs485_2w", "fifo": 1024},
+    ),
+    (
+        "tx_only_flow",
+        {"clock_mhz": 100, "baud": 921600, "has_tx": True, "has_rx": False, "has_de": False, "has_re": False,
+         "flow": True, "fifo": 64},
+    ),
+    (
+        "rx_only_fifo4",
+        {"baud": 57600, "data_bits": 7, "parity": "odd", "has_tx": False, "has_rx": True, "has_de": False,
+         "has_re": True, "fifo": 4},
+    ),
+    (
+        "flow_rs485_4w",
+        {"baud": 230400, "line": "rs485_4w", "de_lead_us": 2.5, "de_tail_us": 10.0, "flow": True, "fifo": 256},
+    ),
+]
+
+
+def test_uart_vhdl_manifest_and_generic_map(tmp_path):
+    g = _gens()["uart"]
+    assert os.path.isfile(g.vhdl_source)
+    assert os.path.isfile(g.vhdl_pk)
+    assert g.vhdl_sources and all(os.path.isfile(s) for s in g.vhdl_sources)
+
+    for case_name, settings in UART_VHDL_CASES:
+        res = GN.run_batch(g, _req("UART1", "uart", settings), lang="tr")
+        params = res["params"]
+        gmap = GN.vhdl_generic_map(g, params)
+        setup_val = VP.parse_verilog_value(params["INITIAL_SETUP"])[0]
+        lgflen_val = VP.parse_verilog_value(params["LGFLEN"])[0]
+        ctrl_val = VP.parse_verilog_value(params["DEF_CTRL"])[0]
+        timing_val = VP.parse_verilog_value(params["DEF_TIMING"])[0]
+
+        assert f'INITIAL_SETUP => "{setup_val:031b}"' in gmap
+        assert f"LGFLEN        => {lgflen_val}" in gmap
+        assert f'DEF_CTRL      => x"{ctrl_val:08X}"' in gmap
+        assert f'DEF_TIMING    => x"{timing_val:08X}"' in gmap
+        for bname in ("HAS_TX", "HAS_RX", "HAS_DE", "HAS_RE", "HAS_FLOW"):
+            expected_bool = "true" if VP.parse_verilog_value(params[bname])[0] else "false"
+            assert f"{bname:<13} => {expected_bool}" in gmap
+
+        inst = GN.vhdl_inst_text(g, "UART1", params, summary=res["summary"])
+        assert "u_uart1 : entity work.axiluart_phy_pk" in inst
+        assert inst.isascii()
+
+        sub = tmp_path / case_name
+        sub.mkdir()
+        pk_path = GN.write_vhdl_block(g, "UART1", params, str(sub), summary=res["summary"], packed=True)
+        axi_path = GN.write_vhdl_block(g, "UART1", params, str(sub), summary=res["summary"], packed=False)
+        pk_txt = open(pk_path, encoding="utf-8").read()
+        axi_txt = open(axi_path, encoding="utf-8").read()
+        assert os.path.basename(pk_path) == "uart1_pk.vhd" and "entity uart1_pk is" in pk_txt
+        assert "entity work.axiluart_phy_pk" in pk_txt and pk_txt.isascii()
+        assert os.path.basename(axi_path) == "uart1_axi.vhd" and "entity uart1_axi is" in axi_txt
+        assert "entity work.axiluart_phy" in axi_txt and axi_txt.isascii()
+
+    # Width mismatch / out-of-range parameters are rejected with clear errors
+    bad_params = dict(GN.run_batch(g, _req("UART1", "uart", {}))["params"], INITIAL_SETUP="32'h000001B2")
+    with pytest.raises(VP.VhdlValueError):
+        GN.vhdl_generic_map(g, bad_params)
+    bad_lg = dict(GN.run_batch(g, _req("UART1", "uart", {}))["params"], LGFLEN="4'd11")
+    with pytest.raises(VP.VhdlValueError):
+        GN.vhdl_generic_map(g, bad_lg)
+
+
+@pytest.mark.skipif(not GHDL, reason="needs GHDL")
+@pytest.mark.parametrize("case_name, settings", UART_VHDL_CASES, ids=[c[0] for c in UART_VHDL_CASES])
+def test_uart_vhdl_generics_elaborate_and_readback_ghdl(case_name, settings, tmp_path):
+    g = _gens()["uart"]
+    res = GN.run_batch(g, _req("UART1", "uart", settings))
+    params = res["params"]
+
+    pk_path = GN.write_vhdl_block(g, "UART1", params, str(tmp_path), summary=res["summary"], packed=True)
+    port_map = {
+        "S_AXI_ACLK": "clk",
+        "S_AXI_ARESETN": "rst_n",
+        "o_txd": "d_txd",
+        "i_rxd": "'1'",
+        "o_de": "d_de",
+        "o_re_n": "d_re_n",
+        "o_rts_n": "d_rts_n",
+        "i_cts_n": "'0'",
+        "o_uart_rx_int": "d_rx_int",
+        "o_uart_tx_int": "d_tx_int",
+        "o_uart_rxfifo_int": "d_rxfifo_int",
+        "o_uart_txfifo_int": "d_txfifo_int",
+        "SLAVE_AXI_REQ": "d_req",
+        "SLAVE_AXI_RSP": "d_rsp",
+    }
+    direct_inst = GN.vhdl_inst_text(g, "direct", params, packed=True, port_map=port_map, indent="    ")
+
+    setup_exp = VP.parse_verilog_value(params["INITIAL_SETUP"])[0]
+    lgflen_exp = VP.parse_verilog_value(params["LGFLEN"])[0]
+    ctrl_exp = VP.parse_verilog_value(params["DEF_CTRL"])[0]
+    timing_exp = VP.parse_verilog_value(params["DEF_TIMING"])[0]
+    status_bits = "".join(
+        str(VP.parse_verilog_value(params[k])[0])
+        for k in ("HAS_FLOW", "HAS_RE", "HAS_DE", "HAS_RX", "HAS_TX")
+    )
+
+    tb_vhd = f"""\
+library ieee;
+use ieee.std_logic_1164.all;
+use ieee.numeric_std.all;
+
+entity tb_uart_gen is
+end entity tb_uart_gen;
+
+architecture sim of tb_uart_gen is
+    signal clk         : std_logic := '0';
+    signal rst_n       : std_logic := '0';
+    signal sim_done    : boolean := false;
+
+    signal w_req       : std_logic_vector(110 downto 0) := (others => '0');
+    signal w_rsp       : std_logic_vector(40 downto 0);
+    signal w_txd       : std_logic;
+    signal w_de        : std_logic;
+    signal w_re_n      : std_logic;
+    signal w_rts_n     : std_logic;
+    signal w_rx_int    : std_logic;
+    signal w_tx_int    : std_logic;
+    signal w_rxfifo_int : std_logic;
+    signal w_txfifo_int : std_logic;
+
+    signal d_req       : std_logic_vector(110 downto 0) := (others => '0');
+    signal d_rsp       : std_logic_vector(40 downto 0);
+    signal d_txd       : std_logic;
+    signal d_de        : std_logic;
+    signal d_re_n      : std_logic;
+    signal d_rts_n     : std_logic;
+    signal d_rx_int    : std_logic;
+    signal d_tx_int    : std_logic;
+    signal d_rxfifo_int : std_logic;
+    signal d_txfifo_int : std_logic;
+
+    procedure axi_read (
+        signal clk_s  : in  std_logic;
+        signal req_s  : out std_logic_vector(110 downto 0);
+        signal rsp_s  : in  std_logic_vector(40 downto 0);
+        constant addr : in  std_logic_vector(31 downto 0);
+        variable data : out std_logic_vector(31 downto 0)
+    ) is
+        variable v_req : std_logic_vector(110 downto 0);
+    begin
+        v_req := (others => '0');
+        v_req(36 downto 5) := addr;
+        v_req(1) := '1';
+        v_req(0) := '1';
+        req_s <= v_req;
+        wait until rising_edge(clk_s);
+        while rsp_s(35) = '0' loop
+            wait until rising_edge(clk_s);
+        end loop;
+        v_req(1) := '0';
+        req_s <= v_req;
+        if rsp_s(0) = '0' then
+            loop
+                wait until rising_edge(clk_s);
+                exit when rsp_s(0) = '1';
+            end loop;
+        end if;
+        data := rsp_s(34 downto 3);
+        v_req(0) := '0';
+        req_s <= v_req;
+        wait until rising_edge(clk_s);
+    end procedure;
+begin
+
+    clk_gen : process
+    begin
+        while not sim_done loop
+            clk <= '0';
+            wait for 10 ns;
+            clk <= '1';
+            wait for 10 ns;
+        end loop;
+        wait;
+    end process;
+
+    u_wrap : entity work.uart1_pk
+        port map (
+            S_AXI_ACLK        => clk,
+            S_AXI_ARESETN     => rst_n,
+            o_txd             => w_txd,
+            i_rxd             => '1',
+            o_de              => w_de,
+            o_re_n            => w_re_n,
+            o_rts_n           => w_rts_n,
+            i_cts_n           => '0',
+            o_uart_rx_int     => w_rx_int,
+            o_uart_tx_int     => w_tx_int,
+            o_uart_rxfifo_int => w_rxfifo_int,
+            o_uart_txfifo_int => w_txfifo_int,
+            SLAVE_AXI_REQ     => w_req,
+            SLAVE_AXI_RSP     => w_rsp
+        );
+
+{direct_inst}
+
+    check_proc : process
+        variable rd_w : std_logic_vector(31 downto 0);
+        variable rd_d : std_logic_vector(31 downto 0);
+    begin
+        rst_n <= '0';
+        wait until rising_edge(clk);
+        wait until rising_edge(clk);
+        rst_n <= '1';
+        wait until rising_edge(clk);
+
+        -- 0x00: SETUP (INITIAL_SETUP)
+        axi_read(clk, w_req, w_rsp, x"00000000", rd_w);
+        axi_read(clk, d_req, d_rsp, x"00000000", rd_d);
+        assert rd_w(30 downto 0) = "{setup_exp:031b}" and rd_d = rd_w
+            report "{case_name}: INITIAL_SETUP mismatch" severity failure;
+
+        -- 0x04: FIFO (LGFLEN in bits [15:12] and [31:28])
+        axi_read(clk, w_req, w_rsp, x"00000004", rd_w);
+        axi_read(clk, d_req, d_rsp, x"00000004", rd_d);
+        assert to_integer(unsigned(rd_w(15 downto 12))) = {lgflen_exp}
+           and to_integer(unsigned(rd_w(31 downto 28))) = {lgflen_exp}
+           and rd_d = rd_w
+            report "{case_name}: LGFLEN mismatch" severity failure;
+
+        -- 0x10: PHY_CTRL (DEF_CTRL)
+        axi_read(clk, w_req, w_rsp, x"00000010", rd_w);
+        axi_read(clk, d_req, d_rsp, x"00000010", rd_d);
+        assert rd_w = x"{ctrl_exp:08X}" and rd_d = rd_w
+            report "{case_name}: DEF_CTRL mismatch" severity failure;
+
+        -- 0x14: PHY_TIMING (DEF_TIMING)
+        axi_read(clk, w_req, w_rsp, x"00000014", rd_w);
+        axi_read(clk, d_req, d_rsp, x"00000014", rd_d);
+        assert rd_w = x"{timing_exp:08X}" and rd_d = rd_w
+            report "{case_name}: DEF_TIMING mismatch" severity failure;
+
+        -- 0x18: PHY_STATUS[4:0] (HAS_FLOW, HAS_RE, HAS_DE, HAS_RX, HAS_TX)
+        axi_read(clk, w_req, w_rsp, x"00000018", rd_w);
+        axi_read(clk, d_req, d_rsp, x"00000018", rd_d);
+        assert rd_w(4 downto 0) = "{status_bits}" and rd_d(4 downto 0) = "{status_bits}"
+            report "{case_name}: HAS_* flags mismatch" severity failure;
+
+        sim_done <= true;
+        wait;
+    end process;
+
+end architecture sim;
+"""
+    tb_path = tmp_path / "tb_uart_gen.vhd"
+    tb_path.write_text(tb_vhd, encoding="utf-8", newline="\n")
+    work = tmp_path / "ghdl_work"
+    work.mkdir()
+
+    analyze = subprocess.run(
+        [GHDL, "-a", "--std=93", "-Wall", f"--workdir={work}"] + g.vhdl_sources + [pk_path, str(tb_path)],
+        capture_output=True,
+        text=True,
+        timeout=120,
+    )
+    assert analyze.returncode == 0 and not analyze.stderr.strip(), analyze.stdout + analyze.stderr
+
+    elab = subprocess.run(
+        [GHDL, "-e", "--std=93", f"--workdir={work}", "tb_uart_gen"],
+        cwd=work,
+        capture_output=True,
+        text=True,
+        timeout=120,
+    )
+    assert elab.returncode == 0 and not elab.stderr.strip(), elab.stdout + elab.stderr
+
+    run = subprocess.run(
+        [GHDL, "-r", "--std=93", f"--workdir={work}", "tb_uart_gen"],
+        cwd=work,
+        capture_output=True,
+        text=True,
+        timeout=120,
+    )
+    assert run.returncode == 0 and not run.stderr.strip(), run.stdout + run.stderr

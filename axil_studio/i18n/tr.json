@@ -1865,5 +1865,7 @@
  "This instance": "Bu örnek",
  "configured": "yapılandırıldı",
  "defaults": "varsayılan",
- "not found": "bulunamadı"
+ "not found": "bulunamadı",
+ "{0}: no VHDL entity configured ({1})": "{0}: VHDL entity tanımlı değil ({1})",
+ "{0}: no VHDL entity found in {1}": "{0}: {1} içinde VHDL entity bulunamadı"
 }

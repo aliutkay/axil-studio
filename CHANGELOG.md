@@ -18,6 +18,21 @@ Geliştirme aşamaları: **early-alpha → alpha → beta → release**. AXIL St
 
 
 
+## early-alpha 0.1.111 — üreteç VHDL generic map yazar (yol haritası 1.4)
+
+- `axil_studio/core/vhdlparse.py` (yeni): VHDL entity / generic bölümü ayrıştırıcısı (yorumlar, çok
+  satırlı generic listeleri, `std_logic_vector(N downto 0)`, `boolean`, aralıklı `integer` / `natural` /
+  `positive`, varsayılanlar); 1.5'te generic düzenleme ekranı da bunu kullanacak.
+- Verilog tarzı parametre değerleri (`31'd434`, `32'h000000C2`, `1'b1`, `4`) generic'in entity'deki
+  tipine göre VHDL literaline çevrilir: 4'ün katı genişlikte `x"..."`, değilse tam genişlikte ikili
+  dizgi, `true` / `false`, ondalık tamsayı; genişlik uyuşmazlığı ve aralık dışı değer açık hata verir.
+- `generators.py`: `vhdl_generic_map`, `vhdl_inst_text`, `vhdl_block_text`, `write_vhdl_block`; üreteç
+  bildirimi isteğe bağlı `vhdl_source` / `vhdl_pk` / `vhdl_sources` alır (UART'ınki eklendi). Verilog
+  çıktısı ve dışa aktarım değişmedi (VHDL dışa aktarımı 1.6).
+- Doğrulama: UART üretecinin 5 ayarı (varsayılan, 9600 baud + RS-485 + 1024'lük FIFO, yalnız TX + akış
+  denetimi, yalnız RX, 4 telli RS-485) için üretilen VHDL GHDL'de uyarısız derlenip elabore ediliyor;
+  simülasyonda register'lardan okunan generic değerleri Verilog parametreleriyle aynı.
+
 ## early-alpha 0.1.110 — UART VHDL generic'leri ve paketli sarmalayıcı (yol haritası 1.3)
 
 - `ips/uart/vhdl/axiluart_phy.vhd`: `LGFLEN` artık aralıklı tamsayı (`integer range 2 to 10`, 4 - 1024
