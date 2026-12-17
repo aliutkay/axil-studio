@@ -1,11 +1,39 @@
 --------------------------------------------------------------------------------
 -- Entity      : axilgpio
 -- Standard    : VHDL-93
--- Translated  : from ips/axilgpio/hdl/axilgpio.v (same behaviour cycle by cycle,
---               proven equivalent with Yosys + GHDL, see tests/test_gpio_vhdl.py).
---               1:1 translation (roadmap step 2.1): synchronous reset and initial
---               values are kept on purpose; the reset refactor is step 2.2.
+-- Translated  : from ips/axilgpio/hdl/axilgpio.v. The 1:1 translation (proven
+--               equal to the Verilog, tests/test_gpio_vhdl.py) is
+--               ref/axilgpio.vhd.
 --               The formal section of the Verilog original is not translated.
+-- Reset       : docs/RESET_STANDARD.md (roadmap step 2.2), checked equal to
+--               ref/ after reset (ips/axilgpio/vhdl/gpio_reset_v3.py).
+--               S_AXI_ARESETN comes from a reset bridge (RST-01) and is the
+--               asynchronous active-low reset of all control-path and
+--               pin-driving registers, and the rst_n of skidbuffer instances
+--               (no inverted i_reset, RST-04, RST-21):
+--                 axil_awready (not OPT_SKIDBUFFER), axil_bvalid,
+--                 axil_read_valid : AXI handshake control, async reset to '0'
+--                                   (RST-09, RST-21).
+--                 r_gpio          : drives output pins o_gpio, async reset to
+--                                   C_DEFAULT_GPIO (DEFAULT_OUTPUT(NOUT-1 downto 0)
+--                                   zero-extended to 32 bits, RST-08, RST-09,
+--                                   RST-12, RST-19); upper bits 31 downto NOUT
+--                                   stay '0' when NOUT < 32.
+--                 r_int (NIN > 0) : drives output interrupt pin o_int, async
+--                                   reset to '0' (RST-09, RST-19).
+--                 q_gpio, qq_gpio, last_gpio (NIN > 0) : 2-FF input CDC
+--                                   synchronizer and edge-detection history
+--                                   feeding IN_DATA and toggled, async reset to
+--                                   '0' (RST-09).
+--                 toggled, r_mask (NIN > 0) : change-detection W1C flags (W1C
+--                                   clear stays synchronous, RST-14) and
+--                                   interrupt mask register, async reset to '0'
+--                                   (RST-09).
+--                 axil_read_data  : split by OPT_LOWPOWER (reset branch tests
+--                                   only S_AXI_ARESETN, RST-13): async reset to
+--                                   zero when OPT_LOWPOWER is true, clock-only
+--                                   unreset datapath when false (RST-11, RST-12).
+--               No := initial values on any signal (RST-07).
 --
 -- Original    : axilgpio.v of WB2AXIPSP (bus bridges and other odds and ends)
 -- Purpose     : A simple and basic AXI-lite input and output module.
@@ -136,6 +164,8 @@ architecture rtl of axilgpio is
         return r;
     end function;
 
+    constant C_DEFAULT_GPIO : std_logic_vector(31 downto 0) := zext32(DEFAULT_OUTPUT(NOUT-1 downto 0));
+
     function or_reduce(v : std_logic_vector) return std_logic is
         variable r : std_logic := '0';
     begin
@@ -145,20 +175,19 @@ architecture rtl of axilgpio is
         return r;
     end function;
 
-    signal i_reset          : std_logic;
-
     signal axil_write_ready : std_logic;
     signal awskd_addr       : std_logic_vector(AW-1 downto 0);
     signal wskd_data        : std_logic_vector(31 downto 0);
     signal wskd_strb        : std_logic_vector(3 downto 0);
-    signal axil_bvalid      : std_logic := '0';
+    signal axil_bvalid      : std_logic;
 
     signal axil_read_ready  : std_logic;
     signal arskd_addr       : std_logic_vector(AW-1 downto 0);
-    signal axil_read_data   : std_logic_vector(31 downto 0) := (others => '0');
-    signal axil_read_valid  : std_logic := '0';
+    signal axil_read_data   : std_logic_vector(31 downto 0);
+    signal next_read_data   : std_logic_vector(31 downto 0);
+    signal axil_read_valid  : std_logic;
 
-    signal r_gpio           : std_logic_vector(31 downto 0) := (others => '0');
+    signal r_gpio           : std_logic_vector(31 downto 0);
     signal ck_gpio          : std_logic_vector(31 downto 0);
     signal ck_toggled       : std_logic_vector(31 downto 0);
     signal w_mask           : std_logic_vector(31 downto 0);
@@ -166,8 +195,6 @@ architecture rtl of axilgpio is
     signal wskd_gpio        : std_logic_vector(31 downto 0);
 
 begin
-
-    i_reset <= not S_AXI_ARESETN;
 
     ----------------------------------------------------------------------------
     -- Write signaling
@@ -181,7 +208,7 @@ begin
         axilawskid : entity work.skidbuffer
             generic map (OPT_LOWPOWER => OPT_LOWPOWER, OPT_OUTREG => false,
                          DW => AW)
-            port map (i_clk => S_AXI_ACLK, i_reset => i_reset,
+            port map (i_clk => S_AXI_ACLK, rst_n => S_AXI_ARESETN,
                       i_valid => S_AXI_AWVALID, o_ready => S_AXI_AWREADY,
                       i_data => S_AXI_AWADDR(C_AXI_ADDR_WIDTH-1 downto ADDRLSB),
                       o_valid => awskd_valid, i_ready => axil_write_ready,
@@ -192,7 +219,7 @@ begin
         axilwskid : entity work.skidbuffer
             generic map (OPT_LOWPOWER => OPT_LOWPOWER, OPT_OUTREG => false,
                          DW => 36)
-            port map (i_clk => S_AXI_ACLK, i_reset => i_reset,
+            port map (i_clk => S_AXI_ACLK, rst_n => S_AXI_ARESETN,
                       i_valid => S_AXI_WVALID, o_ready => S_AXI_WREADY,
                       i_data => w_in,
                       o_valid => wskd_valid, i_ready => axil_write_ready,
@@ -206,20 +233,18 @@ begin
     end generate;
 
     simple_writes : if not OPT_SKIDBUFFER generate
-        signal axil_awready : std_logic := '0';
+        signal axil_awready : std_logic;
     begin
-        process (S_AXI_ACLK)
+        awready_proc : process (S_AXI_ACLK, S_AXI_ARESETN)
         begin
-            if rising_edge(S_AXI_ACLK) then
-                if S_AXI_ARESETN = '0' then
-                    axil_awready <= '0';
-                else
-                    axil_awready <= (not axil_awready)
-                                    and (S_AXI_AWVALID and S_AXI_WVALID)
-                                    and ((not axil_bvalid) or S_AXI_BREADY);
-                end if;
+            if S_AXI_ARESETN = '0' then
+                axil_awready <= '0';
+            elsif rising_edge(S_AXI_ACLK) then
+                axil_awready <= (not axil_awready)
+                                and (S_AXI_AWVALID and S_AXI_WVALID)
+                                and ((not axil_bvalid) or S_AXI_BREADY);
             end if;
-        end process;
+        end process awready_proc;
 
         S_AXI_AWREADY    <= axil_awready;
         S_AXI_WREADY     <= axil_awready;
@@ -229,18 +254,18 @@ begin
         axil_write_ready <= axil_awready;
     end generate;
 
-    process (S_AXI_ACLK)
+    bvalid_proc : process (S_AXI_ACLK, S_AXI_ARESETN)
     begin
-        if rising_edge(S_AXI_ACLK) then
-            if i_reset = '1' then
-                axil_bvalid <= '0';
-            elsif axil_write_ready = '1' then
+        if S_AXI_ARESETN = '0' then
+            axil_bvalid <= '0';
+        elsif rising_edge(S_AXI_ACLK) then
+            if axil_write_ready = '1' then
                 axil_bvalid <= '1';
             elsif S_AXI_BREADY = '1' then
                 axil_bvalid <= '0';
             end if;
         end if;
-    end process;
+    end process bvalid_proc;
 
     S_AXI_BVALID <= axil_bvalid;
     S_AXI_BRESP  <= "00";
@@ -254,7 +279,7 @@ begin
         axilarskid : entity work.skidbuffer
             generic map (OPT_LOWPOWER => OPT_LOWPOWER, OPT_OUTREG => false,
                          DW => AW)
-            port map (i_clk => S_AXI_ACLK, i_reset => i_reset,
+            port map (i_clk => S_AXI_ACLK, rst_n => S_AXI_ARESETN,
                       i_valid => S_AXI_ARVALID, o_ready => S_AXI_ARREADY,
                       i_data => S_AXI_ARADDR(C_AXI_ADDR_WIDTH-1 downto ADDRLSB),
                       o_valid => arskd_valid, i_ready => axil_read_ready,
@@ -271,18 +296,18 @@ begin
         axil_read_ready <= S_AXI_ARVALID and (not axil_read_valid);
     end generate;
 
-    process (S_AXI_ACLK)
+    rvalid_proc : process (S_AXI_ACLK, S_AXI_ARESETN)
     begin
-        if rising_edge(S_AXI_ACLK) then
-            if i_reset = '1' then
-                axil_read_valid <= '0';
-            elsif axil_read_ready = '1' then
+        if S_AXI_ARESETN = '0' then
+            axil_read_valid <= '0';
+        elsif rising_edge(S_AXI_ACLK) then
+            if axil_read_ready = '1' then
                 axil_read_valid <= '1';
             elsif S_AXI_RREADY = '1' then
                 axil_read_valid <= '0';
             end if;
         end if;
-    end process;
+    end process rvalid_proc;
 
     S_AXI_RVALID <= axil_read_valid;
     S_AXI_RDATA  <= axil_read_data;
@@ -293,11 +318,13 @@ begin
     ----------------------------------------------------------------------------
     wskd_gpio <= apply_wstrb(r_gpio, wskd_data, wskd_strb);
 
-    -- r_gpio, o_gpio
-    process (S_AXI_ACLK)
+    -- r_gpio, o_gpio (pin-driving register, RST-08, RST-09, RST-19)
+    gpio_out_proc : process (S_AXI_ACLK, S_AXI_ARESETN)
         variable sel : std_logic_vector(2 downto 0);
     begin
-        if rising_edge(S_AXI_ACLK) then
+        if S_AXI_ARESETN = '0' then
+            r_gpio <= C_DEFAULT_GPIO;
+        elsif rising_edge(S_AXI_ACLK) then
             if axil_write_ready = '1' then
                 sel := '0' & awskd_addr(1 downto 0);
                 if NIN > 0 then
@@ -332,14 +359,11 @@ begin
                 end case;
             end if;
 
-            if i_reset = '1' then
-                r_gpio(NOUT-1 downto 0) <= DEFAULT_OUTPUT(NOUT-1 downto 0);
-            end if;
             if NOUT < 32 then
                 r_gpio(31 downto NOUT) <= (others => '0');
             end if;
         end if;
-    end process;
+    end process gpio_out_proc;
 
     o_gpio <= r_gpio(NOUT-1 downto 0);
 
@@ -347,75 +371,69 @@ begin
     -- i_gpio -> ck_gpio, change detection -> ck_toggled, r_mask, o_int
     ----------------------------------------------------------------------------
     input_handling : if NIN > 0 generate
-        signal last_gpio  : std_logic_vector(NIN-1 downto 0) := (others => '0');
-        signal qq_gpio    : std_logic_vector(NIN-1 downto 0) := (others => '0');
-        signal q_gpio     : std_logic_vector(NIN-1 downto 0) := (others => '0');
-        signal toggled    : std_logic_vector(NIN-1 downto 0) := (others => '0');
-        signal r_mask     : std_logic_vector(NIN-1 downto 0) := (others => '0');
-        signal r_int      : std_logic := '0';
+        signal last_gpio  : std_logic_vector(NIN-1 downto 0);
+        signal qq_gpio    : std_logic_vector(NIN-1 downto 0);
+        signal q_gpio     : std_logic_vector(NIN-1 downto 0);
+        signal toggled    : std_logic_vector(NIN-1 downto 0);
+        signal r_mask     : std_logic_vector(NIN-1 downto 0);
+        signal r_int      : std_logic;
         signal wstrb_mask : std_logic_vector(31 downto 0);
     begin
-        -- r_int
-        process (S_AXI_ACLK)
+        -- r_int (interrupt pin register, RST-09, RST-19)
+        int_proc : process (S_AXI_ACLK, S_AXI_ARESETN)
         begin
-            if rising_edge(S_AXI_ACLK) then
-                if i_reset = '1' then
-                    r_int <= '0';
-                else
-                    r_int <= or_reduce(r_mask and toggled);
-                end if;
+            if S_AXI_ARESETN = '0' then
+                r_int <= '0';
+            elsif rising_edge(S_AXI_ACLK) then
+                r_int <= or_reduce(r_mask and toggled);
             end if;
-        end process;
+        end process int_proc;
 
-        -- Two clock CDC: last_gpio, qq_gpio, q_gpio
-        process (S_AXI_ACLK)
+        -- Two clock CDC: last_gpio, qq_gpio, q_gpio (RST-09)
+        input_sync_proc : process (S_AXI_ACLK, S_AXI_ARESETN)
         begin
-            if rising_edge(S_AXI_ACLK) then
-                if i_reset = '1' then
-                    last_gpio <= (others => '0');
-                    qq_gpio   <= (others => '0');
-                    q_gpio    <= (others => '0');
-                else
-                    last_gpio <= qq_gpio;
-                    qq_gpio   <= q_gpio;
-                    q_gpio    <= i_gpio(NIN-1 downto 0);
-                end if;
+            if S_AXI_ARESETN = '0' then
+                last_gpio <= (others => '0');
+                qq_gpio   <= (others => '0');
+                q_gpio    <= (others => '0');
+            elsif rising_edge(S_AXI_ACLK) then
+                last_gpio <= qq_gpio;
+                qq_gpio   <= q_gpio;
+                q_gpio    <= i_gpio(NIN-1 downto 0);
             end if;
-        end process;
+        end process input_sync_proc;
 
-        -- toggled
-        process (S_AXI_ACLK)
+        -- toggled (W1C clear is synchronous, RST-09, RST-14)
+        toggled_proc : process (S_AXI_ACLK, S_AXI_ARESETN)
         begin
-            if rising_edge(S_AXI_ACLK) then
-                if i_reset = '1' then
-                    toggled <= (others => '0');
-                else
-                    for ik in 0 to NIN-1 loop
-                        if axil_write_ready = '1' and unsigned(awskd_addr) = 5
-                           and wskd_strb(ik/8) = '1' and wskd_data(ik) = '1' then
-                            toggled(ik) <= '0';
-                        end if;
-                        if (last_gpio(ik) xor qq_gpio(ik)) = '1' then
-                            toggled(ik) <= '1';
-                        end if;
-                    end loop;
-                end if;
+            if S_AXI_ARESETN = '0' then
+                toggled <= (others => '0');
+            elsif rising_edge(S_AXI_ACLK) then
+                for ik in 0 to NIN-1 loop
+                    if axil_write_ready = '1' and unsigned(awskd_addr) = 5
+                       and wskd_strb(ik/8) = '1' and wskd_data(ik) = '1' then
+                        toggled(ik) <= '0';
+                    end if;
+                    if (last_gpio(ik) xor qq_gpio(ik)) = '1' then
+                        toggled(ik) <= '1';
+                    end if;
+                end loop;
             end if;
-        end process;
+        end process toggled_proc;
 
-        -- r_mask
+        -- r_mask (configuration register, RST-09)
         wstrb_mask <= apply_wstrb(w_mask, wskd_data, wskd_strb);
 
-        process (S_AXI_ACLK)
+        mask_proc : process (S_AXI_ACLK, S_AXI_ARESETN)
         begin
-            if rising_edge(S_AXI_ACLK) then
-                if i_reset = '1' then
-                    r_mask <= (others => '0');
-                elsif axil_write_ready = '1' and unsigned(awskd_addr) = 6 then
+            if S_AXI_ARESETN = '0' then
+                r_mask <= (others => '0');
+            elsif rising_edge(S_AXI_ACLK) then
+                if axil_write_ready = '1' and unsigned(awskd_addr) = 6 then
                     r_mask <= wstrb_mask(NIN-1 downto 0);
                 end if;
             end if;
-        end process;
+        end process mask_proc;
 
         ck_gpio     <= zext32(qq_gpio);
         ck_toggled  <= zext32(toggled);
@@ -436,32 +454,53 @@ begin
     ----------------------------------------------------------------------------
     -- axil_read_data
     ----------------------------------------------------------------------------
-    process (S_AXI_ACLK)
+    rdata_mux_proc : process (arskd_addr, ck_gpio, ck_toggled, w_mask, int_toggled, r_gpio)
         variable sel : std_logic_vector(2 downto 0);
         variable rd  : std_logic_vector(31 downto 0);
     begin
-        if rising_edge(S_AXI_ACLK) then
-            if OPT_LOWPOWER and S_AXI_ARESETN = '0' then
-                axil_read_data <= (others => '0');
-            elsif axil_read_valid = '0' or S_AXI_RREADY = '1' then
-                rd := (others => '0');
-                sel := '0' & arskd_addr(1 downto 0);
-                if NIN > 0 then
-                    sel(2) := arskd_addr(2);
-                end if;
-                case sel is
-                    when "100"  => rd := ck_gpio;
-                    when "101"  => rd := ck_toggled;
-                    when "110"  => rd := w_mask;
-                    when "111"  => rd := int_toggled;
-                    when others => rd(NOUT-1 downto 0) := r_gpio(NOUT-1 downto 0);
-                end case;
-                if OPT_LOWPOWER and axil_read_ready = '0' then
-                    rd := (others => '0');
-                end if;
-                axil_read_data <= rd;
-            end if;
+        rd := (others => '0');
+        sel := '0' & arskd_addr(1 downto 0);
+        if NIN > 0 then
+            sel(2) := arskd_addr(2);
         end if;
-    end process;
+        case sel is
+            when "100"  => rd := ck_gpio;
+            when "101"  => rd := ck_toggled;
+            when "110"  => rd := w_mask;
+            when "111"  => rd := int_toggled;
+            when others => rd(NOUT-1 downto 0) := r_gpio(NOUT-1 downto 0);
+        end case;
+        next_read_data <= rd;
+    end process rdata_mux_proc;
+
+    -- OPT_LOWPOWER: RDATA resets asynchronously to zero (RST-09, RST-13)
+    rdata_lowpower : if OPT_LOWPOWER generate
+        rdata_proc : process (S_AXI_ACLK, S_AXI_ARESETN)
+        begin
+            if S_AXI_ARESETN = '0' then
+                axil_read_data <= (others => '0');
+            elsif rising_edge(S_AXI_ACLK) then
+                if axil_read_valid = '0' or S_AXI_RREADY = '1' then
+                    if axil_read_ready = '0' then
+                        axil_read_data <= (others => '0');
+                    else
+                        axil_read_data <= next_read_data;
+                    end if;
+                end if;
+            end if;
+        end process rdata_proc;
+    end generate;
+
+    -- otherwise axil_read_data is unreset datapath, valid with S_AXI_RVALID (RST-11, RST-12)
+    rdata_plain : if not OPT_LOWPOWER generate
+        rdata_proc : process (S_AXI_ACLK)
+        begin
+            if rising_edge(S_AXI_ACLK) then
+                if axil_read_valid = '0' or S_AXI_RREADY = '1' then
+                    axil_read_data <= next_read_data;
+                end if;
+            end if;
+        end process rdata_proc;
+    end generate;
 
 end architecture rtl;

@@ -28,13 +28,15 @@ EXTRA_FILES = (ROOT / "docs" / "reset_templates" / "reset_bridge.vhd",)
 # ips/uart/vhdl/ref/ stay that way for good: they are the V3 gold of the reset-refactored files
 # and are not exported.
 _UART_REF_REASON = "1:1 UART VHDL (V3 gold, not exported) keeps synchronous reset and initial values"
-_GPIO_REASON = "1:1 GPIO VHDL uses synchronous reset and signal initial values until step 2.2"
-_INTERCONNECT_REASON = "1:1 interconnect VHDL uses synchronous reset and signal initial values until its reset step"
+_GPIO_REF_REASON = "1:1 GPIO VHDL (V3 gold, not exported) keeps synchronous reset and initial values"
+_INTERCONNECT_REF_REASON = "1:1 interconnect VHDL (V3 gold, not exported) keeps synchronous reset and initial values"
+# Note: hdl/vhdl/interconnect/ref/axilxbar.vhd has no signal initial values or async reset branches,
+# so it already passes the static rules (listing it here would XPASS).
 PENDING_CONVERSION = {
     **{f"ips/uart/vhdl/ref/{n}.vhd": _UART_REF_REASON
        for n in ("axiluart_phy", "axiluart_v2", "rxuart", "skidbuffer", "txuart_v2", "uart_phy_adapter", "ufifo")},
-    "ips/axilgpio/vhdl/axilgpio.vhd": _GPIO_REASON,
-    "hdl/vhdl/interconnect/addrdecode.vhd": _INTERCONNECT_REASON,
+    "ips/axilgpio/vhdl/ref/axilgpio.vhd": _GPIO_REF_REASON,
+    "hdl/vhdl/interconnect/ref/addrdecode.vhd": _INTERCONNECT_REF_REASON,
 }
 
 
@@ -549,6 +551,7 @@ def _param_for_file(rel):
 def test_vhdl_files_discovered():
     assert ALL_VHDL_FILES, "No .vhd files discovered"
     assert "docs/reset_templates/reset_bridge.vhd" in ALL_VHDL_FILES
+    assert "ips/axilgpio/vhdl/axilgpio_pk.vhd" in ALL_VHDL_FILES
     missing_pending = sorted(set(PENDING_CONVERSION) - set(ALL_VHDL_FILES))
     assert not missing_pending, f"PENDING_CONVERSION lists non-existent files: {missing_pending}"
 
@@ -567,8 +570,10 @@ _WORK_INST_RE = re.compile(r"\bentity\s+work\.([A-Za-z]\w*)\b", re.IGNORECASE)
 # files) resolves to the file in the user's own folder, else to the one named here, else to the
 # copy outside a ref/ folder.
 DEP_OVERRIDE = {
-    # the 1:1 GPIO uses the 1:1 skid buffer until its reset step (roadmap 2.2)
-    ("ips/axilgpio/vhdl/axilgpio.vhd", "skidbuffer"): "ips/uart/vhdl/ref/skidbuffer.vhd",
+    # the 1:1 ref/axilgpio uses the 1:1 skid buffer
+    ("ips/axilgpio/vhdl/ref/axilgpio.vhd", "skidbuffer"): "ips/uart/vhdl/ref/skidbuffer.vhd",
+    # the 1:1 ref/axilxbar uses the 1:1 skid buffer
+    ("hdl/vhdl/interconnect/ref/axilxbar.vhd", "skidbuffer"): "ips/uart/vhdl/ref/skidbuffer.vhd",
 }
 
 

@@ -1,10 +1,10 @@
-"""axilgpio IP, VHDL-93 source (ips/axilgpio/vhdl): the same hardware as the Verilog one (roadmap step 2.1).
+"""axilgpio IP, VHDL-93 source (ips/axilgpio/vhdl/ref): the 1:1 translation equals the Verilog one (roadmap step 2.1).
 
 1. Formal equivalence (V1): proven cycle by cycle equal to the Verilog original for several parameter
    sets (ips/axilgpio/vhdl/equiv.py over scripts/hdlproof.py), initial values included.
 2. Resources (PolarFire via synth_microchip, Cyclone V via synth_intel_alm): the same FF / CARRY /
    RAM counts are reported; the test only stops a gross blow-up.
-3. Strict VHDL-93: GHDL analyses the file with --std=93 and no warnings.
+3. Strict VHDL-93: GHDL analyses both the reset-refactored file and ref/ with --std=93 and no warnings.
 """
 
 import importlib.util
@@ -46,14 +46,29 @@ def test_vhdl_is_equivalent_to_verilog(i):
 
 
 @pytest.mark.skipif(not shutil.which("ghdl"), reason="ghdl not installed")
-def test_source_is_strict_vhdl93(tmp_path):
-    files = [os.path.join(ROOT, "ips", "uart", "vhdl", "ref", "skidbuffer.vhd"), os.path.join(VHDL, "axilgpio.vhd")]
+@pytest.mark.parametrize("folder", ["", "ref"], ids=["reset_refactored", "ref_1to1"])
+def test_source_is_strict_vhdl93(tmp_path, folder):
+    if folder == "ref":
+        files = [
+            os.path.join(ROOT, "ips", "uart", "vhdl", "ref", "skidbuffer.vhd"),
+            os.path.join(VHDL, "ref", "axilgpio.vhd"),
+        ]
+    else:
+        files = [
+            os.path.join(ROOT, "ips", "uart", "vhdl", "skidbuffer.vhd"),
+            os.path.join(VHDL, "axilgpio.vhd"),
+        ]
     for f in files:
         shutil.copy(f, tmp_path / os.path.basename(f))
     names = [os.path.basename(f) for f in files]
     r = subprocess.run(["ghdl", "-a", "--std=93", "-Wall"] + names, cwd=tmp_path, capture_output=True, text=True)
     assert r.returncode == 0 and not r.stderr.strip(), r.stderr
-    for generics in ([], ["-gNIN=0"], ["-gNOUT=32", "-gNIN=32", "-gOPT_SKIDBUFFER=false"]):
+    for generics in (
+        [],
+        ["-gNIN=0"],
+        ["-gNOUT=32", "-gNIN=32", "-gOPT_SKIDBUFFER=false"],
+        ["-gOPT_LOWPOWER=true"],
+    ):
         # ghdl --synth elaborates with generics (the mcode backend takes -g only when running)
         r = subprocess.run(["ghdl", "--synth", "--std=93"] + generics + ["axilgpio"], cwd=tmp_path,
                            capture_output=True, text=True)
@@ -63,7 +78,7 @@ def test_source_is_strict_vhdl93(tmp_path):
 @needs_plugin
 def test_no_match_still_catches_a_wrong_design(tmp_path):
     """The unpaired skid buffer net (equiv.NO_MATCH) must not hide a real difference."""
-    src = open(os.path.join(VHDL, "axilgpio.vhd"), encoding="utf-8").read()
+    src = open(equiv.VHDL[1], encoding="utf-8").read()
     good = ("r_gpio(k*8+7 downto k*8) <= r_gpio(k*8+7 downto k*8)\n"
             "                                                            or wskd_data(k*8+7 downto k*8);")
     bad = ("if k = 3 then\n"

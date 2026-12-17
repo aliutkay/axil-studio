@@ -50,8 +50,9 @@ def test_vhdl_is_equivalent_to_verilog(i):
 
 
 @pytest.mark.skipif(not shutil.which("ghdl"), reason="ghdl not installed")
-def test_source_is_strict_vhdl93(tmp_path):
-    src = os.path.join(VHDL, "addrdecode.vhd")
+@pytest.mark.parametrize("folder", ["", "ref"], ids=["reset_refactored", "ref_1to1"])
+def test_source_is_strict_vhdl93(tmp_path, folder):
+    src = os.path.join(VHDL, folder, "addrdecode.vhd") if folder else os.path.join(VHDL, "addrdecode.vhd")
     shutil.copy(src, tmp_path / "addrdecode.vhd")
     r = subprocess.run(
         ["ghdl", "-a", "--std=93", "-Wall", "addrdecode.vhd"],

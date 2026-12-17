@@ -112,7 +112,10 @@ def _generics(params):
 
 
 def _chparams(top, params):
-    return "\n".join(f"chparam -set {k} {v[0]} {top}" for k, v in (params or {}).items())
+    if not params:
+        return ""
+    opts = " ".join(f"-set {k} {v[0]}" for k, v in params.items())
+    return f"chparam {opts} {top}"
 
 
 def _read_verilog_cmd(top, files, params):
@@ -122,6 +125,7 @@ def _read_verilog_cmd(top, files, params):
     if cp:
         parts.append(cp)
     parts.append(f"hierarchy -top {top}")
+    parts.append(f"rename -top {top}")
     return "\n".join(parts)
 
 
@@ -204,6 +208,49 @@ def _esc(name):
     return "\\" + name if not name.startswith("\\") else name
 
 
+def _array_aliases(gj, hj, top):
+    """Create per-element alias wires on gate for unpacked Verilog / packed VHDL arrays.
+
+    Yosys flattens Verilog unpacked arrays (`wgrant[0]`, ...) into individual wires while GHDL
+    flattens VHDL `array (0 to N-1) of std_logic_vector(W-1 downto 0)` into one packed wire
+    with element 0 in the MSBs. Read-only aliases let `equiv_make` pair those internal nets.
+    """
+    with open(gj, encoding="utf-8") as fh:
+        gm = json.load(fh)["modules"][top]["netnames"]
+    with open(hj, encoding="utf-8") as fh:
+        hm = json.load(fh)["modules"][top]["netnames"]
+
+    groups = {}
+    for name, info in gm.items():
+        if name.startswith("$"):
+            continue
+        m = re.fullmatch(r"(.+)\[(\d+)\]", name)
+        if m:
+            groups.setdefault(m.group(1).lower(), []).append((int(m.group(2)), name, len(info["bits"])))
+
+    hm_low = {n.lower(): (n, len(info["bits"])) for n, info in hm.items() if not n.startswith("$")}
+    cmds = []
+    for base_low, elems in sorted(groups.items()):
+        if base_low not in hm_low:
+            continue
+        hname, hwidth = hm_low[base_low]
+        elems.sort()
+        w = elems[0][2]
+        if w <= 0 or any(ew != w for _, _, ew in elems):
+            continue
+        if any(gname.lower() in hm_low for _, gname, _ in elems):
+            continue
+        n_total = elems[-1][0] + 1
+        if hwidth != n_total * w:
+            continue
+        for idx, gname, ew in elems:
+            lo = (n_total - 1 - idx) * w
+            hi = lo + ew - 1
+            cmds.append(f"add -wire {_esc(gname)} {ew}")
+            cmds.append(f"connect -set {_esc(gname)} {_esc(hname)}[{hi}:{lo}]")
+    return "\n".join(cmds)
+
+
 def _synth_stats(top, read_cmd, work, side, tries=4, target="polarfire"):
     txt = os.path.join(work, f"{side}_{target}.txt")
     flow = SYNTH_TARGETS[target]["flow"].format(top=top)
@@ -284,10 +331,13 @@ def check_v1(
                 if not ok:
                     return dict(ok=False, proven=0, unproven=-1, inits=[], gold={}, gate={}, log=log)
 
+            aliases = _array_aliases(gj, hj, top)
             gold_names = {n.lower(): n for n in _names(gj, top)}
             renames = [(n, gold_names[n.lower()]) for n in _names(hj, top)
                        if n.lower() in gold_names and gold_names[n.lower()] != n]
             rename = "\n".join(f"rename {_esc(a)} {_esc(b)}" for a, b in renames)
+            alias_block = f"{aliases}\n" if aliases else ""
+            rename_block = f"{rename}\n" if rename else ""
             status_path = os.path.join(work, "status.txt")
             blacklist = ""
             if no_match:
@@ -299,7 +349,7 @@ def check_v1(
             ok, log = run_yosys(
                 f"read_rtlil {_q(gr)}\nrename {top} gold\n"
                 f"read_rtlil {_q(hr)}\nrename {top} gate\n"
-                f"cd gate\n{rename}\ncd ..\n"
+                f"cd gate\n{alias_block}{rename_block}cd ..\n"
                 f"equiv_make {blacklist}gold gate equiv\nhierarchy -top equiv\n"
                 f"equiv_simple -seq 5\nequiv_induct -seq 5\n"
                 f"tee -o {_q(status_path)} equiv_status\n",
@@ -380,6 +430,7 @@ def _build_v3_wrapper(ports, clk_port, rst_port, reset_active, qualify=None):
     in_ports = [(name, len(info["bits"])) for name, info in ports.items() if info["direction"] == "input"]
     out_ports = [(name, len(info["bits"])) for name, info in ports.items() if info["direction"] == "output"]
     ports_lower = {name.lower(): name for name, _ in out_ports}
+    ports_width = {name.lower(): width for name, width in out_ports}
     decls = []
     conns = []
     wires = []
@@ -396,18 +447,36 @@ def _build_v3_wrapper(ports, clk_port, rst_port, reset_active, qualify=None):
             qname = ports_lower[v]
             if qname not in seen_q:
                 seen_q.add(qname)
-                qual_sigs.append(qname)
+                qual_sigs.append((qname, ports_width[v]))
         terms = []
-        for name, _ in out_ports:
-            wires.append(f"  wire cmp_{name};")
-            conns.append(f"    .cmp_{name}(cmp_{name})")
+        for name, width in out_ports:
             if name.lower() in qual:
-                qname = ports_lower[qual[name.lower()]]
-                terms.append(f"(~cmp_{name} & gold_{qname})")
+                q_low = qual[name.lower()]
+                qname = ports_lower[q_low]
+                qw = ports_width[q_low]
+                if qw == 1:
+                    wires.append(f"  wire cmp_{name};")
+                    conns.append(f"    .cmp_{name}(cmp_{name})")
+                    terms.append(f"(~cmp_{name} & gold_{qname})")
+                else:
+                    lane_w = width // qw
+                    wspec = f"[{width - 1}:0] " if width > 1 else ""
+                    wires.append(f"  wire {wspec}gold_{name};")
+                    wires.append(f"  wire {wspec}gate_{name};")
+                    conns.append(f"    .gold_{name}(gold_{name})")
+                    conns.append(f"    .gate_{name}(gate_{name})")
+                    for lane in range(qw):
+                        lo = lane * lane_w
+                        hi = lo + lane_w - 1
+                        sel = f"[{hi}:{lo}]" if lane_w > 1 else f"[{lo}]"
+                        terms.append(f"((gold_{name}{sel} != gate_{name}{sel}) & gold_{qname}[{lane}])")
             else:
+                wires.append(f"  wire cmp_{name};")
+                conns.append(f"    .cmp_{name}(cmp_{name})")
                 terms.append(f"(~cmp_{name})")
-        for qname in qual_sigs:
-            wires.append(f"  wire gold_{qname};")
+        for qname, qw in qual_sigs:
+            wspec_q = f"[{qw - 1}:0] " if qw > 1 else ""
+            wires.append(f"  wire {wspec_q}gold_{qname};")
             conns.append(f"    .gold_{qname}(gold_{qname})")
         trig_expr = " | ".join(terms) if terms else "1'b0"
         wires.append(f"  wire trigger = {trig_expr};")
@@ -682,12 +751,14 @@ def check_v3(
 
         if qualify:
             for data_port, valid_port in qualify.items():
-                if g_sig.get(data_port.lower(), (None,))[0] != "output":
+                d_info = g_sig.get(data_port.lower())
+                v_info = g_sig.get(valid_port.lower())
+                if not d_info or d_info[0] != "output":
                     return dict(ok=False, proven=0, unproven=-1, bounded=bool(baseonly), gold={}, gate={},
                                 log=f"qualify data port {data_port!r} is not an output of {top!r}")
-                if g_sig.get(valid_port.lower()) != ("output", 1):
+                if not v_info or v_info[0] != "output" or v_info[1] < 1 or (d_info[1] % v_info[1]) != 0:
                     return dict(ok=False, proven=0, unproven=-1, bounded=bool(baseonly), gold={}, gate={},
-                                log=f"qualify valid port {valid_port!r} is not a 1-bit output of {top!r}")
+                                log=f"qualify valid port {valid_port!r} ({v_info}) is incompatible with {data_port!r} ({d_info}) of {top!r}")
 
         wrap_path = os.path.join(work, "v3_wrap.v")
         with open(wrap_path, "w", encoding="utf-8", newline="\n") as fh:

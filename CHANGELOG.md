@@ -18,6 +18,82 @@ Geliştirme aşamaları: **early-alpha → alpha → beta → release**. AXIL St
 
 
 
+## early-alpha 0.1.119 — VHDL adımları tek dalda: UART 1.3 / 1.4, GPIO 2.2 / 2.3 / 2.5, interconnect 3.1
+
+- `feature/vhdl-integration` (yeni dal): ayrı dallarda yapılan VHDL adımları 3.3'ün üstünde birleştirildi
+  (UART generic'leri ve üreteç generic map'i, GPIO reset dönüşümü / paketli sarmalayıcı / V5 kanıtı,
+  axilxbar VHDL'i ve reset dönüşümü). Aşağıdaki "(dal …)" bölümleri o dallardaki sürüm numaralarıyla
+  yazılmış asıl kayıtlardır; numaralar bu dalın sürümleriyle çakışır, içerik değişmedi.
+- Sahibin kararı (2026-12-17): bundan sonra yalnızca VHDL; HDL Generator her IP örneği için register
+  haritasını örneğin ayarlarıyla çözüp VHDL sarmalayıcıyı üretir ve çekirdeğin generic'lerini doldurur.
+
+## (dal feature/vhdl-step-2.3-gpio-generics, 0.1.114) — GPIO VHDL için AXI protokol kanıtı, V5 (yol haritası 2.5)
+
+- `ips/axilgpio/vhdl/v5_gpio_vhdl.py` (yeni): VHDL `axilgpio` (GHDL eklentisiyle) wb2axip `faxil_slave`
+  ile denetlenir (`F_OPT_ASYNC_RESET = 1`, `F_OPT_INITIAL = 0`, `async2sync`). Protokolün yanında register
+  davranışı da kanıtlanır: LOAD / SET / CLEAR / TOGGLE (bayt strobe'larıyla) bir sonraki clock'ta
+  `o_gpio`'yu doğru değiştirir; okumalar INDATA (2-FF senkronlayıcı modeli), CHANGED (W1C ve kenar
+  yakalama), MASK, ACTIVE değerlerini döndürür; `o_int` maskeye uyar; OPT_LOWPOWER'da boştaki RDATA 0.
+- Sonuç: 6 / 6 parametre setinde sınırsız kanıt (k-induction), cover'lar ulaşıldı (yazma / okuma
+  yanıtları, eşzamanlı B + R, `o_gpio` değişimi, kesme); 6 / 6 hata enjeksiyonu yakalandı.
+  Test: `tests/test_gpio_v5_vhdl.py`.
+
+## (dal feature/vhdl-step-2.3-gpio-generics, 0.1.113) — GPIO VHDL paketli sarmalayıcı, generic'ler aktarılır (yol haritası 2.3)
+
+- `ips/axilgpio/vhdl/axilgpio.vhd`: yedi generic'in tipi, aralığı ve varsayılanı kontrol edildi; hepsi
+  bölüm 2'ye ve Verilog'a uygundu, değişmedi (`NIN = 32`'yi Libero'da Verilog reddediyor, VHDL kabul ediyor).
+- `ips/axilgpio/vhdl/axilgpio_pk.vhd` (yeni): HDL Designer için paketli blok; REQ / RSP bit düzeni Verilog
+  `axilgpio_pk.v` ile aynı, `NOUT` / `NIN` / `DEFAULT_OUTPUT` / `OPT_SKIDBUFFER` / `OPT_LOWPOWER` ve adres
+  genişliği generic olarak çekirdeğe aktarılır. Yalnızca kablolama, register yok.
+- Kanıt (`ips/axilgpio/vhdl/pk_equiv.py`): çekirdek ile sarmalayıcı her clock'ta eşit, 6 / 6 generic
+  setinde sınırsız kanıtlı (PDR); hata enjeksiyonları yakalandı; GHDL 6 / 6 seti elabore ediyor ve aralık
+  dışı değerleri reddediyor; Yosys FF sayısı çekirdekle aynı (131). Test: `tests/test_gpio_pk_vhdl.py`.
+
+## (dal feature/vhdl-step-2.3-gpio-generics, 0.1.112) — GPIO VHDL: asenkron reset, başlangıç değeri yok (2.2)
+
+- `ips/axilgpio/vhdl/axilgpio.vhd` `docs/RESET_STANDARD.md` ve `docs/VHDL_CODING_RULES.md`'ye göre elle,
+  süreç süreç dönüştürüldü: `S_AXI_ARESETN` aktif-düşük asenkron reset (`skidbuffer` örneklerine doğrudan
+  `rst_n => S_AXI_ARESETN`, ters çevrilmiş `i_reset` yok), `:=` başlangıç değeri yok, çıkış pinlerini süren
+  `r_gpio` (`C_DEFAULT_GPIO`) ve `r_int` ile kontrol/CDC register'ları (`axil_awready`, `axil_bvalid`,
+  `axil_read_valid`, `q_gpio`, `qq_gpio`, `last_gpio`, `toggled`, `r_mask`) asenkron reset alır;
+  `axil_read_data` yalnızca `OPT_LOWPOWER` iken asenkron sıfırlanır, aksi halde resetsiz saat-süreci veri
+  yoludur.
+- 1:1 çeviri `ips/axilgpio/vhdl/ref/axilgpio.vhd` altına V3 altını olarak kopyalandı (dışa aktarılmaz);
+  `ips/axilgpio/vhdl/equiv.py` ve `tests/test_gpio_vhdl.py` (V1 / V2) artık `ref/` dosyasını kanıtlıyor.
+- V3 (`ips/axilgpio/vhdl/gpio_reset_v3.py`, `tests/test_gpio_reset.py`): skid buffer ve maske
+  register'larının gözlenmeyen durumu nedeniyle tam indüksiyon kapanmadığından resetten sınırlı kanıt
+  kullanıldı; 6 / 6 parametre seti geçti (12 / 8 / 16 / 16 / 10 / 16 saat çevrimi, 0 başarısız;
+  `not OPT_LOWPOWER` durumunda `S_AXI_RDATA` `S_AXI_RVALID` ile nitelenir). Unutulan reset mutasyonu
+  (`bvalid_proc`) yakalanıyor. PolarFire ve Cyclone V'te tüm setlerde FF sayıları birebir eşit
+  (`CARRY = 0`, `RAM = 0`), 1,5x + 4 patlama koruması geçiyor.
+- V4 (`tests/test_vhdl_rules.py`): `axilgpio.vhd` statik kurallardan ve `ghdl -a --std=93 -Wall`
+  denetiminden hatasız geçiyor; `ref/axilgpio.vhd` `PENDING_CONVERSION` ve `DEP_OVERRIDE` listelerine
+  taşındı. `ips/axilgpio/docs/README.md` ve `docs/ROADMAP_VHDL.md` güncellendi.
+
+## (dal feature/vhdl-step-2.3-gpio-generics, 0.1.111) — interconnect VHDL reset dönüşümü (yol haritası 3.1)
+
+- `addrdecode.vhd` ve `axilxbar.vhd` `docs/RESET_STANDARD.md`'ye göre elle dönüştürüldü: asenkron
+  aktif-düşük reset (`addrdecode`'da `rst_n`, `axilxbar`'da `S_AXI_ARESETN` doğrudan; alt bloklara ters
+  çevrilmiş reset yok), kontrol register'ları asenkron reset alır, veri yolu yalnızca `OPT_LOWPOWER` iken
+  sıfırlanır, `:=` başlangıç değeri yok. 1:1 çeviriler `hdl/vhdl/interconnect/ref/` altında V3 referansı
+  olarak kaldı (dışa aktarılmaz); V1 / V2 artık `ref/` dosyalarını kanıtlıyor.
+- `hdl/vhdl/interconnect/xbar_reset_v3.py`, `tests/test_interconnect_reset.py`: V3 `addrdecode`'da 8 / 8
+  parametre setinde tam indüksiyonla kanıtlandı; `axilxbar`'da indüksiyon kapanmadığı için resetten
+  sınırlı kanıt: 9 / 9 set geçti (10 / 8 / 7 / 6 clock, `defaults` 5 clock, `AXIL_LONG_PROOFS=1`).
+  Unutulan reset mutasyonu (`S_AXI_BVALID`) yakalanıyor. Kaynak denetimi: LUT / FF / RAM ve LUT + CARRY
+  için 1,5x + 4 patlama koruması; FF sayıları eşit.
+- `scripts/hdlproof.py`: V3 `qualify` çok bitlik valid vektörlerini şerit şerit karşılaştırıyor (veri
+  genişliği / valid genişliği bit, valid biti 1 iken); `tests/test_hdlproof.py`'ye üç test eklendi.
+- `tests/test_vhdl_rules.py`: `ref/addrdecode.vhd` `PENDING_CONVERSION`, `ref/axilxbar.vhd` `DEP_OVERRIDE`
+  listesinde. UART'ın `reset_v3.py`'siyle ad çakışmasın diye interconnect betiğinin adı `xbar_reset_v3.py`.
+
+## (dal feature/vhdl-step-2.3-gpio-generics, 0.1.110) — axilxbar VHDL-93 çevirisi (yol haritası 3.1)
+
+- `hdl/vhdl/interconnect/axilxbar.vhd`: `hdl/v2005/interconnect/axilxbar.v` dosyasının 1:1 VHDL-93 çevirisi (`addrdecode.vhd` ve 1:1 `ips/uart/vhdl/ref/skidbuffer.vhd` ile, senkron reset ve başlangıç davranışını korur, `FORMAL` bölümü çevrilmedi). VHDL-93 kısıtı nedeniyle `SLAVE_ADDR` ve `SLAVE_MASK` 2048 bitlik sabit genişlikte generic olarak tutuldu; türetilen parametreler (`LGLINGER`, `LGNM`, `LGNS`, `NMFULL`, `NSFULL`) fonksiyonlarla sabit olarak hesaplanır.
+- `hdl/vhdl/interconnect/equiv_axilxbar.py` ve `hdl/vhdl/interconnect/sweep_axilxbar.log`: V1 denkliği 9 / 9 parametre setinde (`defaults` `NM=4, NS=8, AW=32, DW=32` dahil, 265,1 sn) kanıtlandı; V2 taraması `NM=1..4 x NS=1..4` aralığında 36 / 36 seti kanıtladı (en büyük PolarFire LUT farkı +%4,2, tüm setlerde `FF` sayıları birebir eşit; sayaç/karşılaştırıcı eşlemesi nedeniyle PolarFire `ARI1` ve Cyclone V `MISTRAL_ALUT_ARITH` CARRY sayıları 26 sette farklılık gösterir).
+- `scripts/hdlproof.py`: birden fazla parametreli `chparam` + `rename -top` düzeltmesi ve açık Verilog dizileriyle paketlenmiş VHDL dizilerini `equiv_make` öncesinde eşleştiren salt okunur `_array_aliases` desteği eklendi (`no_match` kullanılmadan tüm iç yazmaçlar ve çıkışlar kanıtlanır).
+- `tests/test_axilxbar_vhdl.py`: V1 (`defaults` `AXIL_LONG_PROOFS=1` ile), PolarFire / Cyclone V için `LUT`, `FF`, `RAM` ve `LUT + CARRY` 1,5x kaynak koruması, katı `ghdl -a --std=93 -Wall` + `ghdl --synth` denetimi ve mutasyon testi (`test_array_alias_still_catches_a_wrong_design`).
+- `tests/test_vhdl_rules.py`, `hdl/vhdl/README.md`, `docs/ROADMAP_VHDL.md`: `axilxbar.vhd` `PENDING_CONVERSION` ve `DEP_OVERRIDE` (`ref/skidbuffer.vhd`) listelerine eklendi, kaynak tablosu ve yol haritası durumu güncellendi.
 ## (dal feature/vhdl-step-1.3-uart-generics, 0.1.111) — üreteç VHDL generic map yazar (yol haritası 1.4)
 
 - `axil_studio/core/vhdlparse.py` (yeni): VHDL entity / generic bölümü ayrıştırıcısı (yorumlar, çok
