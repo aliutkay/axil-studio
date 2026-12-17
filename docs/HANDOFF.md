@@ -88,7 +88,14 @@ Son güncelleme: 2026-12-17. Bu dosya, işi devralan asistanın kaldığı yerde
    `ips/uart/vhdl/skidbuffer.vhd` kopyası kaldırıldı (`hdl/vhdl/common/skidbuffer.vhd` tek kopya).
    - Kalanlar (3.5b birleştirilince): `hdl/vhdl/hexbus` düzenlemesi ve Verilog tarafı
      (`hdl/v2005` → `hdl/verilog`, `hdl/cmd_seq` → `hdl/verilog/cmd_seq`).
-5. **Bekleyen yol haritası:** sıradaki adımlar için `docs/ROADMAP_VHDL.md` Faz 3 tablosuna bak.
+5. **İleride (sahip onayladı, şimdi değil) — tam (sınırsız) V3 kanıtı:** V3 şu an çoğu blokta sınırlı.
+   Yöntem: k-indüksiyon için elle yazılan değişmezler (sayaç sınırları, FSM durumları, işaretçi
+   ilişkileri), büyük RAM'lerin soyutlanması (cmd_seq imem / dmem, ufifo), bileşimsel kanıt (alt modül
+   kanıtlanır, üstte kara kutu; hexbus üst modülünde zaten böyle) ve temsilî küçük parametreler.
+   - Kaynak: kanıt başına birkaç dakika–1 saat, 1–4 GB bellek; bu laptop yeter (tahmin).
+   - Asıl maliyet mühendislik süresi: değişmezlerin yazılması ve sınanması.
+   - Ertelenenler: 16 UART LGFLEN=10 seti; cmd_seq `seq_min_tmo` ve `axi4_small_ids` (30 dk'da kesildi).
+6. **Bekleyen yol haritası:** sıradaki adımlar için `docs/ROADMAP_VHDL.md` Faz 3 tablosuna bak.
 
 ## Yardımcılar
 
