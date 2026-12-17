@@ -20,6 +20,7 @@ Endpoints of a connection:
     core.<port>    a port of the core entity
     pin.<name>     a pin of the IP
     bus.aclk / bus.aresetn   the AXI clock and the asynchronous active-low reset (from a reset bridge)
+    bus.areset               the same reset active high (not S_AXI_ARESETN), for a core that wants it
     const.<expr>   a constant (from only)
     any of them may end with a bit slice: [msb:lsb] or [bit] (expressions allowed)
 A connection with "count": "N" is repeated for i = 0 .. N-1, "{i}" in its endpoints being the index.
@@ -41,6 +42,7 @@ from axil_studio.i18n import tr
 IP_KEYS = ("derived", "checks", "core", "pins", "connect")     # also in regtemplate.TEMPLATE_KEYS
 
 BUS_PORTS = {"aclk": "S_AXI_ACLK", "aresetn": "S_AXI_ARESETN"}
+BUS_DERIVED = {"areset": "not S_AXI_ARESETN"}     # bus sources made in the wrapper
 TOP_GENERICS = (("C_AXI_ADDR_WIDTH", "positive", None), ("OPT_SKIDBUFFER", "boolean", "false"),
                 ("OPT_LOWPOWER", "boolean", "false"))
 _END = re.compile(r"^\s*(regs|core|pin|bus|const)\.(.+?)\s*(?:\[([^\[\]]+)\])?\s*$")
@@ -145,14 +147,14 @@ def build(d, values=None, name="ip0", base_dir="", lang="en"):
                               extra={k: v for k, v in names.items() if k not in params})
     except SpecError as e:
         inst.errors.append(str(e))
-        return inst
+        return _core_only(inst, d, names, base_dir)
     inst.spec = spec
     try:
         inst.regs_vhdl = GV.gen_vhdl(spec)
         regs = VP.parse_entity(inst.regs_vhdl)
     except Exception as e:      # noqa: BLE001 (any generator failure is a problem of this instance)
         inst.errors.append(tr("Register block: {0}").format(e))
-        return inst
+        return _core_only(inst, d, names, base_dir)
 
     ends = {}                   # "regs.x" -> (dir from the wrapper's view: "src" | "dst", width, scalar)
     for p in regs.ports:
@@ -186,12 +188,25 @@ def build(d, values=None, name="ip0", base_dir="", lang="en"):
         scalar = bool(p.get("scalar", w == 1))
         inst.pins.append((pname, p["dir"], w, scalar))
         ends[f"pin.{pname}"] = ("src" if p["dir"] == "in" else "dst", w, scalar)
-    for b in BUS_PORTS:
+    for b in list(BUS_PORTS) + list(BUS_DERIVED):
         ends[f"bus.{b}"] = ("src", 1, True)
 
     nets = inst.nets = _connect(inst, d, names, ends)
     if not inst.errors:
         inst.top_vhdl = _top(inst, regs, ends, nets)
+    return inst
+
+
+def _core_only(inst, d, names, base_dir):
+    """The register map cannot be built (e.g. a new IP without registers yet): still read the core, so
+    its generics and ports can be shown and given roles."""
+    core = d.get("core") or {}
+    inst.ends = {}
+    try:
+        if core and ("if" not in core or T.evaluate(core["if"], names, "core.if")):
+            _core(inst, core, names, base_dir, inst.ends)
+    except SpecError as e:
+        inst.errors.append(str(e))
     return inst
 
 
@@ -331,7 +346,7 @@ def _sig(key):
     if kind == "pin":
         return nm
     if kind == "bus":
-        return BUS_PORTS[nm]
+        return BUS_PORTS.get(nm, f"bus_{nm}")
     return f"{kind}_{nm}"
 
 
@@ -378,8 +393,11 @@ def _top(inst, regs, ends, nets):
         _, sw, ss = ends[src[0]]
         if (dst[1], dst[2]) == (0, dw - 1) and (src[1], src[2]) == (0, sw - 1) and ds == ss:
             direct[dkey] = _sig(src[0])
+    nets_all = nets
     nets = [(s_, d_) for s_, d_ in nets if d_[0] not in direct]
     internal = [(k, v) for k, v in ends.items() if k.startswith(("regs.", "core.")) and k not in direct]
+    derived = sorted({s_[0] for s_, _ in nets_all if s_[0] and s_[0].startswith("bus.") and s_[0][4:] in BUS_DERIVED})
+    internal += [(k, ends[k]) for k in derived]
     if internal:
         ws = max(len(_sig(k)) for k, _ in internal)
         for k, (_, w, s) in internal:
@@ -406,6 +424,8 @@ def _top(inst, regs, ends, nets):
         L += _portmap([(p.name, direct.get(f"core.{p.name}", _sig(f"core.{p.name}"))) for p in inst.core.ports])
         L.append("        );")
     L += ["", "    -- connections"]
+    for k in derived:
+        L.append(f"    {_sig(k)} <= {BUS_DERIVED[k[4:]]};")
     for src, dst in nets:
         dkey, dlo, dhi = dst[0], dst[1], dst[2]
         _, dw, ds = ends[dkey]

@@ -18,6 +18,20 @@ Geliştirme aşamaları: **early-alpha → alpha → beta → release**. AXIL St
 
 
 
+## early-alpha 0.1.130 — IP editörü: Kaynak → Arayüz akışı, port rolleri
+
+- Yeni IP artık tek yerden başlıyor: "Yeni IP…" önce çekirdeğin VHDL dosyasını istiyor (seç ya da sürükle);
+  entity dosyadan okunuyor, elle yazılmıyor. "Çekirdek yok" ile yalnız register haritası düzenlenebiliyor.
+- Adımlar 5'ten 4'e indi: Kaynak → Arayüz → Registerlar → Kontrol ve kaydet.
+- Arayüz adımı: her generic için kullanım (entity varsayılanı / IP parametresi / sabit-ifade), her port için
+  rol (saat, reset aktif 0/1, register, IP pini, sabit, kullanılmıyor) ve hedef. "+ yeni register" alanı
+  kendisi oluşturur (çekirdek çıkışı RO, girişi RW; genişlik generic'ten). Roller bağlantı listesine
+  yazılır: dosya biçimi değişmedi.
+- Şema, parametreler/kontroller ve ham bağlantı tablosu açılır bölümlerde (gelişmiş kullanım).
+- Üretici: `bus.areset` ucu (aktif-yüksek reset, wrapper'da `not S_AXI_ARESETN`); register haritası henüz
+  kurulamıyorsa da çekirdek okunuyor.
+- Başlık çubuğu: "Yeni IP…" ve "IP aç…"; içe aktarma ve "çekirdek ekle" Dosya menüsünde.
+
 ## early-alpha 0.1.129 — birleşik dala 3.5 (hexbus 1:1) eklendi
 
 - `feature/vhdl-step-3.5-hexbus` birleştirildi; ayrıntılar aşağıda.

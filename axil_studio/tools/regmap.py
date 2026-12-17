@@ -863,12 +863,9 @@ class RegMapEditorPage(ToolPage):
 
         # ---- action bar: every command visible
         bar = self.header       # the tool's commands sit in the top bar
-        bar.add(tr("New IP"), "file", self.new_spec, tr("Empty register map"))
+        bar.add(tr("New IP…"), "file", self.new_ip,
+                tr("Start an IP from its VHDL core (or a register map only); AXIL Studio generates the AXI wrapper"))
         bar.add(tr("Open IP…"), "library", self.choose_ip, tr("Open an IP of the project or of a library (IP Library)"))
-        bar.add(tr("Import…"), "folder", self.open_spec, tr("Open a .regspec.json file"))
-        bar.add(tr("Add core…"), "plus", self.make_ip,
-                tr("Make this register map an IP with a core: core entity, parameters, pins and connections; "
-                   "AXIL Studio generates the AXI wrapper"))
         bar.sep()
         bar.add(tr("Show HDL"), "generator", self.open_in_hdl_generator, tr("The slave of this IP in the HDL Generator"))
         bar.add("Spec", "file", self.show_spec, tr("Show the HDL spec of this register map (read-only); follows the edits"))
@@ -1107,12 +1104,14 @@ class RegMapEditorPage(ToolPage):
                 a.setShortcutContext(Qt.ShortcutContext.WindowShortcut)
             m.addAction(a)
             return a
-        act(tr("New IP"), self.new_spec)
+        act(tr("New IP…"), self.new_ip)
+        act(tr("New register map (no core)"), self.new_spec)
         act(tr("Open IP (IP Library)…"), self.choose_ip, "Ctrl+Shift+O")
         m.addSeparator()
         act(tr("Save"), self.save, "Ctrl+Shift+S")
         act(tr("Save as (project / library / file)…"), lambda: self.save_as())
         act(tr("Import (.regspec.json)…"), self.open_spec)
+        act(tr("Add a core to this register map…"), self.make_ip)
         m.addSeparator()
         act(tr("New register"), self.add_reg)
         act(tr("New bit field"), lambda: self.add_field())
@@ -2369,6 +2368,26 @@ class RegMapEditorPage(ToolPage):
             self.status(tr("Values given by formulas cannot be edited here yet"))
             return True
         return False
+
+    def new_ip(self):
+        """A new IP: an empty definition whose Source step asks for the core's VHDL file."""
+        if not self._confirm_discard():
+            return
+        self.spec, self.origin = G.ModuleSpec(), None
+        self._leave_template()
+        self._load_spec()
+        self.make_ip()
+        self._set_clean()
+
+    def leave_ip(self):
+        """Go on with the register map alone (the Source step's "No core" choice)."""
+        self._leave_template()
+        self._show_origin()
+
+    def registers_from_template(self):
+        """A step added registers to the definition: show the register list again from it."""
+        self.spec = self._elaborated(self.template, self.ip_steps.preview)
+        self._show_spec_widgets()
 
     def make_ip(self):
         """Turn the register map being edited into an IP definition with a core (the steps appear)."""
