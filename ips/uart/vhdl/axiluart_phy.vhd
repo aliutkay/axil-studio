@@ -27,7 +27,7 @@ use ieee.numeric_std.all;
 entity axiluart_phy is
     generic (
         INITIAL_SETUP : std_logic_vector(30 downto 0) := std_logic_vector(to_unsigned(434, 31));  -- [23:0] = ACLK / baud
-        LGFLEN        : positive := 4;                                -- log2 FIFO depth
+        LGFLEN        : integer range 2 to 10 := 4;                   -- log2 FIFO depth (4 .. 1024)
         HAS_TX        : boolean  := true;
         HAS_RX        : boolean  := true;
         HAS_DE        : boolean  := true;

@@ -18,6 +18,32 @@ Geliştirme aşamaları: **early-alpha → alpha → beta → release**. AXIL St
 
 
 
+## (dal feature/vhdl-step-1.3-uart-generics, 0.1.111) — üreteç VHDL generic map yazar (yol haritası 1.4)
+
+- `axil_studio/core/vhdlparse.py` (yeni): VHDL entity / generic bölümü ayrıştırıcısı (yorumlar, çok
+  satırlı generic listeleri, `std_logic_vector(N downto 0)`, `boolean`, aralıklı `integer` / `natural` /
+  `positive`, varsayılanlar); 1.5'te generic düzenleme ekranı da bunu kullanacak.
+- Verilog tarzı parametre değerleri (`31'd434`, `32'h000000C2`, `1'b1`, `4`) generic'in entity'deki
+  tipine göre VHDL literaline çevrilir: 4'ün katı genişlikte `x"..."`, değilse tam genişlikte ikili
+  dizgi, `true` / `false`, ondalık tamsayı; genişlik uyuşmazlığı ve aralık dışı değer açık hata verir.
+- `generators.py`: `vhdl_generic_map`, `vhdl_inst_text`, `vhdl_block_text`, `write_vhdl_block`; üreteç
+  bildirimi isteğe bağlı `vhdl_source` / `vhdl_pk` / `vhdl_sources` alır (UART'ınki eklendi). Verilog
+  çıktısı ve dışa aktarım değişmedi (VHDL dışa aktarımı 1.6).
+- Doğrulama: UART üretecinin 5 ayarı (varsayılan, 9600 baud + RS-485 + 1024'lük FIFO, yalnız TX + akış
+  denetimi, yalnız RX, 4 telli RS-485) için üretilen VHDL GHDL'de uyarısız derlenip elabore ediliyor;
+  simülasyonda register'lardan okunan generic değerleri Verilog parametreleriyle aynı.
+
+## (dal feature/vhdl-step-1.3-uart-generics, 0.1.110) — UART VHDL generic'leri ve paketli sarmalayıcı (yol haritası 1.3)
+
+- `ips/uart/vhdl/axiluart_phy.vhd`: `LGFLEN` artık aralıklı tamsayı (`integer range 2 to 10`, 4 - 1024
+  kayıtlık FIFO); diğer sekiz generic'in tipi ve varsayılanı Verilog ile aynıydı, değişmedi.
+- `ips/uart/vhdl/axiluart_phy_pk.vhd` (yeni): HDL Designer için paketli blok; `SLAVE_AXI_REQ` /
+  `SLAVE_AXI_RSP` bit düzeni Verilog `axiluart_phy_pk.v` ile aynı, dokuz generic'in hepsini çekirdeğe
+  aktarır (Verilog'dakinin aksine değerler sabit değil). Yalnızca kablolama, register yok.
+- Kanıt (`ips/uart/vhdl/pk_equiv.py`): çekirdek ile sarmalayıcı aynı girişlerle her clock'ta eşit,
+  k-induction ile 6 / 6 generic setinde kanıtlı (varsayılan + 5 farklı); 3 / 3 hata enjeksiyonu
+  yakalandı; GHDL 6 / 6 seti elabore ediyor ve `LGFLEN` 1 / 11'i reddediyor; Yosys FF sayısı çekirdekle
+  aynı. Test: `tests/test_uart_pk_vhdl.py`.
 ## early-alpha 0.1.118 — axilgen VHDL çıktısı, 1. parti: düz register'lar (3.3)
 
 - `axil_studio/core/axilgen_vhdl.py` (yeni): `gen_vhdl(spec)` aynı register haritasından VHDL-93 sarmalayıcı

@@ -158,3 +158,70 @@ def test_arinc429_generator():
     assert "std_logic_vector(1 downto 0)" in GN.blocks(proj)["A429_B"]["files"]["a429_b_ip.vhd"]
     pl = E.plan(proj, gens, A429)
     assert not pl.errors and not any(it.name == "arinc429_ip.vhd" for it in pl.items)
+
+
+def test_vhdl_manifest_fields_and_block_generation(tmp_path):
+    gdir = tmp_path / "gens" / "vdemo"
+    vhdl_dir = tmp_path / "gens" / "vhdl"
+    gdir.mkdir(parents=True)
+    vhdl_dir.mkdir(parents=True)
+    (vhdl_dir / "vdemo.v").write_text("module vdemo; endmodule\n")
+    (vhdl_dir / "vdemo.vhd").write_text(
+        "library ieee;\nuse ieee.std_logic_1164.all;\n"
+        "entity vdemo is\n"
+        "    generic (\n"
+        "        WIDTH : positive range 1 to 16 := 4;\n"
+        "        MASK  : std_logic_vector(31 downto 0) := x\"000000FF\";\n"
+        "        OPT_A : boolean := true\n"
+        "    );\n"
+        "    port (clk : in std_logic; q : out std_logic_vector(WIDTH-1 downto 0));\n"
+        "end entity vdemo;\n"
+    )
+    (vhdl_dir / "vdemo_pk.vhd").write_text(
+        "library ieee;\nuse ieee.std_logic_1164.all;\n"
+        "entity vdemo_pk is\n"
+        "    generic (\n"
+        "        WIDTH : positive range 1 to 16 := 4;\n"
+        "        MASK  : std_logic_vector(31 downto 0) := x\"000000FF\";\n"
+        "        OPT_A : boolean := true\n"
+        "    );\n"
+        "    port (clk : in std_logic; SLAVE_AXI_REQ : in std_logic_vector(110 downto 0); "
+        "SLAVE_AXI_RSP : out std_logic_vector(40 downto 0));\n"
+        "end entity vdemo_pk;\n"
+    )
+    (gdir / "axil-generator.json").write_text(json.dumps({
+        "format": "axil-generator",
+        "protocol": 1,
+        "id": "vdemo",
+        "module": "vdemo",
+        "source": "../vhdl/vdemo.v",
+        "vhdl_source": "../vhdl/vdemo.vhd",
+        "vhdl_pk": "../vhdl/vdemo_pk.vhd",
+        "command": ["{python}", "gen.py"],
+    }))
+    (gdir / "gen.py").write_text(textwrap.dedent("""\
+        from axil_gen import Field, Result, run
+        FIELDS = [Field("w", "Width", "int", 8, min=1, max=16), Field("opt", "Opt", "bool", False)]
+        def compute(s):
+            return Result(params={"WIDTH": s["w"], "MASK": "32'h0001B200", "OPT_A": f"1'b{int(s['opt'])}"},
+                          summary=f"w={s['w']}")
+        if __name__ == "__main__":
+            raise SystemExit(run("VDemo", FIELDS, compute))
+    """))
+
+    gens, errors = GN.discover([str(tmp_path / "gens")])
+    assert not errors
+    gen = gens["vdemo"]
+    res = GN.run_batch(gen, {"name": "VD1", "ip": "vdemo", "base": 0, "settings": {"w": 12, "opt": False}})
+    pk_vhd = GN.vhdl_block_text(gen, "VD1", res["params"], summary=res["summary"], packed=True)
+    axi_vhd = GN.vhdl_block_text(gen, "VD1", res["params"], summary=res["summary"], packed=False)
+    assert "entity vd1_pk is" in pk_vhd
+    assert "WIDTH => 12" in pk_vhd and 'MASK  => x"0001B200"' in pk_vhd and "OPT_A => false" in pk_vhd
+    assert "entity vd1_axi is" in axi_vhd and "q   : out std_logic_vector(11 downto 0)" in axi_vhd
+
+    out = GN.write_vhdl_block(gen, "VD1", res["params"], str(tmp_path), summary=res["summary"])
+    assert os.path.isfile(out) and open(out, encoding="utf-8").read() == pk_vhd
+
+    gen_no_vhdl = GN.Generator("no_vhdl", "No VHDL", "m", "m.v", ["a"], str(tmp_path))
+    with pytest.raises(GN.GeneratorError):
+        GN.vhdl_generic_map(gen_no_vhdl, {})

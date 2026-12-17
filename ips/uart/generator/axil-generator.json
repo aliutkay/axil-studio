@@ -21,5 +21,17 @@
     "../hdl/uart_phy_adapter.v",
     "../hdl/axiluart_phy.v"
   ],
-  "command": ["{python}", "gen.py"]
+  "command": ["{python}", "gen.py"],
+  "vhdl_source": "../vhdl/axiluart_phy.vhd",
+  "vhdl_pk": "../vhdl/axiluart_phy_pk.vhd",
+  "vhdl_sources": [
+    "../vhdl/skidbuffer.vhd",
+    "../vhdl/ufifo.vhd",
+    "../vhdl/rxuart.vhd",
+    "../vhdl/txuart_v2.vhd",
+    "../vhdl/axiluart_v2.vhd",
+    "../vhdl/uart_phy_adapter.vhd",
+    "../vhdl/axiluart_phy.vhd",
+    "../vhdl/axiluart_phy_pk.vhd"
+  ]
 }

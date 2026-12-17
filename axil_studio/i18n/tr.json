@@ -1918,5 +1918,9 @@
  "{0}: an external register is 32 bits, without alias, access strobes or buffers": "{0}: harici (external) register 32 bittir; alias, erişim darbesi (strobe) ve tampon (buffer) olmaz",
  "{0}.{1}: an external register holds only RW and RO fields without properties": "{0}.{1}: harici (external) register yalnızca özelliksiz RW ve RO alanlar içerir",
  "{0}: a memory window (mementries) is external": "{0}: bellek penceresi (mementries) harici (external) olmalı",
- "{0}: mementries must be a power of two (2 or more) and the offset a multiple of the window size (0x{1:X})": "{0}: mementries 2'nin kuvveti (en az 2) ve offset pencere boyutunun (0x{1:X}) katı olmalı"
+ "{0}: mementries must be a power of two (2 or more) and the offset a multiple of the window size (0x{1:X})": "{0}: mementries 2'nin kuvveti (en az 2) ve offset pencere boyutunun (0x{1:X}) katı olmalı",
+ "{0}: bit field must stay within 32 bits ({1})": "{0}: alan 32 bitin içinde kalmalı ({1})",
+ "bits {0}…{1} do not fit in 32 bits": "{0}…{1} bitleri 32 bite sığmıyor",
+ "{0}: no VHDL entity configured ({1})": "{0}: VHDL entity tanımlı değil ({1})",
+ "{0}: no VHDL entity found in {1}": "{0}: {1} içinde VHDL entity bulunamadı"
 }
