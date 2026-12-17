@@ -103,9 +103,21 @@ against `vhdl/*.vhd`. Both check the same gapless 100-byte loopback scenario acr
 entity, generic and signal names; comments and license headers kept): `skidbuffer.vhd`, `ufifo.vhd`,
 `rxuart.vhd`, `txuart_v2.vhd`, `axiluart_v2.vhd`, `uart_phy_adapter.vhd`, `axiluart_phy.vhd`
 (compile in this order). `vhdl/` holds the same files changed to the project reset style (see
-*Reset*); those are the files AXIL Studio exports. Boolean generics stand for the Verilog `[0:0]` flags, `std_logic_vector`
+*Reset*), plus `axiluart_phy_pk.vhd`; those are the files AXIL Studio exports. Boolean generics stand for the Verilog `[0:0]` flags, `std_logic_vector`
 generics for the vector parameters. Not translated: the ZipCPU `FORMAL` sections and the
-`USE_LITE_UART` variant. The `_pk` wrapper is still written in Verilog by AXIL Studio.
+`USE_LITE_UART` variant. `vhdl/axiluart_phy_pk.vhd` provides the VHDL-93 `_pk` wrapper; AXIL Studio's generator output switches from Verilog to VHDL in step 1.4.
+
+### Generics and packed wrapper (roadmap step 1.3)
+`axiluart_phy` exposes `INITIAL_SETUP` (`std_logic_vector(30 downto 0)`), `LGFLEN`
+(`integer range 2 to 10 := 4`, FIFO depth 4 .. 1024), `HAS_TX` / `HAS_RX` / `HAS_DE` / `HAS_RE` /
+`HAS_FLOW` (`boolean`), and `DEF_CTRL` / `DEF_TIMING` (`std_logic_vector(31 downto 0)`).
+`vhdl/axiluart_phy_pk.vhd` is a pure-wiring VHDL-93 wrapper (no registers or reset logic) with the
+same packed `SLAVE_AXI_REQ` (`110 downto 0`) / `SLAVE_AXI_RSP` (`40 downto 0`) bit layout as
+`hdl/axiluart_phy_pk.v`, forwarding all 9 generics unchanged to `entity work.axiluart_phy`.
+`vhdl/pk_equiv.py` and `tests/test_uart_pk_vhdl.py` verify the wrapper via a SymbiYosys + GHDL
+k-induction miter (`mode prove`, 6 / 6 generic sets proven, 3 / 3 mutations caught), GHDL
+`--std=93 -Wall` elaboration (including range rejection for `LGFLEN` `1` and `11`), and Yosys
+synthesis (`496` FF on PolarFire and Cyclone V, matching `axiluart_phy`).
 
 How the translation is checked (`tests/test_uart_vhdl.py`; needs Yosys with the GHDL plugin):
 - `vhdl/equiv.py` proves every `vhdl/ref/` module equal to its Verilog original, cycle by cycle, with several

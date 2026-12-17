@@ -18,6 +18,18 @@ Geliştirme aşamaları: **early-alpha → alpha → beta → release**. AXIL St
 
 
 
+## early-alpha 0.1.110 — UART VHDL generic'leri ve paketli sarmalayıcı (yol haritası 1.3)
+
+- `ips/uart/vhdl/axiluart_phy.vhd`: `LGFLEN` artık aralıklı tamsayı (`integer range 2 to 10`, 4 - 1024
+  kayıtlık FIFO); diğer sekiz generic'in tipi ve varsayılanı Verilog ile aynıydı, değişmedi.
+- `ips/uart/vhdl/axiluart_phy_pk.vhd` (yeni): HDL Designer için paketli blok; `SLAVE_AXI_REQ` /
+  `SLAVE_AXI_RSP` bit düzeni Verilog `axiluart_phy_pk.v` ile aynı, dokuz generic'in hepsini çekirdeğe
+  aktarır (Verilog'dakinin aksine değerler sabit değil). Yalnızca kablolama, register yok.
+- Kanıt (`ips/uart/vhdl/pk_equiv.py`): çekirdek ile sarmalayıcı aynı girişlerle her clock'ta eşit,
+  k-induction ile 6 / 6 generic setinde kanıtlı (varsayılan + 5 farklı); 3 / 3 hata enjeksiyonu
+  yakalandı; GHDL 6 / 6 seti elabore ediyor ve `LGFLEN` 1 / 11'i reddediyor; Yosys FF sayısı çekirdekle
+  aynı. Test: `tests/test_uart_pk_vhdl.py`.
+
 ## early-alpha 0.1.109 — UART VHDL reset dönüşümü (yol haritası 1.2)
 
 - `ips/uart/vhdl/*.vhd` elle, süreç süreç `docs/RESET_STANDARD.md` biçimine çevrildi: kontrol

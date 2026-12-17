@@ -70,8 +70,9 @@ def test_vhdl_is_equivalent_to_verilog(top, i):
 @pytest.mark.parametrize("folder", ["", "ref"], ids=["reset_refactored", "ref_1to1"])
 def test_sources_are_strict_vhdl93(tmp_path, folder):
     d = os.path.join(VHDL, folder)
-    files = [os.path.join(d, f) for f in ORDER]
-    assert sorted(ORDER) == sorted(f for f in os.listdir(d) if f.endswith(".vhd"))
+    order = ORDER + (["axiluart_phy_pk.vhd"] if folder == "" else [])
+    files = [os.path.join(d, f) for f in order]
+    assert sorted(order) == sorted(f for f in os.listdir(d) if f.endswith(".vhd"))
     r = subprocess.run(["ghdl", "-a", "--std=93", "-Wall", f"--workdir={tmp_path}"] + files,
                        capture_output=True, text=True)
     assert r.returncode == 0 and not r.stderr.strip(), r.stderr
@@ -79,6 +80,10 @@ def test_sources_are_strict_vhdl93(tmp_path, folder):
     r = subprocess.run(["ghdl", "-e", "--std=93", f"--workdir={tmp_path}", "axiluart_phy"],
                        capture_output=True, text=True, cwd=tmp_path)
     assert r.returncode == 0, r.stderr
+    if folder == "":
+        r = subprocess.run(["ghdl", "-e", "--std=93", f"--workdir={tmp_path}", "axiluart_phy_pk"],
+                           capture_output=True, text=True, cwd=tmp_path)
+        assert r.returncode == 0, r.stderr
 
 
 def _bits(x, w):
