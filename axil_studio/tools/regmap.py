@@ -14,9 +14,9 @@ import re
 from PySide6.QtCore import QMimeData, QRectF, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QAction, QBrush, QColor, QDrag, QKeySequence, QPainter, QPen, QShortcut
 from PySide6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFileDialog,
-                               QFormLayout, QHBoxLayout, QHeaderView,
+                               QFormLayout, QFrame, QHBoxLayout, QHeaderView, QLabel,
                                QInputDialog, QLineEdit, QMenu, QMessageBox, QPlainTextEdit, QSplitter,
-                               QTableWidget, QTableWidgetItem, QToolTip, QTreeWidget, QTreeWidgetItem,
+                               QTableWidget, QTableWidgetItem, QToolButton, QToolTip, QTreeWidget, QTreeWidgetItem,
                                QVBoxLayout, QWidget)
 
 from axil_studio.core import axilgen as G
@@ -982,23 +982,60 @@ class RegMapEditorPage(ToolPage):
         th.addLayout(col, 1)
         self.add_field_btn = small_button(tr("Bit field"), lambda: self.add_field(), tr("New bit field (Ctrl+F)"), None, "plus")
         th.addWidget(self.add_field_btn, 0, Qt.AlignmentFlag.AlignTop)
+        self.reload_btn = small_button(tr("Reload"), lambda: self.registers_from_template(select="b:" + (self._sel_block() or "")),
+                                       tr("Read the block's register map file again"))
+        self.reload_btn.hide()
+        th.addWidget(self.reload_btn, 0, Qt.AlignmentFlag.AlignTop)
         self._struct.append(self.add_field_btn)
         fl.addLayout(th)
-        self.block_bar = QWidget()
-        bb = QHBoxLayout(self.block_bar)
-        bb.setContentsMargins(0, 0, 0, 0)
-        bb.setSpacing(4)
-        self.blk_base_btn = small_button(tr("Base offset…"), self.edit_block_base,
-                                         tr("Base offset of the block (Auto: aligned to its size)"))
+        self.block_bar = QWidget()          # the selected block (prototype): base offset, figures, field map
+        bpl = QVBoxLayout(self.block_bar)
+        bpl.setContentsMargins(0, 0, 0, 0)
+        bpl.setSpacing(12)
+        bar = QFrame()
+        bar.setObjectName("BlockBar")
+        bb = QHBoxLayout(bar)
+        bb.setContentsMargins(10, 6, 10, 6)
+        bb.setSpacing(8)
+        bb.addWidget(ui.label(tr("Base offset"), "muted"))
+        self.blk_base_ed = QLineEdit()
+        self.blk_base_ed.setFixedWidth(84)
+        self.blk_base_ed.setProperty("mono", "true")
+        self.blk_base_ed.setToolTip(tr("Base offset of the block (Auto: aligned to its size)"))
+        self.blk_base_ed.editingFinished.connect(lambda: self._sel_block() and self.set_block_base(
+            self._sel_block(), self.blk_base_ed.text()))
+        bb.addWidget(self.blk_base_ed)
+        self.blk_auto_btn = QToolButton()
+        self.blk_auto_btn.setText("Auto")
+        self.blk_auto_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.blk_auto_btn.clicked.connect(lambda: self._sel_block() and self.set_block_base(self._sel_block(), ""))
+        bb.addWidget(self.blk_auto_btn)
+        bb.addSpacing(10)
+        self.blk_state = ui.label("", "muted")
+        bb.addWidget(self.blk_state, 1)
         self.blk_detach_btn = small_button(tr("Detach"), self.toggle_detach,
                                            tr("Edit the block's registers here; the driver of the original IP may then not match"))
-        self.blk_del_btn = small_button(tr("Remove block"), self.remove_block)
-        for b in (self.blk_base_btn, self.blk_detach_btn):
-            bb.addWidget(b)
-        bb.addStretch(1)
-        bb.addWidget(self.blk_del_btn)
+        bb.addWidget(self.blk_detach_btn)
+        self._blk_bar = bar
+        bpl.addWidget(bar)
+        from axil_studio.tools import ip_widgets as PW
+        self._PW = PW
+        trow, self.blk_tiles = PW.tile_row([tr("Base"), tr("Size"), tr("Registers"), tr("Memories"), tr("Port prefix")],
+                                           big=False)
+        bpl.addLayout(trow)
+        self.blk_map = QTableWidget(0, 5)
+        self.blk_map.setHorizontalHeaderLabels([tr("Field"), tr("Offset"), tr("Type"), tr("Top-level port"), ""])
+        self.blk_map.verticalHeader().setVisible(False)
+        self.blk_map.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        self.blk_map.setSelectionMode(QAbstractItemView.SelectionMode.NoSelection)
+        self.blk_map.setShowGrid(False)
+        self.blk_map.verticalHeader().setDefaultSectionSize(30)
+        bh = self.blk_map.horizontalHeader()
+        for c in range(5):
+            bh.setSectionResizeMode(c, QHeaderView.ResizeMode.Stretch if c == 3 else QHeaderView.ResizeMode.ResizeToContents)
+        bpl.addWidget(self.blk_map, 1)
         self.block_bar.hide()
-        fl.addWidget(self.block_bar)
+        fl.addWidget(self.block_bar, 1)
         self.bitmap = BitMap()
         self.bitmap.fieldClicked.connect(self._select_field)
         self.bitmap.fieldActivated.connect(self._activate_field)
@@ -1303,6 +1340,8 @@ class RegMapEditorPage(ToolPage):
         old = {(r.get("name"), f.get("name")): f["mirror"] for r in d.get("registers", []) or []
                for f in r.get("fields", []) or [] if f.get("mirror")}
         old.update(self._mirrors)
+        old.update({(r.name, f.name): f.mirror for r in self.spec.registers for f in r.fields
+                    if getattr(f, "mirror", None)})
         local, per = [], {}
         for r in self.spec.to_dict()["registers"]:
             off = int(str(r["offset"]), 0)
@@ -1499,7 +1538,122 @@ class RegMapEditorPage(ToolPage):
             self.template_changed()
         self.status(tr("{0}.{1}: read-only copy of {2}").format(dst.name, fname, ref))
 
+    def _show_block_panel(self, name):
+        """The prototype's block view in place of the bit map and the field list."""
+        on = name is not None
+        for w_ in [self.bitmap, self.fields] + self.legend:
+            w_.setVisible(not on)
+        self.block_bar.setVisible(on)
+        self.add_field_btn.setVisible(not on)
+        self.reload_btn.setVisible(False)
+        if not on:
+            return
+        t = theme.manager().tokens
+        self._blk_bar.setStyleSheet(f"#BlockBar {{ background: {t['row_alt']}; border: 1px solid {t['border']}; "
+                                    f"border-radius: 6px; }}")
+        b = next((x for x in self._layout if x["name"] == name), None)
+        local = b is None
+        if local:
+            first = min((x["base"] for x in self._layout), default=self.spec.span)
+            regs = [r for r in self.spec.regs if self._block_of(r) is None]
+            b = {"name": tr("local"), "base": 0, "size": first, "detached": True, "src": "", "regs": [r.name for r in regs]}
+        e = {} if local else (self._block_entry(name) or {})
+        imp = not local and not b["detached"]
+        self.reg_title.setText(f"{b['name']}   ·   0x{b['base']:04X}   ·   block")
+        self.reg_sub.setText("  ·  ".join(x for x in (
+            os.path.basename(b["src"]) if not local else tr("Local registers"),
+            b.get("entity") or "", f"0x{b['base']:04X} – 0x{b['base'] + b['size'] - 1:04X}") if x))
+        self.reload_btn.setVisible(imp)
+        self._blk_bar.setVisible(not local)
+        self.blk_base_ed.setText(f"0x{b['base']:04X}")
+        fixed = bool(e.get("base"))
+        self.blk_auto_btn.setStyleSheet(
+            f"QToolButton {{ border: 1px solid {t['border'] if fixed else t['busy_b']}; border-radius: 6px; "
+            f"padding: 2px 8px; font-size: 11px; background: {t['surface'] if fixed else t['busy_bg']}; "
+            f"color: {t['muted'] if fixed else t['busy_t']}; }}")
+        self.blk_state.setText(tr("linked to {0}").format(os.path.basename(b["src"])) if imp
+                               else tr("detached from {0} · editable").format(os.path.basename(b["src"])))
+        self.blk_state.setStyleSheet(self._PW.mono_css(11) + f" color: {t['muted']};")
+        self.blk_detach_btn.setText(tr("Attach") if b["detached"] else tr("Detach"))
+        self.blk_detach_btn.setEnabled(not b.get("template"))
+        vals = (f"0x{b['base']:04X}", f"0x{b['size']:04X}", len(b["regs"]), 0, "—" if local else f"{b['name']}_")
+        for k, v in zip(self.blk_tiles, vals):
+            self.blk_tiles[k].set(v)
+        self.blk_map.setVisible(not local)
+        self.blk_map.setRowCount(0)
+        if local:
+            return
+        inst = self.ip_steps.inst
+        peer = {}
+        for src, dst in (inst.nets if inst is not None else []):
+            for a, c in ((src, dst), (dst, src)):
+                if a[0] and a[0].startswith("regs.") and c[0] and c[0].startswith("core."):
+                    peer.setdefault(a[0][5:], []).append(c[0][5:])
+        mono = theme.mono_font()
+        pre = b["name"].upper() + "_"
+        for r in self.spec.regs:
+            if self._block_of(r) is not b:
+                continue
+            for f in sorted(r.fields, key=lambda x: x.lsb):
+                k = self.blk_map.rowCount()
+                self.blk_map.insertRow(k)
+                rname = r.name[len(pre):] if r.name.startswith(pre) else r.name
+                ref = f"{b['name']}.{rname}.{f.name}"
+                cells = [rname + ("" if f.name == "VAL" else "." + f.name), f"+0x{r.offset - b['base']:02X}", f.kind,
+                         ", ".join(x.replace(".", ".", 1) for p in G.port_names(r, f) for x in peer.get(p, []))
+                         or tr("no matching port")]
+                for c, text in enumerate(cells):
+                    it = QTableWidgetItem(text)
+                    it.setFont(mono)
+                    if c == 2:
+                        it.setForeground(QColor(theme.kind_color(f.kind)))
+                    if c == 3 and text == tr("no matching port"):
+                        it.setForeground(QColor(t["danger"]))
+                    self.blk_map.setItem(k, c, it)
+                done = self._is_mirrored(ref)
+                btn = QToolButton()
+                btn.setText(tr("Mirrored") if done else tr("Mirror"))
+                btn.setEnabled(not done and f.kind in G.KINDS)
+                btn.setCursor(Qt.CursorShape.PointingHandCursor)
+                btn.setStyleSheet(
+                    f"QToolButton {{ border: 1px solid {t['busy_b']}; background: {t['busy_bg']}; color: {t['busy_t']}; "
+                    f"border-radius: 6px; padding: 2px 8px; font-size: 11px; }} QToolButton:disabled {{ "
+                    f"border-color: {t['border']}; background: {t['surface']}; color: {t['faint']}; }}")
+                btn.clicked.connect(lambda _c=False, r=r, f=f, ref=ref: self.mirror_to_unplaced(r, f, ref))
+                cell = QWidget()
+                cl = QHBoxLayout(cell)
+                cl.setContentsMargins(4, 2, 8, 2)
+                cl.addStretch(1)
+                cl.addWidget(btn)
+                self.blk_map.setCellWidget(k, 4, cell)
+
+    def _is_mirrored(self, ref):
+        if any(getattr(f, "mirror", None) == ref for f in self.spec.unplaced):
+            return True
+        return any(self.mirror_of(r, f) == ref for r in self.spec.regs if self._block_of(r) is None for f in r.fields)
+
+    def mirror_to_unplaced(self, r, f, ref=None):
+        """Mirror (prototype): a read-only copy of a block field goes to the unplaced fields; placed in a
+        register of this IP it reads the block's value."""
+        b = self._block_of(r)
+        if b is None:
+            return
+        if ref is None:
+            ref = f"{b['name']}.{r.name[len(b['name']) + 1:]}.{f.name}"
+        if self._is_mirrored(ref):
+            return
+        new = G.FieldSpec((r.name + ("" if f.name == "VAL" else "_" + f.name)).upper(), 0, f.width, "RO", 0,
+                          tr("Copy of {0}").format(ref))
+        new.mirror = ref
+        self.spec.unplaced.append(new)
+        self._refresh_unplaced(select=(len(self.spec.unplaced) - 1,))
+        self._mark()
+        self._show_block_panel(b["name"])
+        self.status(tr("{0}: read-only copy of {1} in the unplaced bit fields").format(new.name, ref))
+
     def mirror_of(self, r, f):
+        if getattr(f, "mirror", None):
+            return f.mirror
         m = self._mirrors.get((r.name, f.name))
         if m:
             return m
@@ -1642,16 +1796,23 @@ class RegMapEditorPage(ToolPage):
                 size = b["size"] if b else min(x["base"] for x in self._layout)
                 tag = f"{size // 1024} KB" if size >= 1024 else f"{size} B"
                 key = "b:" + (b["name"] if b else "")
-                hdr = QTreeWidgetItem([("▣  " if b and not b["detached"] else "▢  ") + (b["name"] if b else tr("local"))
-                                       + f"   0x{(b['base'] if b else 0):0{digits}X}  ·  {tag}"
-                                       + (f"  ·  {state}" if b else "")])
+                hdr = QTreeWidgetItem(["", f"0x{(b['base'] if b else 0):0{digits}X}", "", ""])
                 hdr.setData(0, ROLE, key)
-                f0 = hdr.font(0)
-                f0.setBold(True)
-                hdr.setFont(0, f0)
+                hdr.setFont(1, mono)
                 hdr.setToolTip(0, b["src"] if b else tr("Registers defined in this IP"))
+                band = QColor(theme.manager().tokens["surface2"])
+                for c in range(5):
+                    hdr.setBackground(c, band)
                 self.reg_tree.addTopLevelItem(hdr)
-                hdr.setFirstColumnSpanned(True)
+                lab = QLabel(f"<b>{'▣' if b and not b['detached'] else '▢'} {b['name'] if b else tr('local')}</b>"
+                             f"&nbsp;&nbsp;<span style=\"font-family:'{mono.family()}'; font-size:10px; "
+                             f"color:{theme.manager().tokens['faint']}\">{state} · {tag}</span>")
+                lab.setStyleSheet("background: transparent; padding-left: 4px;")
+                lab.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+                self.reg_tree.setItemWidget(hdr, 0, lab)
+                if b is not None:
+                    ui.tree_row_actions(self.reg_tree, hdr, 4, lambda: self.blk_base_ed.setFocus(), lambda: self.remove_block(),
+                                        edit_tip=tr("Base offset"), delete_tip=tr("Remove block"))
                 if keep == key:
                     target = hdr
             target = self._add_reg_rows(regs, q, mono, accent, digits, b, muted, keep) or target
@@ -1672,7 +1833,7 @@ class RegMapEditorPage(ToolPage):
             if q and not hits and q not in r.name.lower() and q not in r.desc.lower():
                 continue                       # filtered out by the search
             strobe = "/".join(s for s, on in (("wr", r.wr_strobe), ("rd", r.rd_strobe)) if on)
-            label = ("    " if self._layout else "") + r.name + (f"   · {', '.join(hits)}" if hits else "")
+            label = ("     " if self._layout else "") + r.name + (f"   · {', '.join(hits)}" if hits else "")
             it = QTreeWidgetItem([label, f"0x{r.offset:0{digits}X}", r.access, strobe])
             it.setData(0, ROLE, r.name)
             it.setFont(1, mono)
@@ -1680,7 +1841,11 @@ class RegMapEditorPage(ToolPage):
             if hits:
                 it.setForeground(0, accent)
             elif locked:
-                it.setForeground(0, muted)
+                it.setForeground(0, QColor("#3A4250") if not theme.manager().dark else muted)
+            kinds = [f.kind for f in sorted(r.fields, key=lambda x: x.lsb)]
+            if kinds:
+                it.setForeground(2, QColor(theme.kind_color(kinds[0])))
+            it.setFont(2, mono)
             self.reg_tree.addTopLevelItem(it)
             if not locked:
                 ui.tree_row_actions(self.reg_tree, it, 4, self.edit_reg, self.del_reg,
@@ -1848,22 +2013,10 @@ class RegMapEditorPage(ToolPage):
         self.fields.clear()
         blk = self._sel_block() if hasattr(self, "block_bar") else None
         if hasattr(self, "block_bar"):
-            self.block_bar.setVisible(bool(blk))
+            self._show_block_panel(blk)
         if blk is not None:
             self.fields.blockSignals(False)
             self.bitmap.set_register(None)
-            self.add_field_btn.setEnabled(False)
-            b = next((x for x in self._layout if x["name"] == blk), None)
-            if b is None:
-                self.reg_title.setText(tr("local"))
-                self.reg_sub.setText(tr("Registers defined in this IP"))
-                return
-            e = self._block_entry(blk) or {}
-            self.reg_title.setText(f"{blk}   ·   0x{b['base']:04X} – 0x{b['base'] + b['size'] - 1:04X}")
-            self.reg_sub.setText("  ·  ".join(x for x in (
-                tr("detached") if b["detached"] else tr("imported"), os.path.basename(b["src"]), b.get("entity") or "",
-                tr("base fixed") if e.get("base") else tr("base Auto"), tr("{0} registers").format(len(b["regs"]))) if x))
-            self.blk_detach_btn.setText(tr("Attach") if b["detached"] else tr("Detach"))
             return
         if not r:
             self.fields.blockSignals(False)
@@ -1966,7 +2119,7 @@ class RegMapEditorPage(ToolPage):
         m = QMenu(self)
         free = not self.fixed_hdl
         if k and self._layout and self._sel_reg() is not None and self._block_of(self._sel_reg()) is not None:
-            m.addAction(tr("Mirror into a register of this IP…"), self.mirror_field)
+            m.addAction(tr("Mirror"), lambda: self.mirror_to_unplaced(*self._sel_field()))
             m.addSeparator()
         if k:
             m.addAction(tr("Add value meaning"), lambda: self.add_value(k[1]))
@@ -2745,7 +2898,7 @@ class RegMapEditorPage(ToolPage):
             self.ip_steps.set_template(d, base)
             self.dirty = True
             self._show_origin()
-        self.ip_steps.steps.setCurrentRow(0)
+        self.ip_steps.go(0)
 
     def template_changed(self):
         """A step changed the IP definition: rebuild, show the registers again, mark unsaved."""
@@ -2753,7 +2906,8 @@ class RegMapEditorPage(ToolPage):
         if T.is_template(d):
             self.spec = self._elaborated(d, self.ip_steps.preview)
             self._show_spec_widgets()
-        elif self._layout or W._has_mirror(d) or self._mirrors:
+        elif self._layout or W._has_mirror(d) or self._mirrors or any(
+                getattr(f, "mirror", None) for r in self.spec.registers for f in r.fields):
             self._split_registers(d)
             self._mirrors = {}
         else:

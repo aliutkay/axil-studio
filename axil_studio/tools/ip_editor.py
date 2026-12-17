@@ -21,19 +21,21 @@ import re
 from PySide6.QtCore import QPointF, QRectF, QSize, Qt, Signal
 from PySide6.QtGui import QColor, QPainter, QPen
 from PySide6.QtWidgets import (QAbstractItemView, QButtonGroup, QComboBox, QFileDialog, QFormLayout, QFrame, QHBoxLayout,
-                               QHeaderView, QLineEdit, QListWidget, QListWidgetItem, QPlainTextEdit, QRadioButton, QSplitter,
+                               QHeaderView, QLabel, QLineEdit, QListWidget, QSizePolicy, QListWidgetItem, QPlainTextEdit, QRadioButton, QSplitter,
                                QScrollArea, QStackedWidget, QStyledItemDelegate, QTableWidget, QTableWidgetItem, QTabWidget,
                                QToolButton, QVBoxLayout, QWidget)
 
-from axil_studio import theme, ui
+from axil_studio import icons, theme, ui
+from axil_studio.core import axilgen as G
 from axil_studio.core import ipwrap as W
 from axil_studio.core import regtemplate as T
 from axil_studio.core import vhdlparse as VP
 from axil_studio.core.axilgen import SpecError
 from axil_studio.i18n import language, tr
+from axil_studio.tools import ip_widgets as PW
 
 STEP_SOURCE, STEP_IFACE, STEP_REGS, STEP_CHECK = range(4)
-STEP_NAMES = (tr("Source"), tr("Interface"), tr("Registers"), tr("Check and save"))
+STEP_NAMES = (tr("Source"), tr("Interface"), tr("Registers"), tr("Review"))
 CLOCK_NAMES = ("clk", "i_clk", "aclk", "clock", "s_axi_aclk")
 RESET_NAMES = ("rst_n", "i_reset_n", "aresetn", "rstn", "reset_n", "i_rst_n", "s_axi_aresetn")
 
@@ -348,177 +350,6 @@ def step_problems(inst):
     return out
 
 
-# ============================================================================ wrapper diagram
-class WireDiagram(QWidget):
-    """Read-only drawing of the AXI wrapper: AXI on the left, register block, core, pins on the right,
-    one line per connection. A click on a line emits its connection index."""
-
-    wireClicked = Signal(int)
-
-    def __init__(self, parent=None):
-        super().__init__(parent)
-        self.setMinimumHeight(220)
-        self.inst, self.d, self._wires, self._sel = None, {}, [], -1
-
-    def sizeHint(self):
-        return QSize(640, 260)
-
-    def set_data(self, d, inst):
-        self.d, self.inst = d, inst
-        self.update()
-
-    def select(self, k):
-        self._sel = k
-        self.update()
-
-    def _edges(self):
-        """[(connection index, source key, destination key)] of the connections drawn."""
-        out = []
-        for k, c in enumerate(self.d.get("connect", []) or []):
-            tos = [c.get("to")] if isinstance(c.get("to"), str) else (c.get("to") or [])
-            for to in tos:
-                out.append((k, _strip_slice(c.get("from", "")), _strip_slice(to)))
-        return out
-
-    def _layout(self):
-        """({endpoint key: QPointF}, register box, core box, {wire: lane x}).
-
-        Readable without wires over the boxes: register ports that go straight to pins come first and pass
-        above the core; a core port faces the side it connects to (register block / bus on the left, pins on
-        the right); each wire between the boxes has its own vertical lane; a pin sits at the height of the
-        port it connects to."""
-        w, h = self.width(), self.height()
-        inst = self.inst
-        edges = self._edges()
-        peer = {}
-        for _, a, b in edges:
-            peer.setdefault(a, set()).add(b.split(".")[0])
-            peer.setdefault(b, set()).add(a.split(".")[0])
-        regs = [k for k in (inst.ends if inst else {}) if k.startswith("regs.")]
-        regs.sort(key=lambda k: 0 if "pin" in peer.get(k, ()) else 1)
-        n_top = sum(1 for k in regs if "pin" in peer.get(k, ()))
-        core = [f"core.{p.name}" for p in inst.core.ports] if inst is not None and inst.core is not None else []
-        left = [k for k in core if peer.get(k, set()) & {"regs", "bus"}]
-        right = [k for k in core if k not in left]
-        top, bot = 34, h - 54
-        step = (bot - top - 22) / (len(regs) + 1) if regs else 20
-        rbox = QRectF(w * 0.13, top, w * 0.25, bot - top)
-        pos = {}
-        for k, key in enumerate(regs):
-            pos[key] = QPointF(rbox.right(), top + 22 + (k + 1) * step)
-        cbox = None
-        if core:
-            ctop = top + 22 + (n_top + 0.5) * step if n_top else top + 10
-            cbox = QRectF(w * 0.55, ctop, w * 0.2, bot - ctop)
-            for keys, x in ((left, cbox.left()), (right, cbox.right())):
-                for k, key in enumerate(keys):
-                    pos[key] = QPointF(x, cbox.top() + 22 + (k + 1) * (cbox.height() - 22) / (len(keys) + 1))
-        pos["bus.aclk"] = QPointF(rbox.left() - 24, bot + 12)
-        pos["bus.aresetn"] = QPointF(rbox.left() - 24, bot + 26)
-        pos["bus.areset"] = QPointF(rbox.left() - 24, bot + 40)
-        used = []
-        for pd in self.d.get("pins", []) or []:
-            key = f"pin.{pd.get('name')}"
-            ys = [pos[o].y() for _, a, b in edges for o in ((b,) if a == key else (a,) if b == key else ())
-                  if o in pos]
-            y = ys[0] if ys else top + 22
-            while any(abs(y - u) < 14 for u in used):
-                y += 14
-            used.append(y)
-            pos[key] = QPointF(w - 70, y)
-        gap_l, gap_r = rbox.right() + 10, (cbox.left() if cbox else w - 80) - 10
-        inner = [e for e in edges if (e[1].split(".")[0] in ("regs", "bus") and e[2].startswith("core."))
-                 or (e[1].startswith("core.") and e[2].startswith("regs."))]
-        lanes = {e: gap_l + (n + 1) * (gap_r - gap_l) / (len(inner) + 1) for n, e in enumerate(inner)}
-        return pos, rbox, cbox, lanes
-
-    def paintEvent(self, _ev):
-        t = theme.manager().tokens
-        p = QPainter(self)
-        p.setRenderHint(QPainter.RenderHint.Antialiasing)
-        p.fillRect(self.rect(), QColor(t["diagram_bg"]))
-        if self.inst is None or self.inst.spec is None:
-            p.setPen(QColor(t["muted"]))
-            p.drawText(self.rect(), Qt.AlignmentFlag.AlignCenter, tr("The diagram appears once the IP builds."))
-            return
-        pos, rbox, cbox, lanes = self._layout()
-        small = theme.mono_font(-1)
-        p.setFont(small)
-        p.setPen(QPen(QColor(t["border"]), 1, Qt.PenStyle.DashLine))
-        p.drawRoundedRect(QRectF(4, 4, self.width() - 8, self.height() - 8), 6, 6)
-        p.setPen(QColor(t["muted"]))
-        p.drawText(QPointF(12, 20), tr("{0} (AXI wrapper)").format(self.inst.name))
-        for box, kind, title in ((rbox, "master", f"{self.inst.name}_regs"),
-                                 (cbox, "bridge", self.inst.core.name if self.inst.core is not None else "")):
-            if box is None:
-                continue
-            fill, border, tcol = theme.block_colors(kind, t)
-            p.setPen(QPen(QColor(border), 1.2))
-            p.setBrush(QColor(fill))
-            p.drawRoundedRect(box, 5, 5)
-            p.setPen(QColor(tcol))
-            p.drawText(QRectF(box.left(), box.top() + 4, box.width(), 16), Qt.AlignmentFlag.AlignHCenter, title)
-        p.setPen(QPen(QColor(t["text"]), 2))
-        p.drawLine(QPointF(rbox.left() - 34, rbox.center().y()), QPointF(rbox.left(), rbox.center().y()))
-        p.setPen(QColor(t["text"]))
-        p.drawText(QPointF(8, rbox.center().y() - 6), "AXI4-Lite")
-        # port labels
-        p.setPen(QColor(t["muted"]))
-        for key, pt in pos.items():
-            name = key.split(".", 1)[1]
-            if key.startswith("regs."):
-                p.drawText(QRectF(rbox.left() + 4, pt.y() - 7, rbox.width() - 8, 14),
-                           Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter, name)
-            elif key.startswith("pin."):
-                p.drawText(QPointF(pt.x() + 6, pt.y() + 4), name)
-            elif key.startswith("core.") and cbox is not None:
-                align = Qt.AlignmentFlag.AlignLeft if pt.x() <= cbox.left() + 1 else Qt.AlignmentFlag.AlignRight
-                p.drawText(QRectF(cbox.left() + 4, pt.y() - 7, cbox.width() - 8, 14),
-                           align | Qt.AlignmentFlag.AlignVCenter, name)
-        # wires
-        self._wires = []
-        for e in self._edges():
-            k, sa, sb = e
-            a, b = pos.get(sa), pos.get(sb)
-            if a is None or b is None:
-                continue
-            x = lanes[e] if e in lanes else max(a.x(), b.x()) - 30
-            pts = [a, QPointF(x, a.y()), QPointF(x, b.y()), b]
-            self._wires.append((k, pts))
-            col = t["accent"] if k == self._sel else t["faint"] if sa.startswith("bus.") \
-                else t["acc_RO"] if sa.startswith("core.") else t["acc_RW"]
-            p.setPen(QPen(QColor(col), 2.4 if k == self._sel else 1.3))
-            for i in range(3):
-                p.drawLine(pts[i], pts[i + 1])
-        p.setPen(QColor(t["muted"]))
-        for key in ("bus.aclk", "bus.aresetn", "bus.areset"):
-            if key == "bus.areset" and not any(sa == key for _, sa, _ in self._edges()):
-                continue
-            pt = pos[key]
-            p.drawText(QRectF(4, pt.y() - 7, pt.x() - 8, 14),
-                       Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter, key.split(".")[1])
-        p.end()
-
-    def mousePressEvent(self, ev):
-        pt = ev.position()
-        best, best_d = -1, 6.0
-        for k, pts in self._wires:
-            for i in range(3):
-                d = _seg_dist(pt, pts[i], pts[i + 1])
-                if d < best_d:
-                    best, best_d = k, d
-        if best >= 0:
-            self.select(best)
-            self.wireClicked.emit(best)
-
-
-def _seg_dist(p, a, b):
-    dx, dy = b.x() - a.x(), b.y() - a.y()
-    L = dx * dx + dy * dy
-    u = 0 if L == 0 else max(0.0, min(1.0, ((p.x() - a.x()) * dx + (p.y() - a.y()) * dy) / L))
-    return math.hypot(a.x() + u * dx - p.x(), a.y() + u * dy - p.y())
-
-
 # ============================================================================ steps
 class _Step(QWidget):
     changed = Signal()
@@ -703,114 +534,167 @@ GENERATE_TEXT = {"wrapper": (tr("Wrapper + registers"), "<ip>.vhd  <ip>_regs.vhd
                  "regs": (tr("Register block + top skeleton"), "<ip>_regs.vhd  <top>.vhd")}
 
 
+def entity_text(path, name):
+    """(declaration text, line) of entity `name` in VHDL file `path` ("" when not found)."""
+    try:
+        with open(path, encoding="utf-8", errors="replace") as fh:
+            text = fh.read()
+    except OSError:
+        return "", 0
+    m = re.search(rf"\bentity\s+{re.escape(name)}\s+is\b", text, re.I)
+    if not m:
+        return "", 0
+    try:
+        end = VP._find_entity_end(text, m.end())
+    except VP.VhdlParseError:
+        end = len(text)
+    return text[m.start():end].strip(), text.count("\n", 0, m.start()) + 1
+
+
+class _FileRow(QWidget):
+    """One source file: index, path, its use and 'parsed'."""
+
+    def __init__(self, idx, path, note, ok, on_remove):
+        super().__init__()
+        self.setObjectName("FileRow")
+        lay = QHBoxLayout(self)
+        lay.setContentsMargins(10, 6, 6, 6)
+        lay.setSpacing(10)
+        lay.addWidget(PW.mono_label(str(idx), True, 11))
+        lay.addWidget(PW.mono_label(path, False, 12), 1)
+        lay.addWidget(PW.mono_label(note, True, 11))
+        st = PW.mono_label(tr("parsed") if ok else tr("not parsed"), False, 11)
+        t = theme.manager().tokens
+        st.setStyleSheet(f"color: {t['success'] if ok else t['danger']};")
+        lay.addWidget(st)
+        rm = QToolButton()
+        rm.setText("×")
+        rm.setAutoRaise(True)
+        rm.setCursor(Qt.CursorShape.PointingHandCursor)
+        rm.setStyleSheet(f"QToolButton {{ border: none; background: transparent; color: {theme.manager().tokens['muted']}; "
+                         f"font-size: 14px; padding: 0 4px; }}")
+        rm.setToolTip(tr("Remove"))
+        rm.clicked.connect(on_remove)
+        lay.addWidget(rm)
+        self.setStyleSheet(f"#FileRow {{ background: {t['surface2']}; border: 1px solid {t['border']}; "
+                           f"border-radius: 6px; }}")
+
+
 class SourceStep(_Step):
-    """Step 1: the core's VHDL file. Empty, it only offers to choose (or drop) the file; the entity is
-    read from the file, never typed."""
+    """Step 1: the core's VHDL files and the IP itself (prototype: IP, Generate and Files on the left,
+    the entity declaration on the right)."""
 
     def __init__(self, editor):
         super().__init__(editor)
         self.setAcceptDrops(True)
-        # ---- IP card (moved here from the register page) and the Generate card, in both states
-        top = QHBoxLayout()
-        top.setSpacing(14)
-        self.ip_slot = QVBoxLayout()
-        self.ip_slot.setContentsMargins(0, 0, 0, 0)
-        top.addLayout(self.ip_slot, 1)
-        gen = ui.Card(margins=16, spacing=8)
-        gen.lay.addWidget(ui.label(tr("GENERATE"), "section"))
-        self.mode_group = QButtonGroup(self)
-        self.mode_btns = {}
-        for k, (text, files) in GENERATE_TEXT.items():
-            rb = QRadioButton(text)
-            rb.setToolTip(files)
-            self.mode_group.addButton(rb)
-            self.mode_btns[k] = rb
-            row = QHBoxLayout()
-            row.addWidget(rb)
-            row.addStretch(1)
-            row.addWidget(ui.label(files, "muted"))
-            gen.lay.addLayout(row)
-        tform = QFormLayout()
-        self.top_ed = QLineEdit()
-        self.top_ed.setPlaceholderText("ip0_top")
-        self.top_ed.setToolTip(tr("Entity of the top skeleton (written once, then yours)"))
-        tform.addRow(tr("Top entity"), self.top_ed)
-        gen.lay.addLayout(tform)
-        top.addWidget(gen, 1)
-        self.lay.addLayout(top)
-        self.mode_group.buttonClicked.connect(self._mode_clicked)
-        self.top_ed.editingFinished.connect(self._top_edited)
-        # ---- empty state
+        self.lay.setContentsMargins(18, 16, 18, 16)
+        self.lay.setSpacing(14)
+        self.lay.addWidget(PW.heading(tr("Source")))
+        # ---- empty state: the drop zone
         self.empty = QFrame()
         self.empty.setObjectName("DropZone")
-        self.empty.setMaximumWidth(720)
-        self.empty.setMinimumSize(620, 230)
+        self.empty.setMinimumHeight(230)
         el = QVBoxLayout(self.empty)
-        el.setContentsMargins(32, 28, 32, 28)
-        el.setSpacing(10)
-        el.addStretch(1)
-        title = ui.label(tr("Start from the core's VHDL file"), "cardTitle")
+        el.setContentsMargins(24, 48, 24, 48)
+        el.setSpacing(14)
+        icon = QLabel()
+        icon.setPixmap(icons.pixmap("file", 34, theme.manager().tokens["muted"]))
+        icon.setAlignment(Qt.AlignmentFlag.AlignHCenter)
+        el.addWidget(icon)
+        title = QLabel(tr("Drop VHDL files here"))
+        title.setStyleSheet("font-size: 15px; font-weight: 600;")
         title.setAlignment(Qt.AlignmentFlag.AlignHCenter)
-        sub = ui.label(tr("Its entity, generics and ports are read from the file. AXIL Studio then generates the "
-                          "register block and the AXI wrapper around it."), "muted", wrap=True)
-        sub.setAlignment(Qt.AlignmentFlag.AlignHCenter)
         el.addWidget(title)
-        el.addWidget(sub)
         brow = QHBoxLayout()
         brow.addStretch(1)
-        brow.addWidget(ui.button(tr("Choose VHDL file…"), "folder", "primary", self.add_source))
-        brow.addWidget(ui.button(tr("No core: register map only"), None, "ghost", self.no_core,
+        brow.addWidget(ui.button(tr("Browse…"), None, "primary", self.add_source))
+        brow.addWidget(ui.button(tr("Register map only"), None, None, self.no_core,
                                  tr("Edit a register map without a core (the editor as before)")))
         brow.addStretch(1)
         el.addLayout(brow)
-        hint = ui.label(tr("or drop a .vhd file here"), "muted")
+        hint = PW.mono_label(".vhd  .vhdl", True, 11)
         hint.setAlignment(Qt.AlignmentFlag.AlignHCenter)
         el.addWidget(hint)
-        el.addStretch(1)
         self.empty_box = QWidget()
         eb = QVBoxLayout(self.empty_box)
+        eb.setContentsMargins(0, 0, 0, 0)
+        eb.addWidget(self.empty)
         eb.addStretch(1)
-        eb.addWidget(self.empty, 0, Qt.AlignmentFlag.AlignHCenter)
-        eb.addStretch(2)
         self.lay.addWidget(self.empty_box, 1)
-        # ---- loaded state
+        # ---- IP definition: two columns
         self.loaded = QWidget()
-        ll = QVBoxLayout(self.loaded)
-        ll.setContentsMargins(0, 0, 0, 0)
-        ll.setSpacing(10)
-        ll.addWidget(ui.section(tr("Source files"), tr("Every VHDL file the core needs, in compile order. The "
-                                                         "first file holds the core entity.")))
-        srow = QHBoxLayout()
-        self.src_list = QListWidget()
-        self.src_list.setMaximumHeight(96)
-        srow.addWidget(self.src_list, 1)
-        col = QVBoxLayout()
-        col.addWidget(ui.button(tr("Add file…"), "plus", "ghost", self.add_source, tr("Add a VHDL source of the core")))
-        col.addWidget(ui.button(tr("Remove"), None, "ghost", self.remove_source))
-        col.addStretch(1)
-        srow.addLayout(col)
-        ll.addLayout(srow)
-        form = QFormLayout()
+        cols = QHBoxLayout(self.loaded)
+        cols.setContentsMargins(0, 0, 0, 0)
+        cols.setSpacing(14)
+        left = QVBoxLayout()
+        left.setSpacing(14)
+        self.ip_slot = QVBoxLayout()
+        self.ip_slot.setContentsMargins(0, 0, 0, 0)
+        left.addLayout(self.ip_slot)
+        gen = PW.Box(16, 6)
+        gen.lay.addWidget(PW.caption(tr("Generate")))
+        gen.lay.addSpacing(4)
+        self.mode_btns = {}
+        for k, (text, files) in GENERATE_TEXT.items():
+            rb = PW.ChoiceRow(text, files)
+            rb.clicked.connect(lambda _c=False, k=k: self._mode_clicked(k))
+            self.mode_btns[k] = rb
+            gen.lay.addWidget(rb)
+        left.addWidget(gen)
+        self.files_box = PW.Box(16, 12)
+        self.files_box.lay.addWidget(PW.caption(tr("Files")))
+        self.file_rows = QVBoxLayout()
+        self.file_rows.setSpacing(6)
+        self.files_box.lay.addLayout(self.file_rows)
+        add = ui.button(tr("Add file…"), None, None, self.add_source, tr("Add a VHDL source of the core"))
+        arow = QHBoxLayout()
+        arow.addWidget(add)
+        arow.addStretch(1)
+        self.files_box.lay.addLayout(arow)
+        self.files_box.lay.addSpacing(6)
+        self.files_box.lay.addWidget(PW.caption(tr("Top entity")))
         self.entity_cb = QComboBox()
-        self.entity_cb.setMinimumWidth(260)
+        self.entity_cb.setFont(theme.mono_font())
+        self.entity_cb.setStyleSheet(PW.mono_css(12))
         self.entity_cb.setToolTip(tr("The entities found in the files; the core is the one chosen here"))
-        form.addRow(tr("Core entity"), self.entity_cb)
-        ll.addLayout(form)
-        self.card = ui.Card(margins=14)
-        self.summary = ui.label("", "cardTitle")
-        self.detail = ui.label("", "muted", wrap=True)
-        self.card.lay.addWidget(self.summary)
-        self.card.lay.addWidget(self.detail)
-        ll.addWidget(self.card)
+        self.files_box.lay.addWidget(self.entity_cb)
+        trow, self.tiles = PW.tile_row([tr("Generics"), tr("Ports"), tr("Inputs"), tr("Outputs")])
+        self.files_box.lay.addLayout(trow)
+        self.err_lbl = ui.label("", "muted", wrap=True)
+        self.files_box.lay.addWidget(self.err_lbl)
         nrow = QHBoxLayout()
         nrow.addStretch(1)
-        self.next_btn = ui.button(tr("Next: interface"), "arrow", None, lambda *_: self.ed.go(STEP_IFACE))
+        self.next_btn = ui.button(tr("Next"), None, "primary", lambda *_: self.ed.go(STEP_IFACE))
         nrow.addWidget(self.next_btn)
-        ll.addLayout(nrow)
-        ll.addStretch(1)
+        self.files_box.lay.addLayout(nrow)
+        left.addWidget(self.files_box)
+        left.addStretch(1)
+        lw = QWidget()
+        lw.setLayout(left)
+        lw.setMinimumWidth(340)
+        cols.addWidget(lw, 1)
+        self.decl_box = PW.Box(0, 0)
+        band = QWidget()
+        band.setObjectName("DeclBand")
+        bl = QHBoxLayout(band)
+        bl.setContentsMargins(14, 9, 14, 9)
+        bl.addWidget(PW.caption(tr("Entity declaration")))
+        bl.addStretch(1)
+        self.decl_where = PW.mono_label("", True, 11)
+        bl.addWidget(self.decl_where)
+        self.decl_box.lay.addWidget(band)
+        self.decl = QPlainTextEdit()
+        self.decl.setReadOnly(True)
+        self.decl.setFrameShape(QFrame.Shape.NoFrame)
+        self.decl.setFont(theme.mono_font())
+        self.decl.setProperty("mono", "true")
+        self.decl.setLineWrapMode(QPlainTextEdit.LineWrapMode.NoWrap)
+        self.decl_box.lay.addWidget(self.decl, 1)
+        self._band = band
+        cols.addWidget(self.decl_box, 1)
+        self.right_fill = QWidget()
+        cols.addWidget(self.right_fill, 1)
         self.lay.addWidget(self.loaded, 1)
-        self.filler = QWidget()          # no core of its own (blocks only): keep the cards at the top
-        self.lay.addWidget(self.filler, 1)
         self.entity_cb.activated.connect(self._entity_chosen)
 
     def _core(self):
@@ -832,57 +716,62 @@ class SourceStep(_Step):
         has = bool(core.get("sources"))
         t = theme.manager().tokens
         mode = self.d.get("generate", "wrapper") or "wrapper"
-        self._filling = True
         for k, rb in self.mode_btns.items():
             rb.setChecked(k == mode)
-        self.top_ed.setText(str(self.d.get("top", "")))
-        self.top_ed.setPlaceholderText(f"{self.ed.inst_name}_top")
-        self.top_ed.setEnabled(mode == "regs")
-        self._filling = False
-        self.empty.setStyleSheet(f"#DropZone {{ border: 1.5px dashed {t['border']}; border-radius: 10px; }}")
-        self.empty_box.setVisible(not has and "core" in self.d)
-        self.loaded.setVisible(has)
-        self.filler.setVisible(not has and "core" not in self.d)
+        self.empty.setStyleSheet(f"#DropZone {{ border: 1.5px dashed {t['border']}; border-radius: 10px; "
+                                 f"background: {t['row_alt']}; }}")
+        self._band.setStyleSheet(f"#DeclBand {{ background: {t['surface2']}; border-bottom: 1px solid {t['border']}; "
+                                 f"border-top-left-radius: 8px; border-top-right-radius: 8px; }}")
+        blocks_only = "core" not in self.d
+        self.empty_box.setVisible(not has and not blocks_only)
+        self.loaded.setVisible(has or blocks_only)
+        self.files_box.setVisible(has)
+        self.decl_box.setVisible(has)
+        self.right_fill.setVisible(not has)
         if not has:
             return
-        self.src_list.clear()
-        for s in core.get("sources", []):
-            self.src_list.addItem(s)
+        while self.file_rows.count():
+            w_ = self.file_rows.takeAt(0).widget()
+            if w_ is not None:
+                w_.setParent(None)
+                w_.deleteLater()
         ents, err = self.entities()
+        bad = err.split(":", 1)[0] if err else None
+        name = core.get("entity", "")
+        efile = next((f for e, f in ents if e.name.lower() == name.lower()), None)
+        for k, s in enumerate(core.get("sources", [])):
+            note = tr("core") if s == efile else ""
+            self.file_rows.addWidget(_FileRow(k + 1, s, note, s != bad, lambda _c=False, k=k: self.remove_source(k)))
         self.entity_cb.clear()
         for e, f in ents:
-            self.entity_cb.addItem(f"{e.name}   ({f})", e.name)
-        name = core.get("entity", "")
+            self.entity_cb.addItem(e.name, e.name)
         idx = next((k for k, (e, _) in enumerate(ents) if e.name.lower() == name.lower()), -1)
         self.entity_cb.setCurrentIndex(idx)
+        self.err_lbl.setVisible(bool(err) or idx < 0)
         if idx < 0:
-            self.summary.setText(tr("Choose the core entity") if ents else tr("No entity found"))
-            self.detail.setText(err or (tr("Entity '{0}' is not in these files").format(name) if name else ""))
+            self.err_lbl.setText(err or (tr("Entity '{0}' is not in these files").format(name) if name
+                                         else tr("Choose the core entity") if ents else tr("No entity found")))
+            for tile in self.tiles.values():
+                tile.set("—")
+            self.decl.setPlainText("")
+            self.decl_where.setText("")
             return
-        e = ents[idx][0]
+        self.err_lbl.setText(err)
+        e, f = ents[idx]
         ins = sum(1 for p in e.ports if p.direction == "in")
-        self.summary.setText(e.name)
-        self.detail.setText(tr("{0} generics · {1} ports ({2} in, {3} out) · read from {4}").format(
-            len(e.generics), len(e.ports), ins, len(e.ports) - ins, ents[idx][1]))
+        for key, v in zip(self.tiles, (len(e.generics), len(e.ports), ins, len(e.ports) - ins)):
+            self.tiles[key].set(v)
+        text, line = entity_text(os.path.join(self.ed.base_dir, f), e.name)
+        self.decl.setPlainText(text)
+        self.decl_where.setText(f"{os.path.basename(f)}:{line}" if line else os.path.basename(f))
 
-    def _mode_clicked(self, btn):
-        if self._filling:
-            return
-        mode = next(k for k, b in self.mode_btns.items() if b is btn)
+    def _mode_clicked(self, mode):
         if mode == "wrapper":
             self.d.pop("generate", None)
         else:
             self.d["generate"] = mode
-        self.changed.emit()
-
-    def _top_edited(self):
-        if self._filling:
-            return
-        name = self.top_ed.text().strip()
-        if name:
-            self.d["top"] = name
-        else:
-            self.d.pop("top", None)
+        for k, rb in self.mode_btns.items():
+            rb.setChecked(k == mode)
         self.changed.emit()
 
     def _entity_chosen(self, k):
@@ -914,8 +803,7 @@ class SourceStep(_Step):
                 core["entity"] = ents[0][0].name
         self.ed.core_chosen()
 
-    def remove_source(self):
-        r = self.src_list.currentRow()
+    def remove_source(self, r):
         srcs = self._core().get("sources", [])
         if 0 <= r < len(srcs):
             srcs.pop(r)
@@ -978,70 +866,426 @@ def _fit(table, rows_max=14):
                                      else Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
 
 
-GENERIC_USES = (("default", tr("Entity default")), ("param", tr("IP parameter")), ("value", tr("Fixed / expression")))
-ROLE_TIP = {ROLE_CLOCK: "bus aclk", ROLE_RESET_N: "bus aresetn", ROLE_RESET: "not bus aresetn"}
+GENERIC_USES = (("default", tr("Default")), ("param", tr("IP parameter")), ("value", tr("Fixed")))
+ROLE_TIP = {ROLE_CLOCK: "S_AXI_ACLK", ROLE_RESET_N: "S_AXI_ARESETN", ROLE_RESET: "not S_AXI_ARESETN"}
+# prototype role names and colours
+ROLE_LABEL = {ROLE_CLOCK: tr("AXI clock"), ROLE_RESET_N: tr("AXI reset, active low"),
+              ROLE_RESET: tr("AXI reset, active high"), ROLE_REG: tr("Field"), "mem": tr("Memory"),
+              ROLE_PIN: tr("Pin"), ROLE_CONST: tr("Constant"), ROLE_UNUSED: tr("Open"), ROLE_NONE: tr("Unassigned"),
+              ROLE_CUSTOM: tr("Custom")}
+ROLE_KIND = {ROLE_CLOCK: "axi", ROLE_RESET_N: "axi", ROLE_RESET: "axi", ROLE_REG: "reg", ROLE_PIN: "pin",
+             ROLE_CONST: "dim", ROLE_UNUSED: "dim", ROLE_NONE: "none", ROLE_CUSTOM: "dim"}
+PW.LEGEND[:] = [(tr("AXI clock / reset"), "axi"), (tr("Field"), "reg"), (tr("Memory"), "mem"), (tr("Pin"), "pin"),
+                (tr("Constant / open"), "dim"), (tr("Unassigned"), "none")]
+
+
+def field_names(spec, layout=()):
+    """{register block port: "REG.FIELD"} of a register map (".VAL" left out); a register of an imported
+    block is named "block.REG"."""
+    out = {}
+    for r in (spec.registers if spec is not None else []):
+        name = r.name
+        b = next((x for x in layout if x["base"] <= r.offset < x["base"] + x["size"]), None)
+        if b is not None and name.upper().startswith(b["name"].upper() + "_"):
+            name = f"{b['name']}.{name[len(b['name']) + 1:]}"
+        for f in r.fields:
+            if f.kind in G.KINDS:
+                for pn in G.port_names(r, f):
+                    out[pn] = name + ("" if f.name == "VAL" else "." + f.name)
+    return out
+
+
+def peer_role(others, todo):
+    """(role, [targets]) of a block core port from the endpoints it is wired to."""
+    if not others:
+        return (ROLE_NONE if todo else ROLE_UNUSED), []
+    o = others[0]
+    if len(others) == 1 and o in BUS_OF_ROLE.values():
+        return {v: k for k, v in BUS_OF_ROLE.items()}[o], others
+    kinds = {x.split(".", 1)[0] for x in others}
+    if kinds == {"regs"}:
+        return ROLE_REG, [x[5:] for x in others]
+    if kinds == {"pin"}:
+        return ROLE_PIN, [x[4:] for x in others]
+    if kinds == {"const"}:
+        return ROLE_CONST, [x[6:] for x in others]
+    return ROLE_CUSTOM, others
+
+
+class _GroupCard(QFrame):
+    """A port group under the schematic: a coloured top rule, a title with a count, the port names."""
+
+    def __init__(self, title, subs, kind):
+        super().__init__()
+        self.setObjectName("GroupCard")
+        self.kind = kind
+        self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        self.setMinimumWidth(60)
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(10, 8, 10, 8)
+        lay.setSpacing(6)
+        head = QHBoxLayout()
+        self.title = PW.caption(title)
+        self.title.setProperty("role", None)
+        self.count = PW.mono_label("0", True, 11)
+        head.addWidget(self.title)
+        head.addStretch(1)
+        head.addWidget(self.count)
+        lay.addLayout(head)
+        row = QHBoxLayout()
+        row.setSpacing(10)
+        self.subs = []
+        for name, skind in subs:
+            col = QVBoxLayout()
+            col.setSpacing(1)
+            hd = None
+            if name:
+                hd = QWidget()
+                hl = QHBoxLayout(hd)
+                hl.setContentsMargins(0, 0, 0, 3)
+                n1, n2 = QLabel(name), PW.mono_label("0", False, 11)
+                for x in (n1, n2):
+                    x.setStyleSheet(f"font-size: 11px; font-weight: 600; color: {PW.role_colors(skind)[0]};")
+                hl.addWidget(n1)
+                hl.addStretch(1)
+                hl.addWidget(n2)
+                hd.setStyleSheet(f"border-bottom: 2px solid {PW.role_colors(skind)[0]};")
+                col.addWidget(hd)
+                hd.n = n2
+            items = QLabel()
+            items.setFont(PW._mono(11))
+            items.setTextInteractionFlags(Qt.TextInteractionFlag.NoTextInteraction)
+            items.setAlignment(Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignLeft)
+            col.addWidget(items)
+            col.addStretch(1)
+            row.addLayout(col, 1)
+            self.subs.append((hd, items))
+        lay.addLayout(row, 1)
+
+    def set(self, lists):
+        t = theme.manager().tokens
+        n = sum(len(x) for x in lists)
+        self.count.setText(str(n))
+        for (hd, items), names in zip(self.subs, lists):
+            if hd is not None:
+                hd.n.setText(str(len(names)))
+            items.setText("\n".join(names) if names else "—")
+            items.setStyleSheet(f"color: {t['text'] if names else t['faint']}; line-height: 140%;")
+        warn = self.kind == "none" and n
+        top = "#003087" if self.kind == "navy" else PW.role_colors(self.kind)[0]
+        if self.kind == "navy" and theme.manager().dark:
+            top = t["accent"]
+        self.setStyleSheet(f"#GroupCard {{ background: {PW.role_colors('none')[1] if warn else t['surface']}; "
+                           f"border: 1px solid {PW.role_colors('none')[2] if warn else t['border']}; "
+                           f"border-top: 3px solid {top}; border-radius: 6px; }}")
+
+
+class Inspector(QFrame):
+    """The prototype's port inspector: the selected port, its role as a list of choices, the role's
+    settings, and Advanced / Next unassigned."""
+
+    def __init__(self, step):
+        super().__init__()
+        self.step = step
+        self.setObjectName("Inspector")
+        self.setFixedWidth(320)
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(0)
+        band = QWidget()
+        band.setObjectName("InspBand")
+        bl = QVBoxLayout(band)
+        bl.setContentsMargins(14, 12, 14, 12)
+        bl.setSpacing(4)
+        hr = QHBoxLayout()
+        hr.setSpacing(8)
+        self.name = PW.mono_label("", False, 15, 600)
+        self.dir = PW.mono_label("", True, 10)
+        hr.addWidget(self.name)
+        hr.addWidget(self.dir)
+        hr.addStretch(1)
+        bl.addLayout(hr)
+        self.decl = PW.mono_label("", True, 11)
+        self.decl.setWordWrap(True)
+        bl.addWidget(self.decl)
+        lay.addWidget(band)
+        self._band = band
+        body = QWidget()
+        self.body = QVBoxLayout(body)
+        self.body.setContentsMargins(14, 4, 14, 12)
+        self.body.setSpacing(4)
+        lay.addWidget(body)
+        self.opts = {}
+        self.sections = []
+        for title, keys in ((tr("AXI clock & reset"), (ROLE_CLOCK, ROLE_RESET_N, ROLE_RESET)),
+                            (tr("Register map"), (ROLE_REG, "mem")),
+                            (tr("External"), (ROLE_PIN, ROLE_CONST, ROLE_UNUSED))):
+            cap = PW.caption(title)
+            cap.setContentsMargins(0, 9, 0, 3)
+            self.body.addWidget(cap)
+            for k in keys:
+                rb = PW.ChoiceRow(ROLE_LABEL[k], "", small=True)
+                rb.clicked.connect(lambda _c=False, k=k: self._pick(k))
+                self.body.addWidget(rb)
+                self.opts[k] = rb
+            self.sections.append((cap, keys))
+        self.opts["mem"].setEnabled(False)
+        self.opts["mem"].setToolTip(tr("Memory: not in this version"))
+        # role settings
+        self.extra = QWidget()
+        xl = QVBoxLayout(self.extra)
+        xl.setContentsMargins(0, 10, 0, 0)
+        xl.setSpacing(8)
+        self.extra_cap = PW.caption(tr("Field"))
+        xl.addWidget(self.extra_cap)
+        form = QFormLayout()
+        form.setHorizontalSpacing(8)
+        form.setVerticalSpacing(5)
+        self.target_cb = QComboBox()
+        self.target_cb.setFont(theme.mono_font())
+        self.target_cb.setStyleSheet(PW.mono_css(12))
+        self.target_ed = QLineEdit()
+        self.target_ed.setFont(theme.mono_font())
+        self.target_ed.setProperty("mono", "true")
+        self.target_lbl = QLabel(tr("Field"))
+        self.width_v = PW.mono_label("", False, 11)
+        self.acc_v = PW.mono_label("", False, 11)
+        form.addRow(self.target_lbl, self.target_cb)
+        form.addRow(tr("Name"), self.target_ed)
+        form.addRow(tr("Width"), self.width_v)
+        form.addRow(tr("Access"), self.acc_v)
+        self.form = form
+        xl.addLayout(form)
+        self.placed = PW.mono_label("", False, 11)
+        self.placed.setWordWrap(True)
+        xl.addWidget(self.placed)
+        self.body.addWidget(self.extra)
+        self.note = ui.label("", "muted", wrap=True)
+        self.body.addWidget(self.note)
+        lay.addStretch(1)
+        foot = QWidget()
+        foot.setObjectName("InspFoot")
+        fl = QHBoxLayout(foot)
+        fl.setContentsMargins(14, 9, 14, 9)
+        self.adv_btn = QToolButton()
+        self.adv_btn.setText(tr("Advanced…"))
+        self.adv_btn.setAutoRaise(True)
+        self.adv_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.adv_btn.clicked.connect(step.open_advanced)
+        self.next_btn = QToolButton()
+        self.next_btn.setText(tr("Next unassigned"))
+        self.next_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.next_btn.clicked.connect(step.next_open)
+        fl.addWidget(self.adv_btn)
+        step.auto_btn.setAutoRaise(True)
+        step.auto_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        fl.addWidget(step.auto_btn)
+        fl.addStretch(1)
+        fl.addWidget(self.next_btn)
+        lay.addWidget(foot)
+        self._foot = foot
+        self.key = None
+        self._fill = False
+        self.target_cb.activated.connect(self._target_picked)
+        self.target_ed.editingFinished.connect(self._target_typed)
+        self.retint()
+
+    def retint(self):
+        t = theme.manager().tokens
+        self.setStyleSheet(f"#Inspector {{ background: {t['surface']}; border: 1px solid {t['border']}; "
+                           f"border-radius: 8px; }}")
+        self._band.setStyleSheet(f"#InspBand {{ background: {t['surface2']}; border-bottom: 1px solid {t['border']}; "
+                                 f"border-top-left-radius: 8px; border-top-right-radius: 8px; }}")
+        self._foot.setStyleSheet(f"#InspFoot {{ border-top: 1px solid {t['border']}; }}")
+        self.next_btn.setStyleSheet(f"QToolButton {{ border: 1px solid {t['border']}; border-radius: 6px; "
+                                    f"background: {t['surface']}; padding: 5px 10px; font-size: 12px; }} "
+                                    f"QToolButton:hover {{ background: {t['hover']}; }}")
+        for b in (self.adv_btn, self.step.auto_btn):
+            b.setStyleSheet(f"QToolButton {{ border: none; background: transparent; color: {t['accent']}; "
+                            f"font-size: 12px; }} QToolButton:disabled {{ color: {t['faint']}; }}")
+        self.dir.setStyleSheet(f"border: 1px solid {t['border']}; border-radius: 8px; padding: 0 6px; "
+                               f"background: {t['surface']}; color: {t['muted']}; {PW.mono_css(10)}")
+
+    def show_port(self, info):
+        """info: {key, name, dir, decl, role, targets, width, block, kind (in / out), w1}"""
+        self.retint()
+        self._fill = True
+        self.key = info["key"] if info else None
+        if not info:
+            self.name.setText(tr("No port"))
+            self.dir.setText("")
+            self.decl.setText("")
+            for rb in self.opts.values():
+                rb.setVisible(False)
+            for cap, _k in self.sections:
+                cap.setVisible(False)
+            self.extra.setVisible(False)
+            self.note.setText("")
+            self._fill = False
+            return
+        role, is_in, w1 = info["role"], info["dir"] == "in", info["w1"]
+        self.name.setText(info["name"])
+        self.dir.setText(info["dir"])
+        self.decl.setText(info["decl"])
+        allowed = ({ROLE_CLOCK, ROLE_RESET_N, ROLE_RESET} if is_in and w1 else set()) | {ROLE_REG, "mem", ROLE_PIN}
+        allowed |= {ROLE_CONST} if is_in else {ROLE_UNUSED}
+        desc = {ROLE_CLOCK: "S_AXI_ACLK", ROLE_RESET_N: "S_AXI_ARESETN", ROLE_RESET: "not S_AXI_ARESETN",
+                ROLE_REG: "RW" if is_in else "RO", "mem": tr("external"), ROLE_PIN: info["dir"], ROLE_CONST: "'0'",
+                ROLE_UNUSED: "open"}
+        for cap, keys in self.sections:
+            cap.setVisible(any(k in allowed for k in keys))
+        for k, rb in self.opts.items():
+            rb.setVisible(k in allowed)
+            rb.note = desc[k]
+            rb.setChecked(k == role)
+            rb.setEnabled(k != "mem" and not bool(info["block"]))
+            rb.update()
+        self.target_cb.clear()
+        self.extra.setVisible(role in (ROLE_REG, ROLE_PIN, ROLE_CONST, ROLE_CUSTOM))
+        show = {self.target_cb: False, self.target_ed: False, self.width_v: False, self.acc_v: False}
+        self.placed.setText("")
+        if role == ROLE_REG:
+            self.extra_cap.setText(tr("Field"))
+            self.target_lbl.setText(tr("Field"))
+            show[self.target_cb] = show[self.width_v] = show[self.acc_v] = True
+            names = self.step.field_names
+            cur = info["targets"]
+            if len(cur) > 1:
+                self.target_cb.addItem(", ".join(names.get(x, x) for x in cur), cur)
+            choices = [] if info["block"] else register_choices(self.step.ed.inst, info["key"])
+            for c in sorted(set(choices) | set(cur if len(cur) == 1 else [])):
+                self.target_cb.addItem(names.get(c, c), c)
+            if not info["block"]:
+                self.target_cb.addItem(tr("+ new register"), NEW_REGISTER)
+            want = cur if len(cur) > 1 else (cur[0] if cur else None)
+            self.target_cb.setCurrentIndex(next((k for k in range(self.target_cb.count())
+                                                 if self.target_cb.itemData(k) == want), 0))
+            self.width_v.setText(str(info["width"]))
+            self.acc_v.setText("RW" if is_in else "RO")
+            self.placed.setText("\n".join(self.step.placed_in(cur)))
+        elif role in (ROLE_PIN, ROLE_CONST):
+            self.extra_cap.setText(ROLE_LABEL[role])
+            show[self.target_ed] = True
+            self.target_ed.setText(info["targets"][0] if info["targets"] else "")
+        elif role == ROLE_CUSTOM:
+            self.extra_cap.setText(tr("Custom"))
+            self.placed.setText(", ".join(info["targets"]))
+        for w_, on in show.items():
+            w_.setVisible(on)
+            lbl = self.form.labelForField(w_)
+            if lbl is not None:
+                lbl.setVisible(on)
+        self.target_ed.setReadOnly(bool(info["block"]))
+        self.target_cb.setEnabled(not info["block"])
+        self.note.setText(tr("Wired in block {0}").format(info["block"]) if info["block"] else "")
+        self.note.setVisible(bool(info["block"]))
+        self._fill = False
+
+    def _pick(self, role):
+        if self._fill or self.key is None:
+            return
+        self.step.set_role(self.key, role)
+
+    def _target_picked(self, k):
+        if self._fill or self.key is None:
+            return
+        self.step.set_role(self.key, ROLE_REG, self.target_cb.itemData(k))
+
+    def _target_typed(self):
+        if self._fill or self.key is None:
+            return
+        role = next((k for k, rb in self.opts.items() if rb.isChecked()), None)
+        if role in (ROLE_PIN, ROLE_CONST) and self.target_ed.text().strip():
+            self.step.set_role(self.key, role, self.target_ed.text().strip())
 
 
 class InterfaceStep(_Step):
-    """Step 2: what the IP makes of the core. One row per generic (entity default, IP parameter or a
-    fixed value / expression) and one row per port with its role (clock, reset, register, IP pin,
-    constant, not used). The wrapper diagram, the parameters and the raw connection table are there
-    for who needs them, closed at first."""
+    """Step 2: what the IP makes of the core (prototype): generics with their binding, every core as a
+    schematic whose port chips say where each port goes (or the same as a table), the port groups,
+    and the inspector of the selected port on the right. Parameters and the raw connection list are
+    under the two sections at the bottom."""
 
     def __init__(self, editor):
         super().__init__(editor)
         self.lay.setContentsMargins(0, 0, 0, 0)
+        outer = QHBoxLayout()
+        outer.setContentsMargins(18, 16, 18, 16)
+        outer.setSpacing(16)
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
         scroll.setFrameShape(QFrame.Shape.NoFrame)
         body = QWidget()
         self.body = QVBoxLayout(body)
-        self.body.setContentsMargins(12, 12, 12, 12)
-        self.body.setSpacing(10)
+        self.body.setContentsMargins(0, 0, 4, 0)
+        self.body.setSpacing(12)
         scroll.setWidget(body)
-        self.lay.addWidget(scroll)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.scroll = scroll
+        outer.addWidget(scroll, 1)
+        self.auto_btn = QToolButton()
+        self.auto_btn.setText(tr("Auto-assign"))
+        self.auto_btn.setToolTip(tr("Clock and reset by name, register ports by name, the rest IP pins "
+                                    "(only ports without a role)"))
+        self.auto_btn.clicked.connect(self.auto)
+        self.inspector = Inspector(self)
+        ic = QVBoxLayout()
+        ic.addWidget(self.inspector)
+        ic.addStretch(1)
+        outer.addLayout(ic)
+        self.lay.addLayout(outer)
+        # header
         head = QHBoxLayout()
-        self.title = ui.label("", "cardTitle")
-        self.counts = ui.label("", "muted")
-        head.addWidget(self.title)
+        head.setSpacing(12)
+        head.addWidget(PW.heading(tr("Interface")))
+        self.counts = PW.mono_label("", True, 12)
+        self.counts.setMinimumWidth(40)
+        self.counts.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         head.addWidget(self.counts, 1)
-        self.auto_btn = ui.button(tr("Assign roles automatically"), "check", "ghost", self.auto,
-                                  tr("Clock and reset by name, register ports by name, the rest IP pins "
-                                     "(only ports without a role)"))
-        self.diag_btn = ui.button(tr("Diagram"), "wrapper", "ghost", None, tr("Show the AXI wrapper diagram"))
-        self.diag_btn.setCheckable(True)
-        head.addWidget(self.auto_btn)
-        head.addWidget(self.diag_btn)
+        self.chips = [PW.Chip() for _ in range(3)]
+        for c in self.chips:
+            head.addWidget(c)
+        self.view = PW.Segmented([("sch", tr("Schematic")), ("tbl", tr("Table"))])
+        self.view.changed.connect(lambda _k: self.refresh())
+        head.addSpacing(6)
+        head.addWidget(self.view)
         self.body.addLayout(head)
-        self.diagram = WireDiagram()
-        self.diagram.setMinimumHeight(280)
-        self.diagram.setVisible(False)
-        self.diag_btn.toggled.connect(self.diagram.setVisible)
-        self.body.addWidget(self.diagram)
-        self.gen_sec = ui.section(tr("Generics"), tr("Entity default: the generic keeps its default. IP "
-                                                           "parameter: set per instance by whoever adds the IP. "
-                                                           "Fixed / expression: a number or a formula over the "
-                                                           "IP parameters."))
-        self.body.addWidget(self.gen_sec)
-        self.gen = _table([tr("Generic"), tr("Type / range"), tr("Use"), tr("Value")], 3)
-        self.gen.verticalHeader().setDefaultSectionSize(36)
-        self.gen.horizontalHeader().setSectionResizeMode(2, QHeaderView.ResizeMode.Fixed)
-        self.gen.setColumnWidth(2, 200)         # the drop-down cells do not size the column
+        # generics
+        self.gen = _table([tr("Generic"), tr("Type"), tr("Default"), tr("Binding"), tr("Value")], 1)
+        self.gen.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.gen.verticalHeader().setDefaultSectionSize(34)
+        self.gen.horizontalHeader().setSectionResizeMode(3, QHeaderView.ResizeMode.Fixed)
+        for c in (0, 2, 4):
+            self.gen.horizontalHeader().setSectionResizeMode(c, QHeaderView.ResizeMode.Fixed)
+        self.gen.setColumnWidth(0, 110)
+        self.gen.setColumnWidth(2, 70)
+        self.gen.setColumnWidth(3, 270)
+        self.gen.setColumnWidth(4, 90)
+        self.gen.setShowGrid(False)
         self.body.addWidget(self.gen)
-        self.port_sec = ui.section(tr("Ports"), tr("The role says where a port goes: the bus clock or reset, a "
-                                                        "register field, an IP pin or a constant. Register makes the "
-                                                        "field when the target is '+ new register'."))
-        self.body.addWidget(self.port_sec)
+        # schematic / table
+        self.schematic = PW.Schematic()
+        self.schematic.picked.connect(self.select)
+        self.body.addWidget(self.schematic)
         self.ports = _table([tr("Port"), tr("Direction"), tr("Width"), tr("Role"), tr("Target")], 4)
-        self.ports.verticalHeader().setDefaultSectionSize(36)
+        self.ports.verticalHeader().setDefaultSectionSize(34)
         self.ports.horizontalHeader().setSectionResizeMode(3, QHeaderView.ResizeMode.Fixed)
         self.ports.setColumnWidth(3, 200)
+        self.ports.setShowGrid(False)
         self.body.addWidget(self.ports)
-        # the cores of imported blocks, one below the other (their wiring comes from the block's file)
         self.block_box = QVBoxLayout()
         self.block_box.setSpacing(10)
         self.body.addLayout(self.block_box)
         self._block_widgets = []
+        # port groups
+        grow = QHBoxLayout()
+        grow.setSpacing(8)
+        self.groups = [_GroupCard(tr("AXI clock & reset"), [("", "axi")], "axi"),
+                       _GroupCard(tr("Register map"), [(tr("Fields"), "reg"), (tr("Memory"), "mem")], "navy"),
+                       _GroupCard(tr("Pins"), [("", "pin")], "pin"),
+                       _GroupCard(tr("Unassigned"), [("", "none")], "none")]
+        for g, span in zip(self.groups, (1, 2, 1, 1)):
+            grow.addWidget(g, span)
+        self.body.addLayout(grow)
         # parameters, derived values, checks
         pw = QWidget()
         pl = QVBoxLayout(pw)
@@ -1059,7 +1303,6 @@ class InterfaceStep(_Step):
             pl.addWidget(t)
         self.param_sec = Collapsible(tr("Parameters, derived values and checks"), pw)
         self.body.addWidget(self.param_sec)
-        # advanced
         aw = QWidget()
         al = QVBoxLayout(aw)
         al.setContentsMargins(18, 0, 0, 0)
@@ -1089,36 +1332,116 @@ class InterfaceStep(_Step):
         self.delegate = EndpointDelegate(self)
         self.conns.table.setItemDelegateForColumn(0, self.delegate)
         self.conns.table.setItemDelegateForColumn(1, self.delegate)
-        self.diagram.wireClicked.connect(self._wire_clicked)
-        self.conns.table.itemSelectionChanged.connect(lambda: self.diagram.select(self.conns.table.currentRow()))
         self.if_ed.editingFinished.connect(self._if_edited)
         self.gen.itemChanged.connect(self._gen_value_edited)
         self.ports.itemChanged.connect(self._target_edited)
+        self.sel = None
+        self.field_names = {}
+        self._infos = {}
+
+    # ------------------------------------------------------------ model of the ports
+    def _port_infos(self, inst):
+        """{key: info} of every core port, in core order (own core first)."""
+        out = {}
+        if inst is None:
+            return out
+        d = self.d
+        peer = {}
+        for src, dst in inst.nets:
+            for a, b in ((src, dst), (dst, src)):
+                if a[0] and a[0].startswith("core."):
+                    peer.setdefault(a[0], []).append(b[0] if b[0] else f"const.{b[3]}")
+        for label, ent, _gens in inst.cores:
+            for p in ent.ports:
+                key = f"core.{label}.{p.name}" if label else f"core.{p.name}"
+                if key not in inst.ends:
+                    continue
+                direction, w, _ = inst.ends[key]
+                if label:
+                    role, targets = peer_role(peer.get(key, []), key in inst.todo)
+                else:
+                    role, targets = port_role(d, key, direction)
+                width = width_expr(d, ent, p) if not label else w
+                out[key] = {"key": key, "name": p.name, "dir": "in" if direction == "dst" else "out",
+                            "decl": p.type_text, "role": role, "targets": targets, "width": width,
+                            "block": label, "w1": w == 1, "label": label}
+        return out
+
+    def _target_text(self, info):
+        role, tg = info["role"], info["targets"]
+        if role in ROLE_TIP:
+            return ROLE_TIP[role]
+        if role == ROLE_REG:
+            return ", ".join(self.field_names.get(x, x) for x in tg) or tr("unplaced")
+        if role == ROLE_PIN:
+            return tg[0] if tg else ""
+        if role == ROLE_CONST:
+            return f"'{tg[0]}'" if tg else "'0'"
+        if role == ROLE_UNUSED:
+            return "open"
+        if role == ROLE_NONE:
+            return tr("unassigned")
+        return ", ".join(x.replace("regs.", "") for x in tg)
+
+    def _tag(self, info):
+        role = info["role"]
+        if role in ROLE_TIP:
+            return "AXI"
+        return {ROLE_REG: "RW" if info["dir"] == "in" else "RO", ROLE_PIN: "PIN", ROLE_CONST: "K", ROLE_UNUSED: "—",
+                ROLE_NONE: "?", ROLE_CUSTOM: "…"}[role]
+
+    def placed_in(self, targets):
+        """Where the register block ports `targets` are: "REG[bits]  0xOFF" lines."""
+        spec = self.ed.page.spec
+        out = []
+        for r in spec.registers:
+            for f in r.fields:
+                if f.kind in G.KINDS and set(G.port_names(r, f)) & set(targets):
+                    bits = f"[{f.lsb}]" if f.width == 1 else f"[{f.lsb + f.width - 1}:{f.lsb}]"
+                    out.append(f"{r.name}{bits}   0x{r.offset:02X}")
+        return out
 
     # ------------------------------------------------------------ fill
     def refresh(self):
         inst, d = self.ed.inst, self.d
         core = inst.core if inst is not None else None
         self._filling = True
+        self.field_names = field_names(self.ed.page.spec, getattr(self.ed.page, "_layout", []) or [])
+        self._infos = self._port_infos(inst)
+        infos = list(self._infos.values())
         n_cores = len(inst.cores) if inst is not None else 0
-        self.title.setText((core.name if core is not None else tr("No core")) if n_cores < 2
-                           else tr("{0} cores").format(n_cores))
-        if core is not None:
-            roles = [port_role(d, f"core.{p.name}", inst.ends.get(f"core.{p.name}", ("dst",))[0])[0]
-                     for p in core.ports]
-            open_ = sum(1 for r in roles if r == ROLE_NONE)
-            self.counts.setText(tr("{0} generics · {1} ports").format(len(core.generics), len(core.ports))
-                                + (tr(" · {0} ports without a role").format(open_) if open_ else ""))
-        elif n_cores:
-            self.counts.setText(tr("{0} blocks").format(n_cores))
+        if n_cores > 1 or (n_cores and core is None):
+            self.counts.setText(tr("{0} cores · {1} ports").format(n_cores, len(infos)))
+        elif core is not None:
+            self.counts.setText(tr("{0} · {1} generics · {2} ports").format(core.name, len(core.generics), len(core.ports)))
         else:
             self.counts.setText(tr("Choose the core's VHDL file in the Source step."))
-        own = core is not None or not n_cores     # blocks only: no tables of its own core
-        for w_ in (self.gen_sec, self.gen, self.port_sec, self.ports):
-            w_.setVisible(own)
+        nf = sum(1 for i in infos if i["role"] == ROLE_REG)
+        npin = sum(1 for i in infos if i["role"] == ROLE_PIN)
+        nopen = sum(1 for i in infos if i["role"] == ROLE_NONE)
+        self.chips[0].set(tr("{0} fields").format(nf), "reg")
+        self.chips[1].set(tr("{0} pins").format(npin), "pin")
+        self.chips[2].set(tr("{0} unassigned").format(nopen), "none" if nopen else "dim")
+        self.gen.setVisible(core is not None and bool(core.generics))
         self._fill_generics(core)
-        self._fill_ports(inst, core)
-        self._fill_blocks(inst)
+        sch = self.view.value == "sch"
+        self.schematic.setVisible(sch and bool(infos))
+        self.ports.setVisible(not sch and core is not None)
+        if sch:
+            self._fill_schematic(inst)
+            self._fill_blocks(None)
+        else:
+            self._fill_ports(inst, core)
+            self._fill_blocks(inst)
+        regs_mode = inst is not None and inst.mode == "regs"
+        self.groups[3].title.setText((tr("Wired in HDL") if regs_mode else tr("Unassigned")).upper())
+        self.groups[3].kind = "dim" if regs_mode else "none"
+        by = lambda roles: [i["name"] if not i["label"] else f"{i['label']}.{i['name']}"   # noqa: E731
+                            for i in infos if i["role"] in roles]
+        self.groups[0].set([by((ROLE_CLOCK, ROLE_RESET_N, ROLE_RESET))])
+        self.groups[1].set([by((ROLE_REG,)), []])
+        self.groups[2].set([by((ROLE_PIN, ROLE_CONST, ROLE_UNUSED, ROLE_CUSTOM))])
+        self.groups[3].set([by((ROLE_NONE,))])
         self.if_ed.setText(str((d.get("core") or {}).get("if", "")))
         for t in (self.params, self.derived, self.checks, self.conns, self.pins):
             t.fill(d)
@@ -1127,29 +1450,71 @@ class InterfaceStep(_Step):
             len(d.get("parameters", []) or []), len(d.get("derived", []) or []), len(d.get("checks", []) or [])))
         self.adv_sec.summary.setText(tr("{0} connections · {1} pins").format(
             len(d.get("connect", []) or []), len(d.get("pins", []) or [])))
-        self.diagram.set_data(d, inst)
         self.delegate.ends = inst.ends if inst is not None else {}
         self.auto_btn.setEnabled(bool(suggestions(d, inst)))
+        if self.sel not in self._infos:
+            self.sel = next((k for k, i in self._infos.items() if i["role"] == ROLE_NONE and not i["label"]),
+                            next(iter(self._infos), None))
+        self.schematic.select(self.sel)
+        self.inspector.show_port(self._infos.get(self.sel))
         self._filling = False
+
+    def _fill_schematic(self, inst):
+        cores = []
+        layout = {b["name"]: b for b in inst.blocks}
+        gens = (self.d.get("core") or {}).get("generics") or {}
+        for label, ent, _g in inst.cores:
+            rows = {"in": [], "out": []}
+            for i in self._infos.values():
+                if i["label"] != label:
+                    continue
+                rows[i["dir"]].append({"key": i["key"], "name": i["name"], "tag": self._tag(i), "to": self._target_text(i),
+                                       "kind": ROLE_KIND[i["role"]], "wide": not i["w1"],
+                                       "wtag": "" if i["w1"] else f"[{i['width']}]"})
+            if label:
+                b = layout.get(label, {})
+                note = tr("block {0} · {1}").format(label, os.path.basename(b.get("src", "")))
+                gen = ""
+            else:
+                note = tr("local registers") if inst.blocks else ""
+                gen = " ".join(f"{g.name}={gens.get(g.name, g.default)}" for g in ent.generics)
+            cores.append({"inst": f"u_{label}" if label else "u_core", "note": note, "ent": ent.name, "gen": gen,
+                          "ins": rows["in"], "outs": rows["out"]})
+        self.schematic.set_data(cores, self.sel)
 
     def _fill_generics(self, core):
         self.gen.setRowCount(0)
         for g in (core.generics if core is not None else []):
             r = self.gen.rowCount()
             self.gen.insertRow(r)
-            rng = "" if g.range_low is None or g.kind == "std_logic_vector" else f" {g.range_low} .. {g.range_high}"
-            self.gen.setItem(r, 0, _cell(g.name, False))
-            self.gen.setItem(r, 1, _cell(g.type_text.split(" range")[0] + rng, False))
+            rng = "" if g.range_low is None or g.kind == "std_logic_vector" else f" range {g.range_low} to {g.range_high}"
+            name = _cell(g.name, False)
+            name.setFont(theme.mono_font())
+            self.gen.setItem(r, 0, name)
+            typ = _cell(g.type_text.split(" range")[0] + rng, False)
+            typ.setFont(theme.mono_font())
+            typ.setForeground(QColor(theme.manager().tokens["muted"]))
+            self.gen.setItem(r, 1, typ)
+            dflt = _cell(str(g.default), False)
+            dflt.setFont(theme.mono_font())
+            self.gen.setItem(r, 2, dflt)
             use = generic_use(self.d, g)
-            cb = QComboBox()
-            for k, text in GENERIC_USES:
-                cb.addItem(text, k)
-            cb.setCurrentIndex([k for k, _ in GENERIC_USES].index(use))
-            cb.currentIndexChanged.connect(lambda _i, g=g, cb=cb: self._use_changed(g, cb.currentData()))
-            self.gen.setCellWidget(r, 2, cb)
+            seg = PW.Segmented(GENERIC_USES, small=True)
+            seg.set_value(use)
+            seg.changed.connect(lambda k, g=g: self._use_changed(g, k))
+            cell = QWidget()
+            cl = QHBoxLayout(cell)
+            cl.setContentsMargins(6, 3, 6, 3)
+            cl.addWidget(seg)
+            cl.addStretch(1)
+            self.gen.setCellWidget(r, 3, cell)
             val = (self.d.get("core") or {}).get("generics", {}).get(g.name)
-            shown = tr("{0} (default)").format(g.default) if use == "default" else str(val)
-            self.gen.setItem(r, 3, _cell(shown, use == "value"))
+            shown = str(g.default) if use == "default" else str(val)
+            it = _cell(shown, use == "value")
+            it.setFont(theme.mono_font())
+            if use != "value":
+                it.setForeground(QColor(theme.manager().tokens["muted"]))
+            self.gen.setItem(r, 4, it)
         _fit(self.gen)
 
     def _fill_ports(self, inst, core):
@@ -1172,7 +1537,7 @@ class InterfaceStep(_Step):
             if role not in opts:
                 opts.insert(0, role)
             for k in opts:
-                cb.addItem(ROLE_NAMES[k], k)
+                cb.addItem(ROLE_LABEL[k], k)
             cb.setCurrentIndex(opts.index(role))
             cb.currentIndexChanged.connect(lambda _i, key=key, cb=cb: self._role_changed(key, cb.currentData()))
             self.ports.setCellWidget(r, 3, cb)
@@ -1182,7 +1547,7 @@ class InterfaceStep(_Step):
                 if len(targets) > 1:
                     tc.addItem(", ".join(targets), targets)
                 for c in choices:
-                    tc.addItem(c, c)
+                    tc.addItem(self.field_names.get(c, c), c)
                 tc.addItem(tr("+ new register"), NEW_REGISTER)
                 cur = next((k for k in range(tc.count()) if tc.itemData(k) == (targets if len(targets) > 1
                                                                                   else targets[0])), 0)
@@ -1195,7 +1560,7 @@ class InterfaceStep(_Step):
                 text = ROLE_TIP.get(role) or ", ".join(targets)
                 it = _cell(text, role in (ROLE_PIN, ROLE_CONST))
                 if role == ROLE_NONE:
-                    it.setText(tr("choose a role"))
+                    it.setText(tr("unassigned"))
                     it.setForeground(QColor(t["warn_t"]))
                 elif role == ROLE_CUSTOM:
                     it.setToolTip(tr("Edit it under Advanced: connections"))
@@ -1213,48 +1578,33 @@ class InterfaceStep(_Step):
         if inst is None:
             return
         layout = {b["name"]: b for b in inst.blocks}
-        peer = {}
-        for src, dst in inst.nets:
-            for a, b in ((src, dst), (dst, src)):
-                if a[0] and a[0].startswith("core."):
-                    other = b[0] if b[0] else f"const.{b[3]}"
-                    peer.setdefault(a[0], []).append(other)
         t = theme.manager().tokens
         for label, ent, _gens in inst.cores:
             if not label:
                 continue
             b = layout.get(label, {})
-            head = QHBoxLayout()
-            title = ui.label(f"u_{label}  ·  {ent.name}", "cardTitle")
-            sub = ui.label(tr("block {0} · {1}").format(label, os.path.basename(b.get("src", ""))), "muted")
             box = QWidget()
             bl = QVBoxLayout(box)
             bl.setContentsMargins(0, 6, 0, 0)
             bl.setSpacing(4)
-            head.addWidget(title)
-            head.addWidget(sub, 1)
+            head = QHBoxLayout()
+            head.addWidget(PW.mono_label(f"u_{label}  ·  {ent.name}", False, 12))
+            head.addWidget(PW.mono_label(tr("block {0} · {1}").format(label, os.path.basename(b.get("src", ""))), True, 11), 1)
             bl.addLayout(head)
             tab = _table([tr("Port"), tr("Direction"), tr("Width"), tr("Connection")], 3)
             tab.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
-            for p in ent.ports:
-                key = f"core.{label}.{p.name}"
-                if key not in inst.ends:
+            tab.setShowGrid(False)
+            for i in self._infos.values():
+                if i["label"] != label:
                     continue
                 r = tab.rowCount()
                 tab.insertRow(r)
-                tab.setItem(r, 0, _cell(p.name, False))
-                tab.setItem(r, 1, _cell(p.direction, False))
-                tab.setItem(r, 2, _cell(inst.ends[key][1], False))
-                others = peer.get(key, [])
-                if others:
-                    it = _cell(", ".join(o.replace("regs.", "").replace("bus.aclk", "AXI clock")
-                                         .replace("bus.aresetn", "AXI reset (active low)") for o in others), False)
-                elif key in inst.todo:
-                    it = _cell(tr("TODO in the top skeleton"), False)
-                    it.setForeground(QColor(t["muted"]))
-                else:
-                    it = _cell(tr("not connected"), False)
-                    it.setForeground(QColor(t["warn_t"]))
+                tab.setItem(r, 0, _cell(i["name"], False))
+                tab.setItem(r, 1, _cell(i["dir"], False))
+                tab.setItem(r, 2, _cell(str(i["width"]), False))
+                it = _cell(self._target_text(i), False)
+                if i["role"] == ROLE_NONE:
+                    it.setForeground(QColor(t["muted"] if inst.mode == "regs" else t["warn_t"]))
                 tab.setItem(r, 3, it)
             _fit(tab, 40)
             bl.addWidget(tab)
@@ -1262,14 +1612,38 @@ class InterfaceStep(_Step):
             self._block_widgets.append(box)
 
     # ------------------------------------------------------------ edits
+    def select(self, key):
+        self.sel = key
+        self.schematic.select(key)
+        self.inspector.show_port(self._infos.get(key))
+
+    def set_role(self, key, role, target=None):
+        info = self._infos.get(key)
+        if info is None or info["block"]:
+            return
+        self._role_changed(key, role, target)
+
+    def next_open(self):
+        keys = [k for k, i in self._infos.items() if i["role"] == ROLE_NONE and not i["block"]]
+        if not keys:
+            return
+        after = [k for k in keys if list(self._infos).index(k) > list(self._infos).index(self.sel)] \
+            if self.sel in self._infos else keys
+        self.select((after or keys)[0])
+
+    def open_advanced(self):
+        self.adv_sec.open()
+        self.scroll.ensureWidgetVisible(self.adv_sec)
+
     def _role_changed(self, key, role, target=None):
-        if self._filling or role in (ROLE_CUSTOM, ROLE_NONE):
+        if self._filling:
             return
         if role == ROLE_PIN and target is None:
-            target = key[5:]
+            target = key.rsplit(".", 1)[-1]
         added = set_port_role(self.d, self.ed.inst, key, role, target)
         if added:
             self.ed.page.registers_from_template()
+        self.sel = key
         self.changed.emit()
 
     def _target_edited(self, item):
@@ -1289,7 +1663,7 @@ class InterfaceStep(_Step):
         self.changed.emit()
 
     def _gen_value_edited(self, item):
-        if self._filling or item.column() != 3:
+        if self._filling or item.column() != 4:
             return
         g = self.ed.inst.core.generic(self.gen.item(item.row(), 0).text())
         set_generic_use(self.d, g, "value", item.text().strip())
@@ -1305,48 +1679,93 @@ class InterfaceStep(_Step):
             core.pop("if", None)
         self.changed.emit()
 
-    def _wire_clicked(self, k):
-        self.adv_sec.open()
-        self.conns.table.selectRow(k)
-
     def auto(self):
         if apply_suggestions(self.d, self.ed.inst):
             self.changed.emit()
 
 
+def problem_rows(inst, layout=()):
+    """Review rows [(tag, object, text)] of a built instance (prototype: ERROR, WARN, INFO, OK)."""
+    def split(msg):
+        m = re.match(r"^'([^']+)'\s*(.*)$", msg)
+        if m:
+            return m.group(1), m.group(2).lstrip(": ")
+        head, sep, tail = msg.partition(": ")
+        if sep and len(head) <= 40:
+            return head, tail
+        return inst.name, msg
+    rows = [("ERROR",) + split(m) for m in inst.errors]
+    todo = [w_ for w_ in inst.warnings if inst.mode == "regs" and ("TODO" in w_ or "not used" in w_)]
+    rows += [("WARN",) + split(m) for m in inst.warnings if m not in todo]
+    for b in layout:
+        if b.get("detached"):
+            rows.append(("WARN", b["name"], tr("detached from {0}: its driver may no longer match").format(
+                os.path.basename(b["src"]))))
+        else:
+            rows.append(("INFO", b["name"], tr("block from {0} at 0x{1:04X} · offsets kept").format(
+                os.path.basename(b["src"]), b["base"])))
+    if todo:
+        rows.append(("INFO", tr("{0} ports").format(len(todo)),
+                     tr("not in the register map · TODO signals in {0} skeleton").format(inst.top_name)))
+    if inst.ok:
+        files = f"{inst.name}_regs.vhd, {inst.top_name}.vhd ({tr('skeleton')})" if inst.mode == "regs" \
+            else f"{inst.name}.vhd, {inst.name}_regs.vhd"
+        rows.insert(0, ("OK", inst.name, f"{files} · VHDL-93"))
+    return rows
+
+
 class CheckStep(_Step):
+    """Step 4 (Review): the IP's figures, the problem list, the generated files; the values the check
+    builds the IP for and Save IP at the bottom."""
+
     def __init__(self, editor):
         super().__init__(editor)
-        self.lay.addWidget(ui.note(tr("Settings for the check: the IP is built for these values exactly as the HDL "
-                                      "Generator will build an instance.")))
-        row = QHBoxLayout()
-        self.form = QFormLayout()
-        fw = QWidget()
-        fw.setLayout(self.form)
-        row.addWidget(fw, 1)
-        col = QVBoxLayout()
-        self.inst_ed = QLineEdit("ip0")
-        self.inst_ed.setToolTip(tr("Instance name used for the check (the generated entity names)"))
-        col.addWidget(ui.label(tr("Instance name"), "muted"))
-        col.addWidget(self.inst_ed)
-        self.save_btn = ui.button(tr("Save as IP"), "save", "primary", lambda *_: self.ed.page.save(),
-                                  tr("Write the IP definition (register map, parameters, core, pins, connections)"))
-        col.addWidget(self.save_btn)
-        col.addStretch(1)
-        row.addLayout(col)
-        self.lay.addLayout(row)
-        self.problems = QListWidget()
-        self.problems.setMaximumHeight(120)
+        self.lay.setContentsMargins(18, 16, 18, 16)
+        self.lay.setSpacing(12)
+        head = QHBoxLayout()
+        head.setSpacing(10)
+        head.addWidget(PW.heading(tr("Review")))
+        self.sub = PW.mono_label("", True, 12)
+        head.addWidget(self.sub)
+        head.addStretch(1)
+        self.lay.addLayout(head)
+        trow, self.tiles = PW.tile_row([tr("Registers"), tr("Fields"), tr("Blocks"), tr("Address space"), tr("Errors")])
+        self.lay.addLayout(trow)
+        self.problems = PW.ProblemList()
         self.lay.addWidget(self.problems)
-        self.files = QTabWidget()
-        self.regs_txt, self.top_txt = QPlainTextEdit(), QPlainTextEdit()
-        for w_, name in ((self.top_txt, tr("AXI wrapper")), (self.regs_txt, tr("Register block"))):
-            w_.setReadOnly(True)
-            w_.setFont(theme.mono_font())
-            self.files.addTab(w_, name)
-        self._mode = "wrapper"
-        self.lay.addWidget(self.files, 1)
+        fbox = PW.Box(0, 0)
+        self.files = PW.TabStrip()
+        fbox.lay.addWidget(self.files)
+        self.text = QPlainTextEdit()
+        self.text.setReadOnly(True)
+        self.text.setFrameShape(QFrame.Shape.NoFrame)
+        self.text.setFont(theme.mono_font())
+        self.text.setProperty("mono", "true")
+        self.text.setLineWrapMode(QPlainTextEdit.LineWrapMode.NoWrap)
+        fbox.lay.addWidget(self.text, 1)
+        self.lay.addWidget(fbox, 1)
+        # the check's values and Save IP
+        row = QHBoxLayout()
+        row.setSpacing(10)
+        self.form = QHBoxLayout()
+        self.form.setSpacing(10)
+        row.addLayout(self.form)
+        row.addWidget(ui.label(tr("Instance"), "muted"))
+        self.inst_ed = QLineEdit("ip0")
+        self.inst_ed.setFont(theme.mono_font())
+        self.inst_ed.setProperty("mono", "true")
+        self.inst_ed.setFixedWidth(120)
+        self.inst_ed.setToolTip(tr("Instance name used for the check (the generated entity names)"))
+        row.addWidget(self.inst_ed)
+        row.addStretch(1)
+        self.save_btn = ui.button(tr("Save IP"), None, "primary", lambda *_: self.ed.page.save(),
+                                  tr("Write the IP definition (register map, parameters, core, pins, connections)"))
+        row.addWidget(self.save_btn)
+        self.lay.addLayout(row)
         self._edits = {}
+        self._texts = []
+        self.regs_txt = self.top_txt = None
+        self.files.changed.connect(self._show_tab)
         self.inst_ed.editingFinished.connect(self._values_changed)
 
     def refresh(self):
@@ -1355,45 +1774,52 @@ class CheckStep(_Step):
         except SpecError:
             params = []
         if [p["name"] for p in params] != list(self._edits):
-            while self.form.rowCount():
-                self.form.removeRow(0)
+            while self.form.count():
+                w_ = self.form.takeAt(0).widget()
+                if w_ is not None:
+                    w_.deleteLater()
             self._edits = {}
             for p in params:
+                self.form.addWidget(PW.mono_label(p["name"], True, 11))
                 e = QLineEdit(str(self.ed.preview.get(p["name"], p["default"])))
-                e.setToolTip(p["desc"] or p["name"])
+                e.setFont(theme.mono_font())
+                e.setProperty("mono", "true")
+                e.setFixedWidth(90)
+                e.setToolTip(f"{p['desc'] or p['name']}  ({p['min']} .. {p['max']})")
                 e.editingFinished.connect(self._values_changed)
-                self.form.addRow(f"{p['name']}  ({p['min']} .. {p['max']})", e)
+                self.form.addWidget(e)
                 self._edits[p["name"]] = e
         inst = self.ed.inst
-        self.problems.clear()
         if inst is None:
             return
-        t = theme.manager().tokens
-        for msg in inst.errors:
-            it = QListWidgetItem(msg)
-            it.setForeground(QColor(t["danger"]))
-            self.problems.addItem(it)
-        for msg in inst.warnings:
-            it = QListWidgetItem(msg)
-            it.setForeground(QColor(t["muted" if inst.mode == "regs" and ("TODO" in msg or "not used" in msg) else "warn_t"]))
-            self.problems.addItem(it)
-        if inst.ok:
-            files = (f"{inst.name}_regs.vhd", f"{inst.top_name}.vhd") if inst.mode == "regs" \
-                else (f"{inst.name}.vhd", f"{inst.name}_regs.vhd")
-            self.problems.addItem(QListWidgetItem(tr("No errors: {0} and {1} are generated").format(*files)))
+        page = self.ed.page
+        spec = page.spec
+        layout = getattr(page, "_layout", []) or []
+        nreg = len(spec.registers) if spec is not None else 0
+        nf = sum(len(r.fields) for r in spec.registers) if spec is not None else 0
+        span = max([spec.span if spec is not None else 0] + [b["base"] + b["size"] for b in layout])
+        self.sub.setText(tr("register block {0}_regs").format(inst.name) if inst.mode == "regs"
+                         else tr("instance {0}").format(inst.name))
+        vals = (nreg, nf, len(layout), f"0x{span - 1:03X}" if span else "—", len(inst.errors))
+        for k, v in zip(self.tiles, vals):
+            self.tiles[k].set(v)
+        self.problems.set_rows(problem_rows(inst, layout))
         if inst.mode == "regs":         # register block first, then the skeleton
-            names = [(self.regs_txt, f"{inst.name}_regs.vhd"), (self.top_txt, tr("{0}.vhd (skeleton)").format(inst.top_name))]
+            files = [(f"{inst.name}_regs.vhd", inst.regs_vhdl),
+                     (tr("{0}.vhd (skeleton)").format(inst.top_name), inst.top_vhdl)]
         else:
-            names = [(self.top_txt, f"{inst.name}.vhd"), (self.regs_txt, f"{inst.name}_regs.vhd")]
-        if inst.mode != self._mode:
-            self.files.clear()
-            for w_, _n in names:
-                self.files.addTab(w_, "")
-            self._mode = inst.mode
-        for k, (w_, n) in enumerate(names):
-            self.files.setTabText(k, n)
-        self.regs_txt.setPlainText(inst.regs_vhdl)
-        self.top_txt.setPlainText(inst.top_vhdl)
+            files = [(f"{inst.name}.vhd", inst.top_vhdl), (f"{inst.name}_regs.vhd", inst.regs_vhdl)]
+        self._texts = files
+        self.files.set_tabs([n for n, _ in files])
+        self._show_tab(self.files.current)
+
+    def _show_tab(self, k):
+        if 0 <= k < len(self._texts):
+            self.text.setPlainText(self._texts[k][1])
+
+    def file_text(self, name_part):
+        """The generated text of the file whose tab names `name_part` ("" when none)."""
+        return next((t for n, t in self._texts if name_part in n), "")
 
     def _values_changed(self):
         vals = {}
@@ -1406,7 +1832,7 @@ class CheckStep(_Step):
 
 # ============================================================================ the step list
 class IpSteps(QWidget):
-    """Step list + step pages around the Register Map Editor's register page."""
+    """Step rail + step pages around the Register Map Editor's register page."""
 
     def __init__(self, page, regs_page):
         super().__init__()
@@ -1416,16 +1842,12 @@ class IpSteps(QWidget):
         self.preview = {}
         self.inst_name = "ip0"
         self.inst = None
+        self.states = ["todo"] * len(STEP_NAMES)
         lay = QHBoxLayout(self)
         lay.setContentsMargins(0, 0, 0, 0)
         lay.setSpacing(0)
-        self.steps = QListWidget()
-        self.steps.setObjectName("StepList")
-        self.steps.setFixedWidth(190)
-        for k, name in enumerate(STEP_NAMES):
-            it = QListWidgetItem(name)
-            it.setData(Qt.ItemDataRole.UserRole, k)
-            self.steps.addItem(it)
+        self.steps = PW.StepRail(tr("IP definition"))
+        self.steps.set_steps([(n, "", "todo") for n in STEP_NAMES])
         self.stack = QStackedWidget()
         self.source_step, self.iface_step, self.check_step = SourceStep(self), InterfaceStep(self), CheckStep(self)
         for w_ in (self.source_step, self.iface_step, regs_page, self.check_step):
@@ -1434,7 +1856,7 @@ class IpSteps(QWidget):
             s.changed.connect(self._changed)
         lay.addWidget(self.steps)
         lay.addWidget(self.stack, 1)
-        self.steps.currentRowChanged.connect(self._open_step)
+        self.steps.picked.connect(self.go)
         self.set_template(None)
 
     # ------------------------------------------------------------ state
@@ -1459,47 +1881,62 @@ class IpSteps(QWidget):
             self.preview = {}
         self.rebuild()
         core = d.get("core")
-        self.steps.setCurrentRow(STEP_REGS if core is None or d.get("blocks") else STEP_IFACE if core.get("sources")
-                                 else STEP_SOURCE)
+        self.go(STEP_REGS if core is None or d.get("blocks") else STEP_IFACE if core.get("sources") else STEP_SOURCE)
 
     def rebuild(self):
         """Build the instance for the preview values and refresh the marks and the open step."""
         if self.template is None:
             return
-        self.inst = W.build(self.template, self.preview, self.inst_name, self.base_dir, language())
-        probs = step_problems(self.inst)
-        core = self.template.get("core")
-        new_ip = core is not None and not core.get("sources") and not self.template.get("registers")
-        tok = theme.manager().tokens
+        d = self.template
+        self.inst = inst = W.build(d, self.preview, self.inst_name, self.base_dir, language())
+        probs = step_problems(inst)
+        core = d.get("core")
+        new_ip = core is not None and not core.get("sources") and not d.get("registers")
+        regs_mode = inst.mode == "regs"
+        warn = [w_ for w_ in inst.warnings if not regs_mode or not ("TODO" in w_ or "not used" in w_)]
+        spec = self.page.spec
+        unplaced = len(spec.unplaced) if spec is not None else 0
+        open_ports = sum(1 for k in inst.ends if k.startswith("core.") and k in inst.todo) if regs_mode else 0
+        n_ports = sum(1 for k in inst.ends if k.startswith("core."))
+        errs = len(inst.errors)
+        if inst.core is not None:
+            src_sub = inst.core.name
+        elif core is None:
+            src_sub = tr("no core")
+        else:
+            src_sub = ""
+        if regs_mode and open_ports:
+            if_sub = tr("{0} in HDL").format(open_ports)
+        elif probs[STEP_IFACE] or warn:
+            if_sub = tr("{0} unassigned").format(len(probs[STEP_IFACE]) + len(warn))
+        else:
+            if_sub = tr("{0}/{0} ports").format(n_ports) if n_ports else ""
+        nreg = len(spec.registers) if spec is not None else 0
+        regs_sub = tr("{0} unplaced").format(unplaced) if unplaced else tr("{0} reg").format(nreg)
+        chk_sub = (tr("{0} error") if errs == 1 else tr("{0} errors")).format(errs) if errs else tr("ready")
+        states = []
         for k in range(len(STEP_NAMES)):
-            it = self.steps.item(k)
-            warn = [w_ for w_ in self.inst.warnings if self.inst.mode != "regs" or not ("TODO" in w_ or "not used" in w_)]
-            bad = bool(probs[k]) or (k == STEP_IFACE and bool(warn))
-            if new_ip:                  # nothing to mark before the core file is chosen
-                it.setText(("→  " if k == STEP_SOURCE else "○  ") + STEP_NAMES[k])
-                it.setForeground(QColor(tok["text" if k == STEP_SOURCE else "muted"]))
-                it.setToolTip(tr("Choose the core's VHDL file first") if k else "")
-                continue
-            it.setText(("⚠  " if bad else "✓  ") + STEP_NAMES[k])
-            it.setForeground(QColor(tok["warn_t" if bad else "text"]))
-            it.setToolTip("\n".join(probs[k]) if probs[k] else tr("No problems"))
+            bad = bool(probs[k]) or (k == STEP_IFACE and bool(warn)) or (k == STEP_CHECK and errs) \
+                or (k == STEP_REGS and unplaced)
+            states.append("todo" if k == STEP_SOURCE else "off") if new_ip else states.append("warn" if bad else "ok")
+        self.states = states
+        subs = ([src_sub, if_sub, regs_sub, chk_sub] if not new_ip else ["", "", "", ""])
+        tips = [("\n".join(probs[k]) if probs[k] else tr("No problems")) if not new_ip
+                else (tr("Choose the core's VHDL file first") if k else "") for k in range(len(STEP_NAMES))]
+        self.steps.set_steps([(STEP_NAMES[k], subs[k], states[k]) for k in range(len(STEP_NAMES))], tips)
         w_ = self.stack.currentWidget()
         if isinstance(w_, _Step):
             w_.refresh()
 
-    def _open_step(self, row):
-        if row < 0:
-            return
-        self.stack.setCurrentIndex(row)
+    def go(self, step):
+        self.steps.set_current(step)
+        self.stack.setCurrentIndex(step)
         w_ = self.stack.currentWidget()
         if isinstance(w_, _Step):
             w_.refresh()
 
     def _changed(self):
         self.page.template_changed()
-
-    def go(self, step):
-        self.steps.setCurrentRow(step)
 
     def core_chosen(self):
         """A core file / entity was chosen: build, give the ports their roles when none has one yet,

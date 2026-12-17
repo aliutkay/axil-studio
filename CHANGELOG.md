@@ -18,6 +18,25 @@ Geliştirme aşamaları: **early-alpha → alpha → beta → release**. AXIL St
 
 
 
+## early-alpha 0.1.133 — IP ekranları prototip görünümünde
+
+IP tanım adımları onaylı prototipin görünümüne getirildi (yeni `axil_studio/tools/ip_widgets.py`):
+- **Adım listesi:** her adımda durum rozeti (✓ / ! / numara) ve alt satır (çekirdek, port sayısı, reg, hata).
+- **Source:** IP ve Generate kartları (iki seçenek satırı, üretilecek dosya adlarıyla), Files kartı
+  (core / parsed, Add file…, top entity, Generics / Ports / Inputs / Outputs kutuları, Next) ve sağda
+  Entity declaration paneli (dosya:satır bandıyla).
+- **Interface:** sayaç çipleri ve Schematic / Table geçişi; generic'ler için Default / IP parameter / Fixed;
+  her çekirdek için şema (rol etiketli port çipleri, teller, lejant) ve AXI clock & reset / Register map /
+  Pins / Unassigned (block modunda Wired in HDL) grup kartları; sağda rol seçim paneli
+  (Advanced…, Auto-assign, Next unassigned). Memory rolü görünür ama bu sürümde devre dışı.
+  Eski bağlantı diyagramı şemayla değiştirildi.
+- **Registers:** block başlık satırları (ad, gri durum etiketi, Offset sütununda taban adres, açık zemin);
+  block seçilince bit haritası yerine block paneli: Reload, Base offset + Auto + bağlantı durumu + Detach,
+  Base / Size / Registers / Memories / Port prefix kutuları ve Mirror düğmeli alan tablosu. Mirror,
+  salt okunur kopyayı yerleşmemiş alanlara ekler; yerleştirilince block değerini okur.
+- **Review:** özet kutuları (Registers, Fields, Blocks / Memories, Address space, Errors), OK / ERROR / WARN /
+  INFO satırlı sorun listesi, dosya sekmeleri ve Save IP.
+
 ## early-alpha 0.1.132 — birleşik IP ekranları (Register Map Editor)
 
 Onaylı prototip ekranları uygulamada:

@@ -1,10 +1,14 @@
 """IP editor steps of the Register Map Editor (tools/ip_editor.py, owner-approved screens D13 / D14)."""
 
 import json
+
+from PySide6.QtWidgets import QToolButton
 import os
 import shutil
 
 import pytest
+
+from axil_studio.tools import ip_widgets as PW
 
 from tests.conftest import ROOT
 from tests.helpers import hier_project
@@ -81,23 +85,28 @@ def test_gpio_definition_loads_with_steps(page, gpio_copy, monkeypatch):
     assert st.inst.ok, st.inst.errors
     assert st.steps.count() == 4 and st.steps.currentRow() == STEP_IFACE
     assert [r.name for r in page.spec.registers][:4] == ["LOAD", "SET", "CLEAR", "TOGGLE"]
-    assert all(st.steps.item(k).text().startswith("✓") for k in range(4))
+    assert st.states == ["ok"] * 4
     st.go(STEP_SOURCE)
     assert st.source_step.loaded.isVisibleTo(st) and st.source_step.entity_cb.currentData() == "axilgpio_core"
     st.go(STEP_IFACE)
     it = st.iface_step
     assert it.gen.rowCount() == 1 and it.gen.item(0, 0).text() == "NIN"
-    assert it.gen.cellWidget(0, 2).currentData() == "param"
+    assert it.gen.cellWidget(0, 3).findChild(PW.Segmented).value == "param"
+    sch = {r["name"]: r for c in it.schematic.cores for r in c["ins"] + c["outs"]}
+    assert sch["i_clk"]["tag"] == "AXI" and sch["o_pins"]["kind"] == "reg" and sch["o_int"]["tag"] == "PIN"
+    it.select("core.o_pins")
+    assert it.inspector.opts[ROLE_REG].isChecked() and it.inspector.target_cb.count() >= 1
+    it.view.set_value("tbl")
+    it.refresh()
     assert it.ports.rowCount() == 9
     roles = {it.ports.item(r, 0).text(): it.ports.cellWidget(r, 3).currentData() for r in range(9)}
     assert roles["i_clk"] == ROLE_CLOCK and roles["o_pins"] == ROLE_REG and roles["o_int"] == ROLE_PIN
     assert it.ports.cellWidget(3, 4).currentText() == "i_indata_pins, i_changed_tgl"
-    it.diag_btn.setChecked(True)
-    page.grab()                      # paints the diagram (wires are laid out when drawn)
-    assert it.diagram._wires
+    it.view.set_value("sch")
     st.go(STEP_CHECK)
-    assert "entity ip0 is" in st.check_step.top_txt.toPlainText()
-    assert "entity ip0_regs is" in st.check_step.regs_txt.toPlainText()
+    assert "entity ip0 is" in st.check_step.file_text("ip0.vhd")
+    assert "entity ip0_regs is" in st.check_step.file_text("ip0_regs.vhd")
+    assert st.check_step.problems.rows[0][0] == "OK"
 
 
 def test_build_errors_are_listed_on_their_step(page, gpio_copy, monkeypatch):
@@ -107,12 +116,14 @@ def test_build_errors_are_listed_on_their_step(page, gpio_copy, monkeypatch):
     page.template["connect"] = [c for c in page.template["connect"] if c["from"] != "regs.o_mask_en"]
     page.template_changed()
     assert not st.inst.ok
-    assert st.steps.item(STEP_IFACE).text().startswith("⚠")
+    assert st.states[STEP_IFACE] == "warn"
     st.go(STEP_IFACE)
+    st.iface_step.view.set_value("tbl")
+    st.iface_step.refresh()
     row = [st.iface_step.ports.item(r, 0).text() for r in range(9)].index("i_mask")
     assert st.iface_step.ports.cellWidget(row, 3).currentData() == ROLE_NONE
     st.go(STEP_CHECK)
-    texts = [st.check_step.problems.item(i).text() for i in range(st.check_step.problems.count())]
+    texts = st.check_step.problems.texts()
     assert any("core.i_mask" in t for t in texts)
     st.go(STEP_IFACE)                # the automatic roles put it back
     assert st.iface_step.auto_btn.isEnabled()
@@ -181,6 +192,7 @@ def test_new_ip_from_a_vhdl_file(page, tmp_path, monkeypatch):
     assert [p["name"] for p in d["pins"]] == ["led"]
     assert st.inst.ok, st.inst.errors
     assert "bus_areset <= not S_AXI_ARESETN;" in st.inst.top_vhdl
+    it.view.set_value("tbl")
     it.refresh()
     assert it.ports.rowCount() == 6
 
@@ -239,11 +251,9 @@ def test_screens_render(page, gpio_copy, monkeypatch, tmp_path):
     shot("2_source_loaded")
     st.go(E.STEP_IFACE)
     shot("3_interface")
-    st.iface_step.diag_btn.setChecked(True)
     st.iface_step.param_sec.open()
-    shot("4_interface_diagram_params")
+    shot("4_interface_params")
     shot("4b_interface_full", st.iface_step.body.parentWidget())
-    st.iface_step.diag_btn.setChecked(False)
     st.iface_step.param_sec.btn.setChecked(False)
     st.iface_step.adv_sec.open()
     shot("5_interface_advanced", st.iface_step.body.parentWidget())
@@ -346,6 +356,27 @@ def test_mirror_and_import_and_save(page, comp_copy, monkeypatch, tmp_path):
     assert {f["name"]: f.get("mirror") for f in saved["registers"][1]["fields"]}["BUSY"] == "patgen.STATUS.BUSY"
 
 
+def test_block_panel_mirror_to_unplaced(page, comp_copy, monkeypatch):
+    open_file(page, comp_copy, monkeypatch)
+    _select(page, "b:crc")
+    assert page.blk_tiles["Base"].v.text() == "0x0200" or page.blk_tiles[next(iter(page.blk_tiles))].v.text() == "0x0200"
+    names = [page.blk_map.item(k, 0).text() for k in range(page.blk_map.rowCount())]
+    assert names == ["CTRL.CLEAR", "POLY", "RESULT"]
+    k = names.index("POLY")
+    btn = page.blk_map.cellWidget(k, 4).findChild(QToolButton)
+    assert btn.isEnabled()
+    n = len(page.spec.unplaced)
+    btn.click()
+    assert len(page.spec.unplaced) == n + 1 and page.spec.unplaced[-1].mirror == "crc.POLY.VAL"
+    btn = page.blk_map.cellWidget(k, 4).findChild(QToolButton)
+    assert not btn.isEnabled()
+    _select(page, "SUMMARY")
+    page._place([n], page._sel_reg())
+    page.template_changed()
+    summ = next(r for r in page.template["registers"] if r["name"] == "SUMMARY")
+    assert "crc.POLY.VAL" in [f.get("mirror") for f in summ["fields"]]
+
+
 def test_generate_mode_and_check_tabs(page, comp_copy, monkeypatch):
     from axil_studio.tools import ip_editor as E
     open_file(page, comp_copy, monkeypatch)
@@ -358,6 +389,9 @@ def test_generate_mode_and_check_tabs(page, comp_copy, monkeypatch):
     assert "generate" not in page.template
     assert st.inst.mode == "wrapper" and any("is not driven" in e for e in st.inst.errors)
     st.go(E.STEP_IFACE)
+    assert [c["inst"] for c in st.iface_step.schematic.cores] == ["u_patgen", "u_crc"]
+    st.iface_step.view.set_value("tbl")
+    st.iface_step.refresh()
     assert len(st.iface_step._block_widgets) == 2
 
 
