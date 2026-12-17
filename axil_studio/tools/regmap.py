@@ -7,6 +7,7 @@ Every place in the studio that edits a register map opens this tool.
 """
 
 import copy
+import json
 import os
 import re
 
@@ -23,6 +24,9 @@ from axil_studio.core import numfmt as N
 from axil_studio.core import portparse as PP
 from axil_studio.core import hdlspec as H
 from axil_studio.core import regmap_xlsx
+from axil_studio.core import ipwrap as W
+from axil_studio.core import regtemplate as T
+from axil_studio.tools.ip_editor import IpSteps, is_ip_definition
 from axil_studio.history import History
 from axil_studio import ROOT, theme, ui
 from axil_studio.dialogs import KIND_SHORT, FieldDialog, RegDialog, ValueDialog
@@ -847,6 +851,7 @@ class RegMapEditorPage(ToolPage):
         self.dirty = False
         self._loading = False
         self.fixed_hdl = ""         # the open project IP brings its own HDL: why its structure is locked
+        self.template = None        # the open IP definition (register map template dict), None: a plain map
         self._struct = []           # widgets that change the register structure (off while locked)
 
         # ---- header: where the map lives + main action
@@ -861,6 +866,9 @@ class RegMapEditorPage(ToolPage):
         bar.add(tr("New IP"), "file", self.new_spec, tr("Empty register map"))
         bar.add(tr("Open IP…"), "library", self.choose_ip, tr("Open an IP of the project or of a library (IP Library)"))
         bar.add(tr("Import…"), "folder", self.open_spec, tr("Open a .regspec.json file"))
+        bar.add(tr("Add core…"), "plus", self.make_ip,
+                tr("Make this register map an IP with a core: core entity, parameters, pins and connections; "
+                   "AXIL Studio generates the AXI wrapper"))
         bar.sep()
         bar.add(tr("Show HDL"), "generator", self.open_in_hdl_generator, tr("The slave of this IP in the HDL Generator"))
         bar.add("Spec", "file", self.show_spec, tr("Show the HDL spec of this register map (read-only); follows the edits"))
@@ -869,7 +877,6 @@ class RegMapEditorPage(ToolPage):
 
         self.lock_banner = ui.label("", "notice", wrap=True)
         self.lock_banner.hide()
-        self.body.addWidget(self.lock_banner)
 
         split = QSplitter(Qt.Orientation.Horizontal)
         split.setChildrenCollapsible(False)
@@ -1058,7 +1065,14 @@ class RegMapEditorPage(ToolPage):
         split.addWidget(right)
         split.setStretchFactor(1, 1)
         split.setSizes([420, 820])
-        self.body.addWidget(split, 1)
+        # the register page; an IP definition adds its steps around it (tools/ip_editor.py)
+        regs_page = QWidget()
+        rp = QVBoxLayout(regs_page)
+        rp.setContentsMargins(0, 0, 0, 0)
+        rp.addWidget(self.lock_banner)
+        rp.addWidget(split, 1)
+        self.ip_steps = IpSteps(self, regs_page)
+        self.body.addWidget(self.ip_steps, 1)
 
         # ---- validation strip
         self.issues = ui.IssueList()     # shown in the window's status bar
@@ -1212,15 +1226,22 @@ class RegMapEditorPage(ToolPage):
         """An IP whose HDL is ready-made keeps its register structure: only descriptions, data types
         and value meanings can be changed (they go into the documentation and the interfaces)."""
         ip = self._fixed_ip()
-        if ip is None:
+        if self.template is not None and T.is_template(self.template):
+            self.fixed_hdl = tr("{0} is a register map template with parameters").format(self.spec.module)
+        elif ip is None:
             self.fixed_hdl = ""
         elif ip.hdl_gen:
             self.fixed_hdl = tr("The HDL of {0} is made by the generator “{1}”").format(ip.name, ip.hdl_gen)
         else:
             self.fixed_hdl = tr("{0} brings its own HDL files").format(ip.name)
         locked = bool(self.fixed_hdl)
-        self.lock_banner.setText(tr("{0}: the register structure is locked. Descriptions, data types and value "
-                                    "meanings can still be edited.").format(self.fixed_hdl))
+        if self.template is not None and T.is_template(self.template):
+            self.lock_banner.setText(tr("{0}: the registers are shown for the check settings (Check and save). "
+                                        "Values given by formulas cannot be edited here yet; edit them in the file.")
+                                     .format(self.fixed_hdl))
+        else:
+            self.lock_banner.setText(tr("{0}: the register structure is locked. Descriptions, data types and value "
+                                        "meanings can still be edited.").format(self.fixed_hdl))
         self.lock_banner.setVisible(locked)
         for w in self._struct:
             w.setEnabled(not locked)
@@ -1416,6 +1437,8 @@ class RegMapEditorPage(ToolPage):
 
     def edit_reg(self):
         r = self._sel_reg()
+        if self._template_locked():
+            return
         if not r:
             return
         new = RegDialog.ask(self, r, f"Register: {r.name}", doc_only=bool(self.fixed_hdl))
@@ -1653,6 +1676,8 @@ class RegMapEditorPage(ToolPage):
 
     def edit_field(self):
         r, f = self._sel_field()
+        if self._template_locked():
+            return
         if not f:
             return
         new = FieldDialog.ask(self, f, f"{r.name}.{f.name}", doc_only=bool(self.fixed_hdl))
@@ -2097,6 +2122,7 @@ class RegMapEditorPage(ToolPage):
         if ip is None:
             return False
         self.spec = G.spec_from_ipblock(ip)
+        self._leave_template()
         self.origin = ("project", name)
         self._set_clean()
         self._load_spec()
@@ -2127,6 +2153,7 @@ class RegMapEditorPage(ToolPage):
         if not self._confirm_discard():
             return False
         self.spec = spec
+        self._leave_template()
         # from a library: "Kaydet" writes back into that library
         self.origin = ("library", library) if library else (("other", origin) if origin else None)
         self.source_lib = library
@@ -2147,6 +2174,7 @@ class RegMapEditorPage(ToolPage):
     def new_spec(self):
         if self._confirm_discard():
             self.spec, self.origin = G.ModuleSpec(), None
+            self._leave_template()
             self._set_clean()
             self._load_spec()
 
@@ -2159,10 +2187,19 @@ class RegMapEditorPage(ToolPage):
         if not path:
             return
         try:
-            self.spec = G.ModuleSpec.load(path)
+            with open(path, encoding="utf-8") as fh:
+                raw = json.load(fh)
+            if isinstance(raw, dict) and is_ip_definition(raw):
+                spec = self._elaborated(raw, {})
+                self.template = raw
+            else:
+                spec = G.ModuleSpec.load(path)
+                self.template = None
         except Exception as exc:  # noqa: BLE001 - shown to the user
             return self.error(tr("Could not open"), exc)
+        self.spec = spec
         self.origin, self.outdir = ("file", path), os.path.dirname(path)
+        self.ip_steps.set_template(self.template, os.path.dirname(path))
         self._set_clean()
         self._load_spec()
         self.status(tr("Opened: {0}").format(path))
@@ -2171,6 +2208,8 @@ class RegMapEditorPage(ToolPage):
     # The register map remembers where it was saved (self.origin): the project, an IP library or a
     # .regspec.json file. "Kaydet" writes there; "Farklı kaydet" picks another place and remembers it.
     def save(self):
+        if self.template is not None:
+            return self._save_template()
         o = self.origin
         if o and o[0] == "project":
             return self._save_project(self.spec.module or o[1])
@@ -2298,6 +2337,93 @@ class RegMapEditorPage(ToolPage):
         except OSError as exc:
             self.error(tr("Could not save"), exc)
             return False
+        self.outdir = os.path.dirname(path)
+        self.origin = ("file", path)
+        self._set_clean()
+        self._show_origin()
+        self.status(tr("Saved: {0}").format(path))
+        return True
+
+    # ================================================================ IP definition (ip_editor.py)
+    # An IP definition (a register map template with parameters, core, pins and connections) is kept
+    # as a dict; the register page shows it elaborated for the check settings.
+    def _elaborated(self, d, values):
+        """The register map of template `d` for `values` (empty where it cannot be built: the steps
+        list the problems)."""
+        try:
+            names, _ = W.resolve(d, values)
+            params = {p["name"] for p in T.parameters(d)}
+            spec, _ = T.elaborate(d, {k: v for k, v in names.items() if k in params}, d.get("module"),
+                                  extra={k: v for k, v in names.items() if k not in params})
+            return spec
+        except Exception:  # noqa: BLE001 - shown as the build's errors in the steps
+            plain = {k: v for k, v in d.items() if k not in T.TEMPLATE_KEYS and k != "registers"}
+            return G.ModuleSpec.from_dict(dict(plain, registers=[]))
+
+    def _leave_template(self):
+        self.template = None
+        self.ip_steps.set_template(None)
+
+    def _template_locked(self):
+        if self.template is not None and T.is_template(self.template):
+            self.status(tr("Values given by formulas cannot be edited here yet"))
+            return True
+        return False
+
+    def make_ip(self):
+        """Turn the register map being edited into an IP definition with a core (the steps appear)."""
+        if self.template is None:
+            d = self.spec.to_dict()
+            d.update({"core": {"entity": "", "sources": [], "generics": {}}, "pins": [], "connect": []})
+            self.template = d
+            base = os.path.dirname(self.origin[1]) if self.origin and self.origin[0] == "file" else (self.outdir or ROOT)
+            self.ip_steps.set_template(d, base)
+            self.dirty = True
+            self._show_origin()
+        self.ip_steps.steps.setCurrentRow(0)
+
+    def template_changed(self):
+        """A step changed the IP definition: rebuild, show the registers again, mark unsaved."""
+        d = self.template
+        if T.is_template(d):
+            self.spec = self._elaborated(d, self.ip_steps.preview)
+            self._show_spec_widgets()
+        else:
+            d["registers"] = self.spec.to_dict()["registers"]
+        self.ip_steps.rebuild()
+        self.dirty = True
+        self._show_origin()
+
+    def template_dict(self):
+        """The IP definition as it is saved: the template with the form's name / version / description
+        and, for a map without formulas, the registers as edited here."""
+        d = dict(self.template)
+        cur = self.spec.to_dict()
+        for k in ("module", "version", "desc", "ip_version", "panel"):
+            if k in cur:
+                d[k] = cur[k]
+        if not T.is_template(self.template):
+            d["registers"] = cur["registers"]
+        return d
+
+    def _save_template(self, path=None):
+        o = self.origin
+        if path is None and o and o[0] == "file":
+            path = o[1]
+        if path is None:
+            start = os.path.join(self.outdir or ROOT, f"{self.spec.module or 'my_ip'}.regspec.json")
+            path, _ = QFileDialog.getSaveFileName(self, tr("Save the IP definition"), start, SPEC_FILTER)
+            if not path:
+                return False
+        d = self.template_dict()
+        try:
+            with open(path, "w", encoding="utf-8", newline="\n") as fh:
+                json.dump(d, fh, ensure_ascii=False, indent=1)
+                fh.write("\n")
+        except OSError as exc:
+            self.error(tr("Could not save"), exc)
+            return False
+        self.template = d
         self.outdir = os.path.dirname(path)
         self.origin = ("file", path)
         self._set_clean()

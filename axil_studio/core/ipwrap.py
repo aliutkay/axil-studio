@@ -62,6 +62,8 @@ class Instance:
         self.pins = []              # [(name, dir, width)]
         self.errors = []
         self.warnings = []
+        self.ends = {}              # endpoint -> (src | dst, width, scalar), as far as elaboration got
+        self.nets = []              # checked connections [(src, dst)]
 
     @property
     def ok(self):
@@ -158,6 +160,7 @@ def build(d, values=None, name="ip0", base_dir="", lang="en"):
             continue
         w, s = port_shape(p.type_text, {}, f"{name}_regs.{p.name}")
         ends[f"regs.{p.name}"] = ("src" if p.direction == "out" else "dst", w, s)
+    inst.ends = ends
 
     core = d.get("core") or {}
     if core and ("if" not in core or T.evaluate(core["if"], names, "core.if")):
@@ -186,7 +189,7 @@ def build(d, values=None, name="ip0", base_dir="", lang="en"):
     for b in BUS_PORTS:
         ends[f"bus.{b}"] = ("src", 1, True)
 
-    nets = _connect(inst, d, names, ends)
+    nets = inst.nets = _connect(inst, d, names, ends)
     if not inst.errors:
         inst.top_vhdl = _top(inst, regs, ends, nets)
     return inst

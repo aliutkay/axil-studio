@@ -18,6 +18,24 @@ Geliştirme aşamaları: **early-alpha → alpha → beta → release**. AXIL St
 
 
 
+## early-alpha 0.1.127 — Register Map Editor'de IP tanımı ekranları (çekirdek, parametreler, bağlantılar, kontrol)
+
+- Register Map Editor artık bir IP'yi baştan sona tanımlar, Python yazmadan: solda adım listesi
+  Çekirdek → Parametreler → Register'lar → Bağlantılar → Kontrol ve kaydet; her adımda tamam / uyarı işareti,
+  adımlar arasında serbest geçiş. Parametresiz, IP anahtarı olmayan register haritası eskisi gibi tek sayfa açılır.
+- Çekirdek: VHDL kaynak dosyaları seçilir, entity okunur; generic'ler (tip, aralık, varsayılan) ve portlar
+  (yön, tip) gösterilir, her generic'e ifade verilir (generic map).
+- Parametreler: parametre (isim, tip int / bool, min, max, varsayılan, açıklama), türetilen değer ve kontrol
+  (ifade, İngilizce / Türkçe mesaj) tabloları.
+- Bağlantılar: tabloda düzenlenir (uç noktalar açılır listeden), canlı ve salt okunur sarmalayıcı şeması
+  (AXI solda, register bloğu, çekirdek, pinler sağda; bir tele tıklamak satırını seçer). "Önerileri uygula"
+  bağlanmamış çekirdek portlarını isimle bağlar (bus saati / reset, `i_`/`o_<register>_<alan>`), kalanları IP pini yapar.
+- Kontrol ve kaydet: önizleme değerleriyle IP üretilir; hatalar / uyarılar listelenir, üretilen AXI sarmalayıcı ve
+  register bloğu VHDL'i salt okunur gösterilir; "IP olarak kaydet" tanımı tüm anahtarlarıyla dosyaya yazar.
+- "Çekirdek ekle…" düz bir register haritasını çekirdekli IP'ye çevirir.
+- Şablon (parametreli) haritalar açılınca register'lar önizleme değerleriyle gösterilir; formülle verilen değerler
+  henüz editörde düzenlenemez (salt okunur, açıklama şeridiyle). Projeye / kütüphaneye IP tanımı kaydetme henüz yok.
+
 ## early-alpha 0.1.126 — IP'nin AXI wrapper'ı: register bloğu + çekirdek, tanımdan üretim (D13, D14)
 
 - Sahibin kararı (D14): register bloğu ile çekirdek arasındaki kablolar örnek başına üretilen ayrı bir üst
