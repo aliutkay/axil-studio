@@ -30,15 +30,14 @@ EXTRA_FILES = (ROOT / "docs" / "reset_templates" / "reset_bridge.vhd",)
 _UART_REF_REASON = "1:1 UART VHDL (V3 gold, not exported) keeps synchronous reset and initial values"
 _GPIO_REASON = "1:1 GPIO VHDL uses synchronous reset and signal initial values until step 2.2"
 _INTERCONNECT_REASON = "1:1 interconnect VHDL uses synchronous reset and signal initial values until its reset step"
-_CMD_SEQ_REASON = "1:1 cmd_seq VHDL uses synchronous reset and signal initial values until its reset step"
-# Note: hdl/vhdl/cmd_seq/cmd_seq_axi4.vhd has no signal initializers and awaits its async-reset refactor.
+_CMD_SEQ_REF_REASON = "1:1 cmd_seq VHDL (V3 gold, not exported) keeps synchronous reset and initial values"
 PENDING_CONVERSION = {
     **{f"ips/uart/vhdl/ref/{n}.vhd": _UART_REF_REASON
        for n in ("axiluart_phy", "axiluart_v2", "rxuart", "skidbuffer", "txuart_v2", "uart_phy_adapter", "ufifo")},
     "ips/axilgpio/vhdl/axilgpio.vhd": _GPIO_REASON,
     "hdl/vhdl/interconnect/addrdecode.vhd": _INTERCONNECT_REASON,
-    "hdl/vhdl/cmd_seq/cmd_seq_core.vhd": _CMD_SEQ_REASON,
-    "hdl/vhdl/cmd_seq/cmd_seq.vhd": _CMD_SEQ_REASON,
+    "hdl/vhdl/cmd_seq/ref/cmd_seq_core.vhd": _CMD_SEQ_REF_REASON,
+    "hdl/vhdl/cmd_seq/ref/cmd_seq.vhd": _CMD_SEQ_REF_REASON,
 }
 
 

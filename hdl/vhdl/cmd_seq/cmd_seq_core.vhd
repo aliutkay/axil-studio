@@ -1,10 +1,31 @@
 --------------------------------------------------------------------------------
 -- Entity      : cmd_seq_core
 -- Standard    : VHDL-93
--- Translated  : from hdl/cmd_seq/rtl/cmd_seq_core.v (1:1 translation,
---               roadmap step 3.4: synchronous reset and initial values are
---               kept on purpose as the later V3 gold; the `ifdef FORMAL
---               section of the Verilog original is not translated).
+-- Translated  : from hdl/cmd_seq/rtl/cmd_seq_core.v. The 1:1 translation
+--               (proven equal to the Verilog, tests/test_cmdseq_vhdl.py) is
+--               ref/cmd_seq_core.vhd. The `ifdef FORMAL section of the
+--               Verilog original is not translated.
+-- Reset       : docs/RESET_STANDARD.md (roadmap step 3.4, part 2), checked
+--               equal to ref/ after reset (V3, cmdseq_reset_v3.py).
+--               - rst_n (replaces rst): asynchronous active-low reset from the
+--                 domain reset bridge (RST-01, RST-21). Resets all control,
+--                 counter, status, output-strobe, and architectural register
+--                 signals asynchronously in seq_proc (RST-09, RST-12, RST-13):
+--                   state=S_IDLE, pc=0 (RST-08 compile-time constant), sp=0,
+--                   fz/fn/fc/fv/ferr='0', cnt=0, dly=0, tmo=0, step_mode='0',
+--                   stop_pend='0', r_d_we='0', r_wr_req='0', r_rd_req='0',
+--                   r_ev_out=0 (RST-19), r_err_code=0, r_err_pc=0 (init-only
+--                   in 1:1, RST-07), r_err_addr=0 (init-only in 1:1, RST-07),
+--                   r_snap_p/r_irq_p/r_done_p/r_err_p='0', R(0..15)=0.
+--               - reset: synchronous soft reset pulse (RST-14) in seq_proc;
+--                 loads pc <= unsigned(entry) and keeps the 1:1 soft-reset
+--                 register set.
+--               - Unreset datapath in datapath_proc (clock-only, RST-11,
+--                 RST-12): ir, didx, r_bus_addr, r_d_addr, r_d_wdata (loaded
+--                 before use, outputs qualified by d_we / wr_req / rd_req).
+--               - Call stack memory stk in stk_proc (clock-only, RST-10,
+--                 RST-12): not reset.
+--               - No := initial values on any signal (RST-07).
 --
 -- Module      : cmd_seq_core
 -- Description : Instruction engine of cmd_seq (programmable command sequencer).
@@ -42,11 +63,11 @@ entity cmd_seq_core is
     );
     port (
         clk       : in  std_logic;
-        rst       : in  std_logic;
+        rst_n     : in  std_logic;  -- asynchronous reset, active low (from reset bridge, RST-01, RST-21)
         -- control (run / stop / reset / step are one-cycle pulses)
         run       : in  std_logic;
         stop      : in  std_logic;
-        reset     : in  std_logic;
+        reset     : in  std_logic;  -- synchronous soft reset pulse (RST-14)
         step      : in  std_logic;
         sys_halt  : in  std_logic;  -- level
         sys_run   : in  std_logic;  -- pulse
@@ -172,40 +193,44 @@ architecture rtl of cmd_seq_core is
     type reg_array_t is array (0 to 15) of std_logic_vector(31 downto 0);
     type stk_array_t is array (0 to 3) of unsigned(IMEM_AW-1 downto 0);
 
-    -- Internal registers (1:1 initial values matching Verilog initial block)
-    signal state     : std_logic_vector(3 downto 0) := S_IDLE;
-    signal pc        : unsigned(IMEM_AW-1 downto 0) := (others => '0');
-    signal ir        : std_logic_vector(63 downto 0) := (others => '0');
-    signal R         : reg_array_t := (others => (others => '0'));
-    signal stk       : stk_array_t := (others => (others => '0'));
-    signal sp        : unsigned(2 downto 0) := (others => '0');
-    signal fz        : std_logic := '0';
-    signal fn        : std_logic := '0';
-    signal fc        : std_logic := '0';
-    signal fv        : std_logic := '0';
-    signal ferr      : std_logic := '0';
-    signal cnt       : unsigned(31 downto 0) := (others => '0');
-    signal dly       : unsigned(7 downto 0) := (others => '0');
-    signal tmo       : unsigned(31 downto 0) := (others => '0');
-    signal step_mode : std_logic := '0';
-    signal stop_pend : std_logic := '0';
-    signal didx      : std_logic_vector(DMEM_AW-1 downto 0) := (others => '0');
+    -- Control, counter, status, and architectural registers (async reset in seq_proc, RST-07: no :=)
+    signal state     : std_logic_vector(3 downto 0);
+    signal pc        : unsigned(IMEM_AW-1 downto 0);
+    signal R         : reg_array_t;
+    signal sp        : unsigned(2 downto 0);
+    signal fz        : std_logic;
+    signal fn        : std_logic;
+    signal fc        : std_logic;
+    signal fv        : std_logic;
+    signal ferr      : std_logic;
+    signal cnt       : unsigned(31 downto 0);
+    signal dly       : unsigned(7 downto 0);
+    signal tmo       : unsigned(31 downto 0);
+    signal step_mode : std_logic;
+    signal stop_pend : std_logic;
 
-    -- Registered output shadow signals (never read out ports in VHDL-93)
-    signal r_d_addr   : std_logic_vector(DMEM_AW-1 downto 0) := (others => '0');
-    signal r_d_we     : std_logic := '0';
-    signal r_d_wdata  : std_logic_vector(31 downto 0) := (others => '0');
-    signal r_wr_req   : std_logic := '0';
-    signal r_rd_req   : std_logic := '0';
-    signal r_bus_addr : std_logic_vector(31 downto 0) := (others => '0');
-    signal r_ev_out   : std_logic_vector(7 downto 0) := (others => '0');
-    signal r_err_code : std_logic_vector(7 downto 0) := (others => '0');
-    signal r_err_pc   : std_logic_vector(IMEM_AW-1 downto 0) := (others => '0');
-    signal r_err_addr : std_logic_vector(31 downto 0) := (others => '0');
-    signal r_snap_p   : std_logic := '0';
-    signal r_irq_p    : std_logic := '0';
-    signal r_done_p   : std_logic := '0';
-    signal r_err_p    : std_logic := '0';
+    -- Call stack memory (clock-only in stk_proc, RST-10)
+    signal stk       : stk_array_t;
+
+    -- Pure datapath registers (clock-only in datapath_proc, RST-11, RST-12)
+    signal ir         : std_logic_vector(63 downto 0);
+    signal didx       : std_logic_vector(DMEM_AW-1 downto 0);
+    signal r_d_addr   : std_logic_vector(DMEM_AW-1 downto 0);
+    signal r_d_wdata  : std_logic_vector(31 downto 0);
+    signal r_bus_addr : std_logic_vector(31 downto 0);
+
+    -- Registered control / status output shadow signals (never read out ports in VHDL-93)
+    signal r_d_we     : std_logic;
+    signal r_wr_req   : std_logic;
+    signal r_rd_req   : std_logic;
+    signal r_ev_out   : std_logic_vector(7 downto 0);
+    signal r_err_code : std_logic_vector(7 downto 0);
+    signal r_err_pc   : std_logic_vector(IMEM_AW-1 downto 0);
+    signal r_err_addr : std_logic_vector(31 downto 0);
+    signal r_snap_p   : std_logic;
+    signal r_irq_p    : std_logic;
+    signal r_done_p   : std_logic;
+    signal r_err_p    : std_logic;
 
     -- Instruction fields of the instruction being executed (after DECODE)
     signal x_ra  : std_logic_vector(3 downto 0);
@@ -359,9 +384,11 @@ begin
 
     timer_minus_cnt <= unsigned(timer) - cnt;
 
-    stk_we <= '1' when (rst = '0' and reset = '0' and state = S_DECODE and
+    -- state is S_IDLE during async reset, so rst_n need not gate stk_we
+    stk_we <= '1' when (reset = '0' and state = S_DECODE and
                         f_op = OP_CALL and sp /= 4 and f_tgt_ok = '1' and pc /= PC_LAST) else '0';
 
+    -- Call stack memory: not reset (RST-10, RST-12)
     stk_proc : process (clk)
     begin
         if rising_edge(clk) then
@@ -371,8 +398,27 @@ begin
         end if;
     end process stk_proc;
 
-    -- Main synchronous state machine
-    seq_proc : process (clk)
+    -- Pure datapath registers: loaded before use, not reset (RST-11, RST-12)
+    datapath_proc : process (clk)
+    begin
+        if rising_edge(clk) then
+            if reset = '0' then
+                if state = S_DECODE then
+                    ir         <= imem_data;
+                    didx       <= f_didx;
+                    r_bus_addr <= f_addr;
+                    r_d_addr   <= f_didx;
+                    r_d_wdata  <= f_a;
+                elsif state = S_BUS_RD and rd_done = '1' then
+                    r_d_addr  <= didx;
+                    r_d_wdata <= rd_data;
+                end if;
+            end if;
+        end if;
+    end process datapath_proc;
+
+    -- Main control state machine: every register reset asynchronously on rst_n = '0' (RST-01, RST-09, RST-12, RST-13)
+    seq_proc : process (clk, rst_n)
         variable v_fin      : std_logic;
         variable v_stop_now : std_logic;
         variable v_dly_v    : unsigned(7 downto 0);
@@ -405,7 +451,35 @@ begin
             end if;
         end procedure setr;
     begin
-        if rising_edge(clk) then
+        if rst_n = '0' then
+            state      <= S_IDLE;
+            pc         <= (others => '0');
+            sp         <= (others => '0');
+            fz         <= '0';
+            fn         <= '0';
+            fc         <= '0';
+            fv         <= '0';
+            ferr       <= '0';
+            cnt        <= (others => '0');
+            dly        <= (others => '0');
+            tmo        <= (others => '0');
+            step_mode  <= '0';
+            stop_pend  <= '0';
+            r_d_we     <= '0';
+            r_wr_req   <= '0';
+            r_rd_req   <= '0';
+            r_ev_out   <= (others => '0');
+            r_err_code <= (others => '0');
+            r_err_pc   <= (others => '0');
+            r_err_addr <= (others => '0');
+            r_snap_p   <= '0';
+            r_irq_p    <= '0';
+            r_done_p   <= '0';
+            r_err_p    <= '0';
+            for i in 0 to 15 loop
+                R(i) <= (others => '0');
+            end loop;
+        elsif rising_edge(clk) then
             r_d_we   <= '0';
             r_snap_p <= '0';
             r_irq_p  <= '0';
@@ -424,7 +498,8 @@ begin
                 stop_pend <= '1';
             end if;
 
-            if rst = '1' or reset = '1' then
+            if reset = '1' then
+                -- Soft reset is synchronous (RST-14)
                 state      <= S_IDLE;
                 pc         <= unsigned(entry);
                 sp         <= (others => '0');
@@ -481,7 +556,6 @@ begin
                         end if;
 
                     when S_DECODE =>
-                        ir  <= imem_data;
                         dly <= unsigned(f_dly);
                         case f_op is
                             when OP_NOP | OP_FENCE =>
@@ -505,9 +579,7 @@ begin
                                     r_err_addr <= f_addr;
                                     fail(E_SELF);
                                 else
-                                    r_bus_addr <= f_addr;
-                                    didx       <= f_didx;
-                                    tmo        <= (others => '0');
+                                    tmo <= (others => '0');
                                     if f_op = OP_WR then
                                         r_wr_req <= '1';
                                         state    <= S_BUS_WR;
@@ -533,17 +605,14 @@ begin
                                 if f_d_ok = '0' then
                                     fail(E_DIDX);
                                 else
-                                    r_d_addr <= f_didx;
-                                    state    <= S_LDD_A;
+                                    state <= S_LDD_A;
                                 end if;
 
                             when OP_STD =>
                                 if f_d_ok = '0' then
                                     fail(E_DIDX);
                                 else
-                                    r_d_addr  <= f_didx;
-                                    r_d_wdata <= f_a;
-                                    r_d_we    <= '1';
+                                    r_d_we <= '1';
                                     advance;
                                 end if;
 
@@ -686,14 +755,10 @@ begin
                             if v_bus_resp /= "00" and err_halt = '1' then
                                 fail(E_BUS);
                             else
-                                if state = S_BUS_RD then
-                                    if x_mod(1) = '1' then
-                                        r_d_addr  <= didx;
-                                        r_d_wdata <= rd_data;
-                                        r_d_we    <= '1';
-                                    else
-                                        setr(x_ra, rd_data);
-                                    end if;
+                                if state = S_BUS_RD and x_mod(1) = '1' then
+                                    r_d_we <= '1';
+                                elsif state = S_BUS_RD then
+                                    setr(x_ra, rd_data);
                                 end if;
                                 advance;
                             end if;

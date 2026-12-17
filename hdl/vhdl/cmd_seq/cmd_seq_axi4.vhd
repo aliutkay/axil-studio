@@ -1,9 +1,17 @@
 --------------------------------------------------------------------------------
 -- Entity      : cmd_seq_axi4
 -- Standard    : VHDL-93
--- Translated  : from hdl/cmd_seq/rtl/cmd_seq_axi4.v (1:1 translation,
---               roadmap step 3.4: synchronous reset kept as in the Verilog
---               original until the reset refactor step).
+-- Translated  : from hdl/cmd_seq/rtl/cmd_seq_axi4.v. The 1:1 translation
+--               (proven equal to the Verilog, tests/test_cmdseq_vhdl.py) is
+--               ref/cmd_seq_axi4.vhd.
+-- Reset       : docs/RESET_STANDARD.md (roadmap step 3.4, part 2), checked
+--               equal to ref/ after reset (V3, cmdseq_reset_v3.py).
+--               S_AXI_ARESETN comes from a reset bridge (RST-01, RST-21) and
+--               resets bid_q and rid_q (slave port response IDs, driving
+--               S_AXI_BID / S_AXI_RID) asynchronously to zero in id_proc
+--               (RST-08, RST-09, RST-12, RST-13). All other logic sits inside
+--               u_cmd_seq, which receives S_AXI_ARESETN directly. No := initial
+--               values on any signal (RST-07).
 --
 -- Module      : cmd_seq_axi4
 -- Description : cmd_seq with full AXI4 signal sets on both ports, for tools
@@ -137,20 +145,18 @@ architecture rtl of cmd_seq_axi4 is
 
 begin
 
-    -- ---- slave port: IDs of the request in progress (one write and one read at a time)
-    id_proc : process (S_AXI_ACLK)
+    -- ---- slave port: IDs of the request in progress (async reset, RST-01, RST-09, RST-12, RST-13)
+    id_proc : process (S_AXI_ACLK, S_AXI_ARESETN)
     begin
-        if rising_edge(S_AXI_ACLK) then
-            if S_AXI_ARESETN = '0' then
-                bid_q <= (others => '0');
-                rid_q <= (others => '0');
-            else
-                if S_AXI_AWVALID = '1' and s_awready_i = '1' then
-                    bid_q <= S_AXI_AWID;
-                end if;
-                if S_AXI_ARVALID = '1' and s_arready_i = '1' then
-                    rid_q <= S_AXI_ARID;
-                end if;
+        if S_AXI_ARESETN = '0' then
+            bid_q <= (others => '0');
+            rid_q <= (others => '0');
+        elsif rising_edge(S_AXI_ACLK) then
+            if S_AXI_AWVALID = '1' and s_awready_i = '1' then
+                bid_q <= S_AXI_AWID;
+            end if;
+            if S_AXI_ARVALID = '1' and s_arready_i = '1' then
+                rid_q <= S_AXI_ARID;
             end if;
         end if;
     end process id_proc;

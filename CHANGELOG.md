@@ -18,6 +18,15 @@ Geliştirme aşamaları: **early-alpha → alpha → beta → release**. AXIL St
 
 
 
+## (dal feature/vhdl-step-3.4b-cmdseq-reset) — cmd_seq reset dönüşümü (V3), birleştirilmedi
+
+- `cmd_seq_core`, `cmd_seq`, `cmd_seq_axi4` RST-01 stiline çevrildi (asenkron reset, ilk değer yok);
+  1:1 sürüm `hdl/vhdl/cmd_seq/ref/` altında altın model.
+- V3 denkliği `cmdseq_reset_v3.py`: 10 setin 8'i BOUNDED(12–16) geçti, `seq_min_tmo` ve `axi4_small_ids`
+  30 dk sınırında k=15'e kadar karşı örneksiz (zaman aşımı); 4/4 mutasyon yakalandı (`v3_run.log`).
+- Açık: kaynak farkları — PolarFire FF +10..13 (ör. axi4 1422→1435), Cyclone V RAM 4→13 (axi4_defaults);
+  bazı setlerde VHDL sentez sayısı alınamadı. Kural FF/RAM eşitliği istediği için birleşik dala alınmadı.
+
 ## early-alpha 0.1.119 — cmd_seq VHDL, 1:1 çeviri (3.4, 1. kısım)
 
 - `hdl/vhdl/cmd_seq/` (yeni): `cmd_seq_core`, `cmd_seq`, `cmd_seq_axi4` VHDL-93'e elle, 1:1 çevrildi

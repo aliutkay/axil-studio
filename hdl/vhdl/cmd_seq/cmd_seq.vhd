@@ -1,10 +1,45 @@
 --------------------------------------------------------------------------------
 -- Entity      : cmd_seq
 -- Standard    : VHDL-93
--- Translated  : from hdl/cmd_seq/rtl/cmd_seq.v (1:1 translation,
---               roadmap step 3.4: synchronous reset and initial values are
---               kept on purpose as the later V3 gold; the `ifdef FORMAL
---               section of the Verilog original is not translated).
+-- Translated  : from hdl/cmd_seq/rtl/cmd_seq.v. The 1:1 translation (proven
+--               equal to the Verilog, tests/test_cmdseq_vhdl.py) is
+--               ref/cmd_seq.vhd. The `ifdef FORMAL section of the Verilog
+--               original is not translated.
+-- Reset       : docs/RESET_STANDARD.md (roadmap step 3.4, part 2), checked
+--               equal to ref/ after reset (V3, cmdseq_reset_v3.py).
+--               S_AXI_ARESETN comes from a reset bridge (RST-01, RST-21) and
+--               drives all control processes directly (no inverted rst net,
+--               RST-04, RST-13) and u_core.rst_n. Every control process resets
+--               all its registers asynchronously to compile-time constants
+--               (RST-08, RST-09, RST-12):
+--                 - timer_proc: timer=0.
+--                 - mw_proc: mw_state=M_IDLE (M_AXI_AWVALID/WVALID='0',
+--                   RST-21), aw_done='0', w_done='0', mw_orphan='0',
+--                   mw_done_p='0', mw_own_core='0'.
+--                 - mr_proc: mr_state=M_IDLE (M_AXI_ARVALID='0', RST-21),
+--                   mr_orphan='0', mr_done_p='0', mr_own_core='0'.
+--                 - slave_wr_proc: sw_state=SW_IDLE, s_bvalid='0' (RST-21),
+--                   s_bresp=OKAY, pt_wr_req='0', pt_wr_last='0',
+--                   cmd_run/cmd_stop/cmd_reset/cmd_step='0', b_we='0',
+--                   snap_en='0', pt_wr_run='0', err_halt='1', irq_en='0',
+--                   entry=0, irq_stat=0, imem_ptr=0, imem_phase='0', imem_cnt=0,
+--                   imem_sum=0, dmem_ptr=0, pub_bank='0', snap_cnt=0, sw_tmo=0.
+--                 - slave_rd_proc: sr_state=SR_IDLE, s_rvalid='0' (RST-21),
+--                   s_rresp=OKAY, pt_rd_req='0', pt_rd_last='0', sr_tmo=0.
+--               Unreset memories (RST-10, RST-12): imem, dmem.
+--               Unreset pure datapath / RAM output registers in separate
+--               clock-only processes (RST-11, RST-12):
+--                 - imem_proc / dmem_proc: core_imem_data, b_rdata,
+--                   core_d_rdata.
+--                 - mw_data_proc: mw_addr, mw_data, mw_strb, mw_prot, mw_resp
+--                   (qualified by M_AXI_AWVALID / M_AXI_WVALID / mw_done_p).
+--                 - mr_data_proc: mr_addr, mr_prot, mr_data, mr_resp
+--                   (qualified by M_AXI_ARVALID / mr_done_p).
+--                 - slave_wr_data_proc: sw_addr, sw_data, sw_strb, sw_prot,
+--                   imem_lo, b_waddr, b_wdata (loaded before use).
+--                 - slave_rd_data_proc: sr_addr, sr_prot, b_raddr, s_rdata
+--                   (qualified by S_AXI_RVALID).
+--               No := initial values on any signal (RST-07).
 --
 -- Module      : cmd_seq
 -- Description : Programmable command sequencer. AXI4-Lite slave towards the
@@ -156,18 +191,15 @@ architecture rtl of cmd_seq is
     constant C_PT_TMO_LE1 : std_logic := pt_tmo_le_one;
     constant C_PT_TIMEOUT : unsigned(31 downto 0) := to_unsigned(PT_TIMEOUT, 32);
 
-    signal clk : std_logic;
-    signal rst : std_logic;
-
-    -- Memories
+    -- Memories (unreset, RST-10, RST-07: no :=)
     constant IMEM_DEPTH : positive := 2**IMEM_AW;
     constant DMEM_DEPTH : positive := 2**(DMEM_AW + 1);
 
     type imem_t is array (0 to IMEM_DEPTH - 1) of std_logic_vector(63 downto 0);
     type dmem_t is array (0 to DMEM_DEPTH - 1) of std_logic_vector(31 downto 0);
 
-    signal imem : imem_t := (others => (others => '0'));
-    signal dmem : dmem_t := (others => (others => '0'));
+    signal imem : imem_t;
+    signal dmem : dmem_t;
 
     attribute syn_ramstyle : string;
     attribute ram_style    : string;
@@ -176,7 +208,7 @@ architecture rtl of cmd_seq is
     attribute syn_ramstyle of dmem : signal is "lsram";
     attribute ram_style    of dmem : signal is "block";
 
-    -- State (signals without initial in Verilog keep no := here)
+    -- Control and status registers (RST-07: no :=)
     signal snap_en    : std_logic;
     signal pt_wr_run  : std_logic;
     signal err_halt   : std_logic;
@@ -187,7 +219,7 @@ architecture rtl of cmd_seq is
     signal cmd_reset  : std_logic;
     signal cmd_step   : std_logic;
     signal irq_stat   : std_logic_vector(2 downto 0);
-    signal timer      : unsigned(31 downto 0) := (others => '0');
+    signal timer      : unsigned(31 downto 0);
     signal snap_cnt   : unsigned(31 downto 0);
     signal pub_bank   : std_logic;
     signal imem_ptr   : unsigned(IMEM_AW downto 0);
@@ -199,11 +231,11 @@ architecture rtl of cmd_seq is
 
     -- Core interconnect
     signal core_imem_addr : std_logic_vector(IMEM_AW-1 downto 0);
-    signal core_imem_data : std_logic_vector(63 downto 0) := (others => '0');
+    signal core_imem_data : std_logic_vector(63 downto 0);
     signal core_d_addr    : std_logic_vector(DMEM_AW-1 downto 0);
     signal core_d_we      : std_logic;
     signal core_d_wdata   : std_logic_vector(31 downto 0);
-    signal core_d_rdata   : std_logic_vector(31 downto 0) := (others => '0');
+    signal core_d_rdata   : std_logic_vector(31 downto 0);
     signal core_wr_req    : std_logic;
     signal core_rd_req    : std_logic;
     signal core_addr      : std_logic_vector(31 downto 0);
@@ -231,38 +263,38 @@ architecture rtl of cmd_seq is
     -- D-mem ports
     signal a_bank  : std_logic;
     signal a_addr  : std_logic_vector(DMEM_AW downto 0);
-    signal b_we    : std_logic := '0';
-    signal b_waddr : std_logic_vector(DMEM_AW downto 0) := (others => '0');
-    signal b_raddr : std_logic_vector(DMEM_AW downto 0) := (others => '0');
-    signal b_wdata : std_logic_vector(31 downto 0) := (others => '0');
-    signal b_rdata : std_logic_vector(31 downto 0) := (others => '0');
+    signal b_we    : std_logic;
+    signal b_waddr : std_logic_vector(DMEM_AW downto 0);
+    signal b_raddr : std_logic_vector(DMEM_AW downto 0);
+    signal b_wdata : std_logic_vector(31 downto 0);
+    signal b_rdata : std_logic_vector(31 downto 0);
     signal b_addr  : std_logic_vector(DMEM_AW downto 0);
 
     -- Pass-through requests
-    signal pt_wr_req   : std_logic := '0';
-    signal pt_rd_req   : std_logic := '0';
-    signal pt_wr_last  : std_logic := '0';
-    signal pt_rd_last  : std_logic := '0';
-    signal sw_addr     : std_logic_vector(31 downto 0) := (others => '0');
-    signal sw_data     : std_logic_vector(31 downto 0) := (others => '0');
-    signal sr_addr     : std_logic_vector(31 downto 0) := (others => '0');
-    signal sw_strb     : std_logic_vector(3 downto 0) := (others => '0');
-    signal sw_prot     : std_logic_vector(2 downto 0) := (others => '0');
-    signal sr_prot     : std_logic_vector(2 downto 0) := (others => '0');
+    signal pt_wr_req   : std_logic;
+    signal pt_rd_req   : std_logic;
+    signal pt_wr_last  : std_logic;
+    signal pt_rd_last  : std_logic;
+    signal sw_addr     : std_logic_vector(31 downto 0);
+    signal sw_data     : std_logic_vector(31 downto 0);
+    signal sr_addr     : std_logic_vector(31 downto 0);
+    signal sw_strb     : std_logic_vector(3 downto 0);
+    signal sw_prot     : std_logic_vector(2 downto 0);
+    signal sr_prot     : std_logic_vector(2 downto 0);
     signal pt_wr_block : std_logic;
 
     -- Master write engine
-    signal mw_state     : std_logic_vector(1 downto 0) := M_IDLE;
-    signal mw_own_core  : std_logic := '0';
-    signal mw_orphan    : std_logic := '0';
-    signal mw_done_p    : std_logic := '0';
-    signal aw_done      : std_logic := '0';
-    signal w_done       : std_logic := '0';
-    signal mw_addr      : std_logic_vector(31 downto 0) := (others => '0');
-    signal mw_data      : std_logic_vector(31 downto 0) := (others => '0');
-    signal mw_strb      : std_logic_vector(3 downto 0) := (others => '0');
-    signal mw_prot      : std_logic_vector(2 downto 0) := (others => '0');
-    signal mw_resp      : std_logic_vector(1 downto 0) := (others => '0');
+    signal mw_state     : std_logic_vector(1 downto 0);
+    signal mw_own_core  : std_logic;
+    signal mw_orphan    : std_logic;
+    signal mw_done_p    : std_logic;
+    signal aw_done      : std_logic;
+    signal w_done       : std_logic;
+    signal mw_addr      : std_logic_vector(31 downto 0);
+    signal mw_data      : std_logic_vector(31 downto 0);
+    signal mw_strb      : std_logic_vector(3 downto 0);
+    signal mw_prot      : std_logic_vector(2 downto 0);
+    signal mw_resp      : std_logic_vector(1 downto 0);
     signal mw_own_req   : std_logic;
     signal mw_take_core : std_logic;
     signal mw_take_pt   : std_logic;
@@ -270,22 +302,22 @@ architecture rtl of cmd_seq is
     signal pt_wr_taken  : std_logic;
 
     -- Master read engine
-    signal mr_state    : std_logic_vector(1 downto 0) := M_IDLE;
-    signal mr_own_core : std_logic := '0';
-    signal mr_orphan   : std_logic := '0';
-    signal mr_done_p   : std_logic := '0';
-    signal mr_addr     : std_logic_vector(31 downto 0) := (others => '0');
-    signal mr_data     : std_logic_vector(31 downto 0) := (others => '0');
-    signal mr_prot     : std_logic_vector(2 downto 0) := (others => '0');
-    signal mr_resp     : std_logic_vector(1 downto 0) := (others => '0');
+    signal mr_state    : std_logic_vector(1 downto 0);
+    signal mr_own_core : std_logic;
+    signal mr_orphan   : std_logic;
+    signal mr_done_p   : std_logic;
+    signal mr_addr     : std_logic_vector(31 downto 0);
+    signal mr_data     : std_logic_vector(31 downto 0);
+    signal mr_prot     : std_logic_vector(2 downto 0);
+    signal mr_resp     : std_logic_vector(1 downto 0);
     signal mr_own_req  : std_logic;
     signal pt_rd_done  : std_logic;
 
     -- Slave write path
-    signal sw_state  : std_logic_vector(1 downto 0) := SW_IDLE;
-    signal s_bresp   : std_logic_vector(1 downto 0) := OKAY;
-    signal s_bvalid  : std_logic := '0';
-    signal sw_tmo    : unsigned(31 downto 0) := (others => '0');
+    signal sw_state  : std_logic_vector(1 downto 0);
+    signal s_bresp   : std_logic_vector(1 downto 0);
+    signal s_bvalid  : std_logic;
+    signal sw_tmo    : unsigned(31 downto 0);
     signal s_awready : std_logic;
     signal sw_ofs    : std_logic_vector(15 downto 0);
     signal sw_dwin   : std_logic;
@@ -294,11 +326,11 @@ architecture rtl of cmd_seq is
     signal irq_set   : std_logic_vector(2 downto 0);
 
     -- Slave read path
-    signal sr_state  : std_logic_vector(2 downto 0) := SR_IDLE;
-    signal s_rdata   : std_logic_vector(31 downto 0) := (others => '0');
-    signal s_rresp   : std_logic_vector(1 downto 0) := OKAY;
-    signal s_rvalid  : std_logic := '0';
-    signal sr_tmo    : unsigned(31 downto 0) := (others => '0');
+    signal sr_state  : std_logic_vector(2 downto 0);
+    signal s_rdata   : std_logic_vector(31 downto 0);
+    signal s_rresp   : std_logic_vector(1 downto 0);
+    signal s_rvalid  : std_logic;
+    signal sr_tmo    : unsigned(31 downto 0);
     signal sr_ofs    : std_logic_vector(15 downto 0);
     signal sr_dwin   : std_logic;
     signal sr_didx   : std_logic_vector(DMEM_AW-1 downto 0);
@@ -309,34 +341,30 @@ architecture rtl of cmd_seq is
 
 begin
 
-    clk <= S_AXI_ACLK;
-    rst <= not S_AXI_ARESETN;
-
     g_reg_unpack : for gi in 0 to 15 generate
         core_reg_arr(gi) <= core_regs(32*gi + 31 downto 32*gi);
     end generate g_reg_unpack;
 
-    -- ------------------------------------------------------------------ timer
-    timer_proc : process (clk)
+    -- ------------------------------------------------------------------ timer (RST-01, RST-09)
+    timer_proc : process (S_AXI_ACLK, S_AXI_ARESETN)
     begin
-        if rising_edge(clk) then
-            if rst = '1' then
-                timer <= (others => '0');
-            else
-                timer <= timer + 1;
-            end if;
+        if S_AXI_ARESETN = '0' then
+            timer <= (others => '0');
+        elsif rising_edge(S_AXI_ACLK) then
+            timer <= timer + 1;
         end if;
     end process timer_proc;
 
-    -- ------------------------------------------------------------------ I-mem (read-first sync)
-    imem_we <= '1' when (rst = '0' and sw_state = SW_LOCAL and sw_strb = x"F" and
+    -- ------------------------------------------------------------------ I-mem (read-first sync, RST-10, RST-11)
+    -- sw_state is SW_IDLE during async reset, so imem_we is low without gating S_AXI_ARESETN
+    imem_we <= '1' when (sw_state = SW_LOCAL and sw_strb = x"F" and
                          sw_ofs = A_IMEM_DATA and core_busy = '0' and
                          core_paused = '0' and imem_ptr(IMEM_AW) = '0' and
                          imem_phase = '1') else '0';
 
-    imem_proc : process (clk)
+    imem_proc : process (S_AXI_ACLK)
     begin
-        if rising_edge(clk) then
+        if rising_edge(S_AXI_ACLK) then
             if imem_we = '1' then
                 imem(to_integer(imem_ptr(IMEM_AW-1 downto 0))) <= sw_data & imem_lo;
             end if;
@@ -344,7 +372,7 @@ begin
         end if;
     end process imem_proc;
 
-    -- ------------------------------------------------------------------ D-mem dual-port
+    -- ------------------------------------------------------------------ D-mem dual-port (RST-10, RST-11)
     -- Both ports have read-first semantics (VHDL reads occur before signal update).
     -- Port B precedes Port A so Port A (core_d_we) wins on same-address collision,
     -- matching Yosys's write-port priority for the two always blocks in cmd_seq.v.
@@ -352,9 +380,9 @@ begin
     a_addr <= a_bank & core_d_addr;
     b_addr <= b_waddr when b_we = '1' else b_raddr;
 
-    dmem_proc : process (clk)
+    dmem_proc : process (S_AXI_ACLK)
     begin
-        if rising_edge(clk) then
+        if rising_edge(S_AXI_ACLK) then
             if b_we = '1' then
                 dmem(to_integer(unsigned(b_addr))) <= b_wdata;
             else
@@ -388,64 +416,84 @@ begin
     pt_wr_done   <= mw_done_p and (not mw_own_core) and pt_wr_req;
     pt_wr_taken  <= '1' when (mw_state /= M_IDLE and mw_own_core = '0' and mw_orphan = '0') else '0';
 
-    mw_proc : process (clk)
+    mw_proc : process (S_AXI_ACLK, S_AXI_ARESETN)
     begin
-        if rising_edge(clk) then
+        if S_AXI_ARESETN = '0' then
+            mw_state    <= M_IDLE;
+            aw_done     <= '0';
+            w_done      <= '0';
+            mw_orphan   <= '0';
+            mw_done_p   <= '0';
+            mw_own_core <= '0';
+        elsif rising_edge(S_AXI_ACLK) then
             mw_done_p <= '0';
-            if rst = '1' then
-                mw_state  <= M_IDLE;
-                aw_done   <= '0';
-                w_done    <= '0';
-                mw_orphan <= '0';
-            else
-                case mw_state is
-                    when M_IDLE =>
-                        aw_done   <= '0';
-                        w_done    <= '0';
-                        mw_orphan <= '0';
-                        if mw_done_p = '0' and mw_take_core = '1' then
-                            mw_own_core <= '1';
-                            mw_addr     <= core_addr;
-                            mw_data     <= core_wr_data;
-                            mw_strb     <= x"F";
-                            mw_prot     <= "000";
-                            mw_state    <= M_ADDR;
-                        elsif mw_done_p = '0' and mw_take_pt = '1' then
-                            mw_own_core <= '0';
-                            mw_addr     <= sw_addr;
-                            mw_data     <= sw_data;
-                            mw_strb     <= sw_strb;
-                            mw_prot     <= sw_prot;
-                            mw_state    <= M_ADDR;
-                        end if;
+            case mw_state is
+                when M_IDLE =>
+                    aw_done   <= '0';
+                    w_done    <= '0';
+                    mw_orphan <= '0';
+                    if mw_done_p = '0' and mw_take_core = '1' then
+                        mw_own_core <= '1';
+                        mw_state    <= M_ADDR;
+                    elsif mw_done_p = '0' and mw_take_pt = '1' then
+                        mw_own_core <= '0';
+                        mw_state    <= M_ADDR;
+                    end if;
 
-                    when M_ADDR =>
-                        if mw_own_req = '0' then
-                            mw_orphan <= '1';
-                        end if;
-                        if M_AXI_AWREADY = '1' then
-                            aw_done <= '1';
-                        end if;
-                        if M_AXI_WREADY = '1' then
-                            w_done <= '1';
-                        end if;
-                        if (aw_done = '1' or M_AXI_AWREADY = '1') and (w_done = '1' or M_AXI_WREADY = '1') then
-                            mw_state <= M_RESP;
-                        end if;
+                when M_ADDR =>
+                    if mw_own_req = '0' then
+                        mw_orphan <= '1';
+                    end if;
+                    if M_AXI_AWREADY = '1' then
+                        aw_done <= '1';
+                    end if;
+                    if M_AXI_WREADY = '1' then
+                        w_done <= '1';
+                    end if;
+                    if (aw_done = '1' or M_AXI_AWREADY = '1') and (w_done = '1' or M_AXI_WREADY = '1') then
+                        mw_state <= M_RESP;
+                    end if;
 
-                    when others =>  -- M_RESP
-                        if mw_own_req = '0' then
-                            mw_orphan <= '1';
-                        end if;
-                        if M_AXI_BVALID = '1' then
-                            mw_resp   <= M_AXI_BRESP;
-                            mw_done_p <= (not mw_orphan) and mw_own_req;
-                            mw_state  <= M_IDLE;
-                        end if;
-                end case;
-            end if;
+                when others =>  -- M_RESP
+                    if mw_own_req = '0' then
+                        mw_orphan <= '1';
+                    end if;
+                    if M_AXI_BVALID = '1' then
+                        mw_done_p <= (not mw_orphan) and mw_own_req;
+                        mw_state  <= M_IDLE;
+                    end if;
+            end case;
         end if;
     end process mw_proc;
+
+    -- Master write datapath: unreset (RST-11, RST-12)
+    mw_data_proc : process (S_AXI_ACLK)
+    begin
+        if rising_edge(S_AXI_ACLK) then
+            case mw_state is
+                when M_IDLE =>
+                    if mw_done_p = '0' and mw_take_core = '1' then
+                        mw_addr <= core_addr;
+                        mw_data <= core_wr_data;
+                        mw_strb <= x"F";
+                        mw_prot <= "000";
+                    elsif mw_done_p = '0' and mw_take_pt = '1' then
+                        mw_addr <= sw_addr;
+                        mw_data <= sw_data;
+                        mw_strb <= sw_strb;
+                        mw_prot <= sw_prot;
+                    end if;
+
+                when M_ADDR =>
+                    null;
+
+                when others =>  -- M_RESP
+                    if M_AXI_BVALID = '1' then
+                        mw_resp <= M_AXI_BRESP;
+                    end if;
+            end case;
+        end if;
+    end process mw_data_proc;
 
     -- read engine
     mr_own_req <= core_rd_req when mr_own_core = '1' else pt_rd_req;
@@ -458,51 +506,71 @@ begin
     core_rd_done <= mr_done_p and mr_own_core and core_rd_req;
     pt_rd_done   <= mr_done_p and (not mr_own_core) and pt_rd_req;
 
-    mr_proc : process (clk)
+    mr_proc : process (S_AXI_ACLK, S_AXI_ARESETN)
     begin
-        if rising_edge(clk) then
+        if S_AXI_ARESETN = '0' then
+            mr_state    <= M_IDLE;
+            mr_orphan   <= '0';
+            mr_done_p   <= '0';
+            mr_own_core <= '0';
+        elsif rising_edge(S_AXI_ACLK) then
             mr_done_p <= '0';
-            if rst = '1' then
-                mr_state  <= M_IDLE;
-                mr_orphan <= '0';
-            else
-                case mr_state is
-                    when M_IDLE =>
-                        mr_orphan <= '0';
-                        if mr_done_p = '0' and core_rd_req = '1' then
-                            mr_own_core <= '1';
-                            mr_addr     <= core_addr;
-                            mr_prot     <= "000";
-                            mr_state    <= M_ADDR;
-                        elsif mr_done_p = '0' and pt_rd_req = '1' and pt_rd_last = '0' then
-                            mr_own_core <= '0';
-                            mr_addr     <= sr_addr;
-                            mr_prot     <= sr_prot;
-                            mr_state    <= M_ADDR;
-                        end if;
+            case mr_state is
+                when M_IDLE =>
+                    mr_orphan <= '0';
+                    if mr_done_p = '0' and core_rd_req = '1' then
+                        mr_own_core <= '1';
+                        mr_state    <= M_ADDR;
+                    elsif mr_done_p = '0' and pt_rd_req = '1' and pt_rd_last = '0' then
+                        mr_own_core <= '0';
+                        mr_state    <= M_ADDR;
+                    end if;
 
-                    when M_ADDR =>
-                        if mr_own_req = '0' then
-                            mr_orphan <= '1';
-                        end if;
-                        if M_AXI_ARREADY = '1' then
-                            mr_state <= M_RESP;
-                        end if;
+                when M_ADDR =>
+                    if mr_own_req = '0' then
+                        mr_orphan <= '1';
+                    end if;
+                    if M_AXI_ARREADY = '1' then
+                        mr_state <= M_RESP;
+                    end if;
 
-                    when others =>  -- M_RESP
-                        if mr_own_req = '0' then
-                            mr_orphan <= '1';
-                        end if;
-                        if M_AXI_RVALID = '1' then
-                            mr_data   <= M_AXI_RDATA;
-                            mr_resp   <= M_AXI_RRESP;
-                            mr_done_p <= (not mr_orphan) and mr_own_req;
-                            mr_state  <= M_IDLE;
-                        end if;
-                end case;
-            end if;
+                when others =>  -- M_RESP
+                    if mr_own_req = '0' then
+                        mr_orphan <= '1';
+                    end if;
+                    if M_AXI_RVALID = '1' then
+                        mr_done_p <= (not mr_orphan) and mr_own_req;
+                        mr_state  <= M_IDLE;
+                    end if;
+            end case;
         end if;
     end process mr_proc;
+
+    -- Master read datapath: unreset (RST-11, RST-12)
+    mr_data_proc : process (S_AXI_ACLK)
+    begin
+        if rising_edge(S_AXI_ACLK) then
+            case mr_state is
+                when M_IDLE =>
+                    if mr_done_p = '0' and core_rd_req = '1' then
+                        mr_addr <= core_addr;
+                        mr_prot <= "000";
+                    elsif mr_done_p = '0' and pt_rd_req = '1' and pt_rd_last = '0' then
+                        mr_addr <= sr_addr;
+                        mr_prot <= sr_prot;
+                    end if;
+
+                when M_ADDR =>
+                    null;
+
+                when others =>  -- M_RESP
+                    if M_AXI_RVALID = '1' then
+                        mr_data <= M_AXI_RDATA;
+                        mr_resp <= M_AXI_RRESP;
+                    end if;
+            end case;
+        end if;
+    end process mr_data_proc;
 
     -- ------------------------------------------------------------------ slave: write path
     s_awready     <= '1' when (sw_state = SW_IDLE and S_AXI_AWVALID = '1' and S_AXI_WVALID = '1') else '0';
@@ -524,11 +592,35 @@ begin
 
     irq_set <= core_irq & core_err_p & core_done_p;
 
-    slave_wr_proc : process (clk)
+    slave_wr_proc : process (S_AXI_ACLK, S_AXI_ARESETN)
         variable v_irq_clr : std_logic_vector(2 downto 0);
-        variable v_b_bank  : std_logic;
     begin
-        if rising_edge(clk) then
+        if S_AXI_ARESETN = '0' then
+            sw_state   <= SW_IDLE;
+            s_bvalid   <= '0';
+            s_bresp    <= OKAY;
+            pt_wr_req  <= '0';
+            pt_wr_last <= '0';
+            cmd_run    <= '0';
+            cmd_stop   <= '0';
+            cmd_reset  <= '0';
+            cmd_step   <= '0';
+            b_we       <= '0';
+            snap_en    <= '0';
+            pt_wr_run  <= '0';
+            err_halt   <= '1';
+            irq_en     <= '0';
+            entry      <= (others => '0');
+            irq_stat   <= (others => '0');
+            imem_ptr   <= (others => '0');
+            imem_phase <= '0';
+            imem_cnt   <= (others => '0');
+            imem_sum   <= (others => '0');
+            dmem_ptr   <= (others => '0');
+            pub_bank   <= '0';
+            snap_cnt   <= (others => '0');
+            sw_tmo     <= (others => '0');
+        elsif rising_edge(S_AXI_ACLK) then
             cmd_run   <= '0';
             cmd_stop  <= '0';
             cmd_reset <= '0';
@@ -536,160 +628,160 @@ begin
             b_we      <= '0';
             v_irq_clr := "000";
 
-            if rst = '1' then
-                sw_state   <= SW_IDLE;
-                s_bvalid   <= '0';
-                pt_wr_req  <= '0';
-                pt_wr_last <= '0';
-                snap_en    <= '0';
-                pt_wr_run  <= '0';
-                err_halt   <= '1';
-                irq_en     <= '0';
-                entry      <= (others => '0');
-                irq_stat   <= (others => '0');
-                imem_ptr   <= (others => '0');
-                imem_phase <= '0';
-                imem_cnt   <= (others => '0');
-                imem_sum   <= (others => '0');
-                dmem_ptr   <= (others => '0');
-                pub_bank   <= '0';
-                snap_cnt   <= (others => '0');
-            else
-                if core_snap = '1' then
-                    snap_cnt <= snap_cnt + 1;
-                    if snap_en = '1' then
-                        pub_bank <= not pub_bank;
-                    end if;
+            if core_snap = '1' then
+                snap_cnt <= snap_cnt + 1;
+                if snap_en = '1' then
+                    pub_bank <= not pub_bank;
                 end if;
-
-                case sw_state is
-                    when SW_IDLE =>
-                        if S_AXI_AWVALID = '1' and S_AXI_WVALID = '1' then
-                            sw_addr <= S_AXI_AWADDR;
-                            sw_data <= S_AXI_WDATA;
-                            sw_strb <= S_AXI_WSTRB;
-                            sw_prot <= S_AXI_AWPROT;
-                            if is_self(S_AXI_AWADDR) then
-                                sw_state <= SW_LOCAL;
-                            elsif not is_fwd(S_AXI_AWADDR) then
-                                s_bresp  <= DECERR;
-                                s_bvalid <= '1';
-                                sw_state <= SW_RESP;
-                            elsif pt_wr_block = '1' then
-                                s_bresp  <= SLVERR;
-                                s_bvalid <= '1';
-                                sw_state <= SW_RESP;
-                            else
-                                pt_wr_req  <= '1';
-                                pt_wr_last <= C_PT_TMO_LE1;
-                                sw_tmo     <= (others => '0');
-                                sw_state   <= SW_PT;
-                            end if;
-                        end if;
-
-                    when SW_LOCAL =>
-                        s_bresp <= OKAY;
-                        if snap_en = '1' then
-                            v_b_bank := pub_bank;
-                        else
-                            v_b_bank := '0';
-                        end if;
-                        if sw_strb /= x"F" then
-                            s_bresp <= SLVERR;
-                        elsif sw_ofs = A_CTRL then
-                            cmd_run   <= sw_data(0);
-                            cmd_stop  <= sw_data(1);
-                            cmd_reset <= sw_data(2);
-                            cmd_step  <= sw_data(3);
-                            snap_en   <= sw_data(4);
-                            pt_wr_run <= sw_data(5);
-                            err_halt  <= sw_data(6);
-                            irq_en    <= sw_data(7);
-                        elsif sw_ofs = A_ENTRY then
-                            entry <= sw_data(IMEM_AW-1 downto 0);
-                        elsif sw_ofs = A_IMEM_PTR then
-                            imem_ptr   <= unsigned('0' & sw_data(IMEM_AW-1 downto 0));
-                            imem_phase <= '0';
-                            imem_cnt   <= (others => '0');
-                            imem_sum   <= (others => '0');
-                        elsif sw_ofs = A_IMEM_DATA then
-                            if core_busy = '1' or core_paused = '1' or imem_ptr(IMEM_AW) = '1' then
-                                s_bresp <= SLVERR;
-                            else
-                                imem_sum <= imem_sum + unsigned(sw_data);
-                                if imem_phase = '0' then
-                                    imem_lo    <= sw_data;
-                                    imem_phase <= '1';
-                                else
-                                    imem_ptr   <= imem_ptr + 1;
-                                    imem_cnt   <= imem_cnt + 1;
-                                    imem_phase <= '0';
-                                end if;
-                            end if;
-                        elsif sw_ofs = A_DMEM_PTR then
-                            dmem_ptr <= unsigned('0' & sw_data(DMEM_AW-1 downto 0));
-                        elsif sw_ofs = A_DMEM_DATA then
-                            if dmem_ptr(DMEM_AW) = '1' then
-                                s_bresp <= SLVERR;
-                            else
-                                b_waddr  <= v_b_bank & std_logic_vector(dmem_ptr(DMEM_AW-1 downto 0));
-                                b_wdata  <= sw_data;
-                                b_we     <= '1';
-                                dmem_ptr <= dmem_ptr + 1;
-                            end if;
-                        elsif sw_ofs = A_IRQ_STAT then
-                            v_irq_clr := sw_data(2 downto 0);
-                        elsif sw_dwin = '1' then
-                            b_waddr <= v_b_bank & sw_didx;
-                            b_wdata <= sw_data;
-                            b_we    <= '1';
-                        elsif sw_ro = '1' then
-                            s_bresp <= SLVERR;
-                        else
-                            s_bresp <= DECERR;
-                        end if;
-                        s_bvalid <= '1';
-                        sw_state <= SW_RESP;
-
-                    when SW_PT =>
-                        if pt_wr_done = '1' then
-                            pt_wr_req  <= '0';
-                            pt_wr_last <= '0';
-                            s_bresp    <= mw_resp;
-                            s_bvalid   <= '1';
-                            sw_state   <= SW_RESP;
-                        elsif pt_wr_taken = '0' and pt_wr_block = '1' then
-                            pt_wr_req  <= '0';
-                            pt_wr_last <= '0';
-                            s_bresp    <= SLVERR;
-                            s_bvalid   <= '1';
-                            sw_state   <= SW_RESP;
-                        elsif pt_wr_last = '1' then
-                            pt_wr_req  <= '0';
-                            pt_wr_last <= '0';
-                            s_bresp    <= SLVERR;
-                            s_bvalid   <= '1';
-                            sw_state   <= SW_RESP;
-                        else
-                            sw_tmo <= sw_tmo + 1;
-                            if (sw_tmo + 2) >= C_PT_TIMEOUT then
-                                pt_wr_last <= '1';
-                            else
-                                pt_wr_last <= '0';
-                            end if;
-                        end if;
-
-                    when others =>  -- SW_RESP
-                        if S_AXI_BREADY = '1' then
-                            s_bvalid <= '0';
-                            sw_state <= SW_IDLE;
-                        end if;
-                end case;
-
-                irq_stat <= (irq_stat and (not v_irq_clr)) or irq_set;
             end if;
+
+            case sw_state is
+                when SW_IDLE =>
+                    if S_AXI_AWVALID = '1' and S_AXI_WVALID = '1' then
+                        if is_self(S_AXI_AWADDR) then
+                            sw_state <= SW_LOCAL;
+                        elsif not is_fwd(S_AXI_AWADDR) then
+                            s_bresp  <= DECERR;
+                            s_bvalid <= '1';
+                            sw_state <= SW_RESP;
+                        elsif pt_wr_block = '1' then
+                            s_bresp  <= SLVERR;
+                            s_bvalid <= '1';
+                            sw_state <= SW_RESP;
+                        else
+                            pt_wr_req  <= '1';
+                            pt_wr_last <= C_PT_TMO_LE1;
+                            sw_tmo     <= (others => '0');
+                            sw_state   <= SW_PT;
+                        end if;
+                    end if;
+
+                when SW_LOCAL =>
+                    s_bresp <= OKAY;
+                    if sw_strb /= x"F" then
+                        s_bresp <= SLVERR;
+                    elsif sw_ofs = A_CTRL then
+                        cmd_run   <= sw_data(0);
+                        cmd_stop  <= sw_data(1);
+                        cmd_reset <= sw_data(2);
+                        cmd_step  <= sw_data(3);
+                        snap_en   <= sw_data(4);
+                        pt_wr_run <= sw_data(5);
+                        err_halt  <= sw_data(6);
+                        irq_en    <= sw_data(7);
+                    elsif sw_ofs = A_ENTRY then
+                        entry <= sw_data(IMEM_AW-1 downto 0);
+                    elsif sw_ofs = A_IMEM_PTR then
+                        imem_ptr   <= unsigned('0' & sw_data(IMEM_AW-1 downto 0));
+                        imem_phase <= '0';
+                        imem_cnt   <= (others => '0');
+                        imem_sum   <= (others => '0');
+                    elsif sw_ofs = A_IMEM_DATA then
+                        if core_busy = '1' or core_paused = '1' or imem_ptr(IMEM_AW) = '1' then
+                            s_bresp <= SLVERR;
+                        else
+                            imem_sum <= imem_sum + unsigned(sw_data);
+                            if imem_phase = '0' then
+                                imem_phase <= '1';
+                            else
+                                imem_ptr   <= imem_ptr + 1;
+                                imem_cnt   <= imem_cnt + 1;
+                                imem_phase <= '0';
+                            end if;
+                        end if;
+                    elsif sw_ofs = A_DMEM_PTR then
+                        dmem_ptr <= unsigned('0' & sw_data(DMEM_AW-1 downto 0));
+                    elsif sw_ofs = A_DMEM_DATA then
+                        if dmem_ptr(DMEM_AW) = '1' then
+                            s_bresp <= SLVERR;
+                        else
+                            b_we     <= '1';
+                            dmem_ptr <= dmem_ptr + 1;
+                        end if;
+                    elsif sw_ofs = A_IRQ_STAT then
+                        v_irq_clr := sw_data(2 downto 0);
+                    elsif sw_dwin = '1' then
+                        b_we <= '1';
+                    elsif sw_ro = '1' then
+                        s_bresp <= SLVERR;
+                    else
+                        s_bresp <= DECERR;
+                    end if;
+                    s_bvalid <= '1';
+                    sw_state <= SW_RESP;
+
+                when SW_PT =>
+                    if pt_wr_done = '1' then
+                        pt_wr_req  <= '0';
+                        pt_wr_last <= '0';
+                        s_bresp    <= mw_resp;
+                        s_bvalid   <= '1';
+                        sw_state   <= SW_RESP;
+                    elsif pt_wr_taken = '0' and pt_wr_block = '1' then
+                        pt_wr_req  <= '0';
+                        pt_wr_last <= '0';
+                        s_bresp    <= SLVERR;
+                        s_bvalid   <= '1';
+                        sw_state   <= SW_RESP;
+                    elsif pt_wr_last = '1' then
+                        pt_wr_req  <= '0';
+                        pt_wr_last <= '0';
+                        s_bresp    <= SLVERR;
+                        s_bvalid   <= '1';
+                        sw_state   <= SW_RESP;
+                    else
+                        sw_tmo <= sw_tmo + 1;
+                        if (sw_tmo + 2) >= C_PT_TIMEOUT then
+                            pt_wr_last <= '1';
+                        else
+                            pt_wr_last <= '0';
+                        end if;
+                    end if;
+
+                when others =>  -- SW_RESP
+                    if S_AXI_BREADY = '1' then
+                        s_bvalid <= '0';
+                        sw_state <= SW_IDLE;
+                    end if;
+            end case;
+
+            irq_stat <= (irq_stat and (not v_irq_clr)) or irq_set;
         end if;
     end process slave_wr_proc;
+
+    -- Slave write datapath: unreset (RST-11, RST-12)
+    slave_wr_data_proc : process (S_AXI_ACLK)
+        variable v_b_bank : std_logic;
+    begin
+        if rising_edge(S_AXI_ACLK) then
+            if sw_state = SW_IDLE and S_AXI_AWVALID = '1' and S_AXI_WVALID = '1' then
+                sw_addr <= S_AXI_AWADDR;
+                sw_data <= S_AXI_WDATA;
+                sw_strb <= S_AXI_WSTRB;
+                sw_prot <= S_AXI_AWPROT;
+            elsif sw_state = SW_LOCAL and sw_strb = x"F" then
+                if snap_en = '1' then
+                    v_b_bank := pub_bank;
+                else
+                    v_b_bank := '0';
+                end if;
+                if sw_ofs = A_IMEM_DATA then
+                    if core_busy = '0' and core_paused = '0' and
+                       imem_ptr(IMEM_AW) = '0' and imem_phase = '0' then
+                        imem_lo <= sw_data;
+                    end if;
+                elsif sw_ofs = A_DMEM_DATA then
+                    if dmem_ptr(DMEM_AW) = '0' then
+                        b_waddr <= v_b_bank & std_logic_vector(dmem_ptr(DMEM_AW-1 downto 0));
+                        b_wdata <= sw_data;
+                    end if;
+                elsif sw_dwin = '1' then
+                    b_waddr <= v_b_bank & sw_didx;
+                    b_wdata <= sw_data;
+                end if;
+            end if;
+        end if;
+    end process slave_wr_data_proc;
 
     -- ------------------------------------------------------------------ slave: read path
     S_AXI_ARREADY <= '1' when sr_state = SR_IDLE else '0';
@@ -771,101 +863,131 @@ begin
         end case;
     end process csr_rd_proc;
 
-    slave_rd_proc : process (clk)
-        variable v_b_bank : std_logic;
+    slave_rd_proc : process (S_AXI_ACLK, S_AXI_ARESETN)
     begin
-        if rising_edge(clk) then
-            if rst = '1' then
-                sr_state   <= SR_IDLE;
-                s_rvalid   <= '0';
-                pt_rd_req  <= '0';
-                pt_rd_last <= '0';
-            else
-                case sr_state is
-                    when SR_IDLE =>
-                        if S_AXI_ARVALID = '1' then
-                            sr_addr <= S_AXI_ARADDR;
-                            sr_prot <= S_AXI_ARPROT;
-                            if is_self(S_AXI_ARADDR) then
-                                sr_state <= SR_LOCAL;
-                            elsif not is_fwd(S_AXI_ARADDR) then
-                                s_rdata  <= (others => '0');
-                                s_rresp  <= DECERR;
-                                s_rvalid <= '1';
-                                sr_state <= SR_RESP;
-                            else
-                                pt_rd_req  <= '1';
-                                pt_rd_last <= C_PT_TMO_LE1;
-                                sr_tmo     <= (others => '0');
-                                sr_state   <= SR_PT;
-                            end if;
-                        end if;
-
-                    when SR_LOCAL =>
-                        if snap_en = '1' then
-                            v_b_bank := pub_bank;
-                        else
-                            v_b_bank := '0';
-                        end if;
-                        if sr_dwin = '1' then
-                            b_raddr  <= v_b_bank & sr_didx;
-                            sr_state <= SR_DMEM;
-                        else
-                            if csr_ok = '1' then
-                                s_rdata <= csr_rdata;
-                                s_rresp <= OKAY;
-                            else
-                                s_rdata <= (others => '0');
-                                s_rresp <= DECERR;
-                            end if;
+        if S_AXI_ARESETN = '0' then
+            sr_state   <= SR_IDLE;
+            s_rvalid   <= '0';
+            s_rresp    <= OKAY;
+            pt_rd_req  <= '0';
+            pt_rd_last <= '0';
+            sr_tmo     <= (others => '0');
+        elsif rising_edge(S_AXI_ACLK) then
+            case sr_state is
+                when SR_IDLE =>
+                    if S_AXI_ARVALID = '1' then
+                        if is_self(S_AXI_ARADDR) then
+                            sr_state <= SR_LOCAL;
+                        elsif not is_fwd(S_AXI_ARADDR) then
+                            s_rresp  <= DECERR;
                             s_rvalid <= '1';
                             sr_state <= SR_RESP;
+                        else
+                            pt_rd_req  <= '1';
+                            pt_rd_last <= C_PT_TMO_LE1;
+                            sr_tmo     <= (others => '0');
+                            sr_state   <= SR_PT;
                         end if;
+                    end if;
 
-                    when SR_DMEM =>
-                        if b_we = '0' then
-                            sr_state <= SR_DMEM2;
+                when SR_LOCAL =>
+                    if sr_dwin = '1' then
+                        sr_state <= SR_DMEM;
+                    else
+                        if csr_ok = '1' then
+                            s_rresp <= OKAY;
+                        else
+                            s_rresp <= DECERR;
                         end if;
-
-                    when SR_DMEM2 =>
-                        s_rdata  <= b_rdata;
-                        s_rresp  <= OKAY;
                         s_rvalid <= '1';
                         sr_state <= SR_RESP;
+                    end if;
 
-                    when SR_PT =>
-                        if pt_rd_done = '1' then
-                            pt_rd_req  <= '0';
-                            pt_rd_last <= '0';
-                            s_rdata    <= mr_data;
-                            s_rresp    <= mr_resp;
-                            s_rvalid   <= '1';
-                            sr_state   <= SR_RESP;
-                        elsif pt_rd_last = '1' then
-                            pt_rd_req  <= '0';
-                            pt_rd_last <= '0';
-                            s_rdata    <= (others => '0');
-                            s_rresp    <= SLVERR;
-                            s_rvalid   <= '1';
-                            sr_state   <= SR_RESP;
+                when SR_DMEM =>
+                    if b_we = '0' then
+                        sr_state <= SR_DMEM2;
+                    end if;
+
+                when SR_DMEM2 =>
+                    s_rresp  <= OKAY;
+                    s_rvalid <= '1';
+                    sr_state <= SR_RESP;
+
+                when SR_PT =>
+                    if pt_rd_done = '1' then
+                        pt_rd_req  <= '0';
+                        pt_rd_last <= '0';
+                        s_rresp    <= mr_resp;
+                        s_rvalid   <= '1';
+                        sr_state   <= SR_RESP;
+                    elsif pt_rd_last = '1' then
+                        pt_rd_req  <= '0';
+                        pt_rd_last <= '0';
+                        s_rresp    <= SLVERR;
+                        s_rvalid   <= '1';
+                        sr_state   <= SR_RESP;
+                    else
+                        sr_tmo <= sr_tmo + 1;
+                        if (sr_tmo + 2) >= C_PT_TIMEOUT then
+                            pt_rd_last <= '1';
                         else
-                            sr_tmo <= sr_tmo + 1;
-                            if (sr_tmo + 2) >= C_PT_TIMEOUT then
-                                pt_rd_last <= '1';
-                            else
-                                pt_rd_last <= '0';
-                            end if;
+                            pt_rd_last <= '0';
                         end if;
+                    end if;
 
-                    when others =>  -- SR_RESP
-                        if S_AXI_RREADY = '1' then
-                            s_rvalid <= '0';
-                            sr_state <= SR_IDLE;
-                        end if;
-                end case;
-            end if;
+                when others =>  -- SR_RESP
+                    if S_AXI_RREADY = '1' then
+                        s_rvalid <= '0';
+                        sr_state <= SR_IDLE;
+                    end if;
+            end case;
         end if;
     end process slave_rd_proc;
+
+    -- Slave read datapath: unreset (RST-11, RST-12)
+    slave_rd_data_proc : process (S_AXI_ACLK)
+        variable v_b_bank : std_logic;
+    begin
+        if rising_edge(S_AXI_ACLK) then
+            case sr_state is
+                when SR_IDLE =>
+                    if S_AXI_ARVALID = '1' then
+                        sr_addr <= S_AXI_ARADDR;
+                        sr_prot <= S_AXI_ARPROT;
+                        if not is_self(S_AXI_ARADDR) and not is_fwd(S_AXI_ARADDR) then
+                            s_rdata <= (others => '0');
+                        end if;
+                    end if;
+
+                when SR_LOCAL =>
+                    if snap_en = '1' then
+                        v_b_bank := pub_bank;
+                    else
+                        v_b_bank := '0';
+                    end if;
+                    if sr_dwin = '1' then
+                        b_raddr <= v_b_bank & sr_didx;
+                    elsif csr_ok = '1' then
+                        s_rdata <= csr_rdata;
+                    else
+                        s_rdata <= (others => '0');
+                    end if;
+
+                when SR_DMEM2 =>
+                    s_rdata <= b_rdata;
+
+                when SR_PT =>
+                    if pt_rd_done = '1' then
+                        s_rdata <= mr_data;
+                    elsif pt_rd_last = '1' then
+                        s_rdata <= (others => '0');
+                    end if;
+
+                when others =>
+                    null;
+            end case;
+        end if;
+    end process slave_rd_data_proc;
 
     o_irq <= '1' when (irq_en = '1' and irq_stat /= "000") else '0';
 
@@ -878,8 +1000,8 @@ begin
             BUS_TIMEOUT => BUS_TIMEOUT
         )
         port map (
-            clk       => clk,
-            rst       => rst,
+            clk       => S_AXI_ACLK,
+            rst_n     => S_AXI_ARESETN,
             run       => cmd_run,
             stop      => cmd_stop,
             reset     => cmd_reset,

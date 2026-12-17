@@ -1,0 +1,18 @@
+BOUNDED(14) [btor btormc] (432.0s) | polarfire: LUT 3831->None MX4 9->0 FF 1420->None CARRY 551->None RAM 4->None cyclonev: LUT 36677->None MX4 0->0 FF 17867->None CARRY 716->None RAM 4->None | seq_defaults (cmd_seq: defaults)
+BOUNDED(16) [btor btormc] (1341.5s) | polarfire: LUT 3579->None MX4 3->0 FF 1406->None CARRY 533->None RAM 8->None cyclonev: LUT 3345->None MX4 0->0 FF 2236->None CARRY 715->None RAM 0->None | seq_small (cmd_seq: IMEM_AW=3 DMEM_AW=2 PT_TIMEOUT=4 BUS_TIMEOUT=4)
+TIMEOUT [btor btormc] (1800.9s) | seq_min_tmo (cmd_seq: SELF_ID=0x5a ADDR_CHECK=1 SELF_HI=0x80 FWD_BASE=0x805a0000 FWD_MASK=0xffff0000 IMEM_AW=1 DMEM_AW=1 PT_TIMEOUT=1 BUS_TIMEOUT=0)
+UNSATISFIABLE
+
+TIMEOUT
+
+BOUNDED(14) [btor btormc] (774.6s) | polarfire: LUT 3889->None MX4 10->0 FF 1433->None CARRY 554->None RAM 6->None cyclonev: LUT 71465->None MX4 0->0 FF 34264->None CARRY 719->None RAM 7->None | seq_large_tmo65535 (cmd_seq: SELF_ID=0x33 ADDR_CHECK=1 SELF_HI=0x80 FWD_BASE=0x80000000 FWD_MASK=0xff000000 IMEM_AW=10 DMEM_AW=9 PT_TIMEOUT=65535 BUS_TIMEOUT=1)
+BOUNDED(14) [btor btormc] (772.5s) | polarfire: LUT 3846->3724 MX4 9->9 FF 1422->1435 CARRY 551->551 RAM 4->4 cyclonev: LUT 36760->36651 MX4 0->0 FF 17869->17847 CARRY 716->716 RAM 4->13 | axi4_defaults (cmd_seq_axi4: defaults)
+TIMEOUT [btor btormc] (1801.6s) | axi4_small_ids (cmd_seq_axi4: SELF_ID=0x4 ADDR_CHECK=1 SELF_HI=0x12 FWD_BASE=0x12040000 FWD_MASK=0xfffc0000 IMEM_AW=3 DMEM_AW=2 PT_TIMEOUT=8 BUS_TIMEOUT=8 S_ID_WIDTH=4 M_ID_WIDTH=8)
+t bound k = 15 UNSATISFIABLE
+
+TIMEOUT
+
+MUTATION mut_wrong_reset_val: CAUGHT (FAIL, 3.8s)
+MUTATION mut_missing_port_reset: CAUGHT (FAIL, 3.3s)
+MUTATION mut_soft_reset_behavior: CAUGHT (FAIL, 2.1s)
+MUTATION mut_axi4_missing_bid_reset: CAUGHT (FAIL, 3.2s)
