@@ -10,6 +10,28 @@
   {"name": "NIN", "min": 0, "max": 32, "default": 5, "desc": "Number of input bits (0: no inputs)"},
   {"name": "DEFAULT_OUTPUT", "min": 0, "max": "0xFFFFFFFF", "default": 0, "desc": "Output value after reset"}
  ],
+ "checks": [
+  {"expr": "DEFAULT_OUTPUT >> NOUT == 0",
+   "msg": {"en": "Outputs after reset: bits above the outputs are set", "tr": "Reset sonrası çıkışlar: çıkış sayısının üstünde bit var"}}
+ ],
+ "core": {"entity": "axilgpio_core", "sources": ["axilgpio_core.vhd"], "if": "NIN > 0", "generics": {"NIN": "NIN"}},
+ "pins": [
+  {"name": "o_gpio", "dir": "out", "width": "NOUT", "scalar": false, "desc": "Outputs"},
+  {"name": "i_gpio", "dir": "in", "width": "NIN", "scalar": false, "if": "NIN > 0", "desc": "Inputs (asynchronous)"},
+  {"name": "o_int", "dir": "out", "width": 1, "if": "NIN > 0", "desc": "Interrupt"}
+ ],
+ "connect": [
+  {"from": "regs.o_load_gpio", "to": "pin.o_gpio"},
+  {"from": "bus.aclk", "to": "core.i_clk", "if": "NIN > 0"},
+  {"from": "bus.aresetn", "to": "core.i_reset_n", "if": "NIN > 0"},
+  {"from": "pin.i_gpio", "to": "core.i_gpio", "if": "NIN > 0"},
+  {"from": "core.o_pins", "to": ["regs.i_indata_pins", "regs.i_changed_tgl"], "if": "NIN > 0"},
+  {"from": "regs.o_changed_tgl", "to": "core.i_changed", "if": "NIN > 0"},
+  {"from": "regs.o_mask_en", "to": "core.i_mask", "if": "NIN > 0"},
+  {"from": "core.o_active", "to": "regs.i_active_act", "if": "NIN > 0"},
+  {"from": "regs.o_irq", "to": "core.i_irq", "if": "NIN > 0"},
+  {"from": "core.o_int", "to": "pin.o_int", "if": "NIN > 0"}
+ ],
  "registers": [
   {"name": "LOAD", "offset": "0x00", "desc": "Output data",
    "fields": [{"name": "GPIO", "lsb": 0, "width": "NOUT", "kind": "RW",

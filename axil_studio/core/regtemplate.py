@@ -36,7 +36,8 @@ import re
 from .axilgen import ModuleSpec, SpecError
 from axil_studio.i18n import tr
 
-TEMPLATE_KEYS = ("parameters",)
+# keys of a template that are not part of the plain register map (the IP definition keys: ipwrap.py)
+TEMPLATE_KEYS = ("parameters", "derived", "checks", "core", "pins", "connect")
 REG_NUMBERS = ("offset", "regwidth", "mementries")
 FIELD_NUMBERS = ("lsb", "width", "reset", "incrvalue", "decrvalue", "incrthreshold", "decrthreshold")
 PARAM_TYPES = ("int", "bool")
@@ -224,25 +225,27 @@ def resolve_values(d, values=None):
 
 
 # ============================================================================ elaboration
-def elaborate_dict(d, values=None, module=None):
-    """(plain register spec dict, resolved values) of template `d` for the instance's `values`."""
+def elaborate_dict(d, values=None, module=None, extra=None):
+    """(plain register spec dict, resolved values) of template `d` for the instance's `values`;
+    `extra`: more names the expressions may use (derived values of an IP definition)."""
     vals = resolve_values(d, values)
+    names = dict(vals, **(extra or {}))
     out = {k: copy.deepcopy(v) for k, v in d.items() if k not in TEMPLATE_KEYS}
     if module:
         out["module"] = module
-    out["desc"] = substitute(out.get("desc", ""), vals, "desc")
+    out["desc"] = substitute(out.get("desc", ""), names, "desc")
     regs = []
     for k, r in enumerate(d.get("registers", [])):
         where = f"registers[{k}] ({r.get('name', '?')})"
-        if "if" in r and not evaluate(r["if"], vals, where + ".if"):
+        if "if" in r and not evaluate(r["if"], names, where + ".if"):
             continue
         if "count" in r:
-            n = evaluate(r["count"], vals, where + ".count")
+            n = evaluate(r["count"], names, where + ".count")
             if n < 0:
                 raise SpecError(tr("{0}: count must not be negative").format(where))
-            regs += [_reg(r, dict(vals, i=i), where, i) for i in range(n)]
+            regs += [_reg(r, dict(names, i=i), where, i) for i in range(n)]
         else:
-            regs.append(_reg(r, vals, where, None))
+            regs.append(_reg(r, names, where, None))
     out["registers"] = regs
     return out, vals
 
@@ -280,10 +283,10 @@ def _reg(r, names, where, index):
     return o
 
 
-def elaborate(d, values=None, module=None):
+def elaborate(d, values=None, module=None, extra=None):
     """(ModuleSpec, resolved values): the plain register map of template `d` for one IP instance.
     The result is validated (SpecError lists the problems)."""
-    plain, vals = elaborate_dict(d, values, module)
+    plain, vals = elaborate_dict(d, values, module, extra)
     spec = ModuleSpec.from_dict(plain)
     errs = spec.validate()
     if errs:

@@ -18,6 +18,26 @@ Geliştirme aşamaları: **early-alpha → alpha → beta → release**. AXIL St
 
 
 
+## early-alpha 0.1.126 — IP'nin AXI wrapper'ı: register bloğu + çekirdek, tanımdan üretim (D13, D14)
+
+- Sahibin kararı (D14): register bloğu ile çekirdek arasındaki kablolar örnek başına üretilen ayrı bir üst
+  blokta (yalnızca kablo); kullanıcıya tek bir "AXI wrapper" olarak görünür. Her IP'nin tek çekirdek
+  entity'si var, mantık çekirdekte. IP'nin tamamı register editöründen ayarlanıp IP olarak kaydedilecek,
+  Python yazılmadan; ekranlar yapılmadan önce sahibe gösterilecek.
+- `axil_studio/core/ipwrap.py` (yeni): IP tanımından (register haritası şablonunun içinde: parametreler,
+  türetilmiş değerler, kontroller, çekirdek entity'si ve generic'leri, pinler, bağlantılar) bir örnek
+  üretir: `<örnek>_regs` register bloğu ve onu çekirdekle birleştiren `<örnek>` AXI wrapper'ı. Çekirdeğin
+  generic'leri ve portları VHDL entity'sinden okunur. Bağlantılarda bit dilimi, sabit, koşul ve kanal
+  dizisi (`count`, `{i}`) var. Kontroller (her biri mesajlı): her giriş ve çıkış pini sürülüyor, her bit bir
+  kez; yön, genişlik, ad, sabit, generic aralığı; kullanılmayan çıkışlar uyarı. Bütün bir porta giden kaynak
+  doğrudan port map'e yazılır (saatte simülasyon delta gecikmesi olmaz).
+- GPIO bu biçimde tanımlandı (`ips/axilgpio/core/axilgpio_regs.regspec.json`). Üretilen VHDL wrapper,
+  axilgpio.v'ye eşit olduğu kanıtlı GPIO pilotunun üst bloğuyla reset sonrası clock clock eşit: 5 / 5 set
+  (sınırlı, 12 clock), 4 / 4 kablolama hatası yakalandı (`ips/axilgpio/core/top_eq.py`); üretilen VHDL
+  katı VHDL-93.
+- Register haritası şablonlarında türetilmiş değerler de ifadelerde kullanılabiliyor.
+- Test: `tests/test_ipwrap.py`.
+
 ## early-alpha 0.1.124 — birleşik dala 3.4 1. kısım eklendi
 
 - `feature/vhdl-step-3.4-cmdseq` (cmd_seq 1:1 VHDL, V1 / V2, Libero raporu) birleşik dala alındı.
