@@ -18,6 +18,16 @@ Geliştirme aşamaları: **early-alpha → alpha → beta → release**. AXIL St
 
 
 
+## early-alpha 0.1.134 — cmd_seq reset dönüşümü (3.4b) birleşik dala alındı
+
+- `cmd_seq_core`, `cmd_seq`, `cmd_seq_axi4` RST-01 stilinde (asenkron reset, ilk değer yok); 1:1 sürüm
+  `hdl/vhdl/cmd_seq/ref/` altında V3 altını.
+- V3 (`cmdseq_reset_v3.py`): 10 setin 8'i BOUNDED(12–16); `seq_min_tmo` ve `axi4_small_ids` 30 dk sınırında
+  k=15'e kadar karşı örneksiz. 4 / 4 mutasyon yakalandı (`v3_run.log`).
+- Libero V8: RAM eşit. DFF 1389→1357: farkın tamamı Synplify'ın ref'teki reset'siz `pc`'yi 41 `pc_ret` FF'ye
+  itmesi (yenide `pc` 9 FF); tasarımın register kümesi aynı. ARI1 +1 / −3 farkı sahip tarafından şimdilik kabul
+  edildi, nedeni ileride incelenecek (`hdl/vhdl/cmd_seq/libero.log`, `docs/HANDOFF.md`).
+
 ## (sürüm değişmedi) — devir notu
 
 `docs/HANDOFF.md`: durum, kurallar ve açık işler (3.4b, 3.5b) bir sonraki oturum için.

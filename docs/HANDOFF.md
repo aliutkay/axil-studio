@@ -60,7 +60,7 @@ Son güncelleme: 2026-12-17. Bu dosya, işi devralan asistanın kaldığı yerde
    - Libero kıyasları: 3.4b sonuçları `par-scratch\libero34b_*.log`; 3.5b için betik `par-scratch\libero35b.sh`
      (çıktılar `libero35b_*.log`). Libero'yu yalnız ana oturum çalıştırır, aynı anda tek iş.
 
-1. **3.4b cmd_seq reset dönüşümü:** worktree `step-3.4b`, dal `feature/vhdl-step-3.4b-cmdseq-reset`,
+1. **(Birleştirildi, 0.1.134) 3.4b cmd_seq reset dönüşümü:** worktree `step-3.4b`, dal `feature/vhdl-step-3.4b-cmdseq-reset`,
    son commit `31937e0` (WIP).
    - V3 betiği ve mutasyonlar güncel; tüm mutasyonlar yakalanıyor.
    - Kalan: Libero'da FF / RAM'in ref ile eşit olduğunu doğrula, sonra WIP'i bitir ve integ'e birleştir.
@@ -80,6 +80,11 @@ Son güncelleme: 2026-12-17. Bu dosya, işi devralan asistanın kaldığı yerde
      özgü olabilir; integ'de tam paket temiz geçiyor. Birleştirmeden önce kontrol et.
 3. **IP editörü:** alt durum satırı pencerenin durum çubuğunda (Ready + doğrulama özeti) zaten var.
    Uygulamayı açıp ekranları prototiple bir kez de gözle karşılaştır.
+3b. **İleride incelenecek — cmd_seq ARI1 (CARRY) farkı:** 3.4b Libero'da ARI1 `cmd_seq` 1520→1521,
+   `cmd_seq_axi4` 1558→1555. Sahip şimdilik kabul etti ve dal birleştirildi (0.1.134). Nedeni bulunmalı:
+   `.vm` netlistlerinde ARI1 zincirlerini ref / yeni karşılaştır (`par-scratch\ffdiff.py` benzeri; projeler
+   `v8-libero-scratch\c34b_ref`, `c34b_new`). Gerçek bir tasarım farkıysa kurallara göre elle düzelt;
+   Synplify eşleme farkıysa belgele.
 4. **Klasör düzeni (sahip istedi):** dışa aktarım ile 3.4b / 3.5b birleştirildikten sonra yapılacak
    (önce yapılırsa o dallarla çakışır). Plan:
    - Her VHDL blok klasöründe (`ips/uart/vhdl`, `ips/axilgpio/vhdl`, `hdl/vhdl/{interconnect,cmd_seq,hexbus}`)

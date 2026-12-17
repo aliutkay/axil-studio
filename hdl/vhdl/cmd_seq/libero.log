@@ -12,3 +12,11 @@ FAIL | block=cmd_seq | set=defaults | lang=vhdl | LUT4=4800 | DFF=1389 | ARI1=15
 
 FAIL | block=cmd_seq_axi4 | set=defaults | lang=verilog | LUT4=4931 | DFF=1389 | ARI1=1261 | RAM=5 | MACC=0 | errors=1 | warnings=185 | design_warnings=114 | ram_detail=RAM1K20:4,RAM64x12:1 | generics=defaults | error_msg=Error: Number of I/O modules (385) exceeds the limit (244) of the selected device.
 FAIL | block=cmd_seq_axi4 | set=defaults | lang=vhdl | LUT4=4811 | DFF=1391 | ARI1=1558 | RAM=5 | MACC=0 | errors=1 | warnings=171 | design_warnings=100 | ram_detail=RAM1K20:4,RAM64x12:1 | generics=defaults | error_msg=Error: Number of I/O modules (385) exceeds the limit (244) of the selected device.
+
+# Libero V8 synthesis report, cmd_seq reset refactor (3.4b): ref = 1:1 VHDL (hdl/vhdl/cmd_seq/ref), new = reset style
+# place fails on I/O count only (block synthesized alone); resource numbers from Synplify
+ref | FAIL | block=cmd_seq | set=defaults | lang=vhdl | LUT4=4800 | DFF=1389 | ARI1=1520 | RAM=5 | MACC=0 | errors=1 | ram_detail=RAM1K20:4,RAM64x12:1 
+ref | FAIL | block=cmd_seq_axi4 | set=defaults | lang=vhdl | LUT4=4811 | DFF=1391 | ARI1=1558 | RAM=5 | MACC=0 | errors=1 | ram_detail=RAM1K20:4,RAM64x12:1 
+new | FAIL | block=cmd_seq | set=defaults | lang=vhdl | LUT4=5035 | DFF=1357 | ARI1=1521 | RAM=5 | MACC=0 | errors=1 | ram_detail=RAM1K20:4,RAM64x12:1 
+new | FAIL | block=cmd_seq_axi4 | set=defaults | lang=vhdl | LUT4=4980 | DFF=1359 | ARI1=1555 | RAM=5 | MACC=0 | errors=1 | ram_detail=RAM1K20:4,RAM64x12:1 
+# DFF difference by register (ffdiff of the .vm netlists): ref pc_ret 41 + sr_state 5 + sr_state_i 1, new pc 9 + sr_state 6
