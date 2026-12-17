@@ -1,7 +1,9 @@
 """GPIO pilot of D9 (roadmap step 3.3b): the register map of the GPIO IP and the files of the IP built
 as core + generated wrapper.
 
-The register map is ZipCPU's axilgpio.v one, written with SystemRDL features axilgen has:
+The register map is ZipCPU's axilgpio.v one, written with SystemRDL features axilgen has; it is kept
+as a register map template (axilgpio_regs.regspec.json, parameters NOUT / NIN / DEFAULT_OUTPUT) that
+AXIL Studio elaborates per IP instance (axil_studio/core/regtemplate.py):
 
     0x00 LOAD     GPIO[NOUT-1:0]  RW, reset DEFAULT_OUTPUT        -> o_gpio
     0x04 SET      alias of LOAD, write 1 sets (W1S)
@@ -28,30 +30,25 @@ from axil_studio.core import axilgen as G      # noqa: E402
 CORE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "axilgpio_core.v")
 
 
+TEMPLATE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "axilgpio_regs.regspec.json")
+
+
+def gpio_template():
+    """The GPIO register map template (parameters NOUT, NIN, DEFAULT_OUTPUT; regtemplate.py)."""
+    import json
+    with open(TEMPLATE, encoding="utf-8") as fh:
+        return json.load(fh)
+
+
 def gpio_spec(nout=30, nin=5, default_output=0, module="axilgpio_regs"):
-    """ModuleSpec of the GPIO register map for these axilgpio.v parameters."""
+    """ModuleSpec of the GPIO register map for these axilgpio.v parameters: the template
+    axilgpio_regs.regspec.json elaborated per instance (owner decision 2026-12-17)."""
+    from axil_studio.core import regtemplate as T
     if not 1 <= nout <= 32 or not 0 <= nin <= 32:
         raise ValueError("NOUT must be 1..32 and NIN 0..32")
-    F, R = G.FieldSpec, G.RegSpec
-    regs = [
-        R("LOAD", 0x00, "Output data", fields=[F("GPIO", 0, nout, "RW", default_output & ((1 << nout) - 1))]),
-        R("SET", 0x04, "Set the outputs written 1", alias="LOAD", fields=[F("GPIO", 0, nout, "W1S")]),
-        R("CLEAR", 0x08, "Clear the outputs written 1", alias="LOAD", fields=[F("GPIO", 0, nout, "W1C")]),
-        R("TOGGLE", 0x0C, "Toggle the outputs written 1", alias="LOAD", fields=[F("GPIO", 0, nout, "W1T")]),
-    ]
-    if nin:
-        regs += [
-            R("INDATA", 0x10, "Input data (two-clock synchronizer)", fields=[F("PINS", 0, nin, "RO")]),
-            R("CHANGED", 0x14, "Inputs that changed; write 1 to clear",
-              fields=[F("TGL", 0, nin, "W1C", irq=True, intr_type="bothedge", hw="rw", irq_enable="MASK.EN")]),
-            R("MASK", 0x18, "Interrupt enables of the CHANGED flags", fields=[F("EN", 0, nin, "RW", 0)]),
-            R("ACTIVE", 0x1C, "CHANGED flags that interrupt (MASK & CHANGED)", fields=[F("ACT", 0, nin, "RO")]),
-        ]
-    else:
-        for i, (name, kind) in enumerate((("LOAD", "RW"), ("SET", "W1S"), ("CLEAR", "W1C"), ("TOGGLE", "W1T"))):
-            regs.append(R(f"{name}_ALT", 0x10 + 4 * i, f"{name} repeated (no inputs)", alias="LOAD",
-                          fields=[F("GPIO", 0, nout, kind)]))
-    return G.ModuleSpec(module, "GPIO register map (ZipCPU axilgpio.v)", regs, False, "1.0.0")
+    spec, _ = T.elaborate(gpio_template(), {"NOUT": nout, "NIN": nin,
+                                            "DEFAULT_OUTPUT": default_output & 0xFFFFFFFF}, module)
+    return spec
 
 
 def gen_top(nout=30, nin=5, module="axilgpio_d9", regs_module=None):

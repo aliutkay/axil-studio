@@ -1,0 +1,43 @@
+{
+ "format": "axil-regspec",
+ "version": 1,
+ "module": "axilgpio_regs",
+ "desc": "GPIO register map (ZipCPU axilgpio.v)",
+ "packed": false,
+ "ip_version": "1.0.0",
+ "parameters": [
+  {"name": "NOUT", "min": 1, "max": 32, "default": 30, "desc": "Number of output bits"},
+  {"name": "NIN", "min": 0, "max": 32, "default": 5, "desc": "Number of input bits (0: no inputs)"},
+  {"name": "DEFAULT_OUTPUT", "min": 0, "max": "0xFFFFFFFF", "default": 0, "desc": "Output value after reset"}
+ ],
+ "registers": [
+  {"name": "LOAD", "offset": "0x00", "desc": "Output data",
+   "fields": [{"name": "GPIO", "lsb": 0, "width": "NOUT", "kind": "RW",
+               "reset": "DEFAULT_OUTPUT & ((1 << NOUT) - 1)", "desc": ""}]},
+  {"name": "SET", "offset": "0x04", "desc": "Set the outputs written 1", "alias": "LOAD",
+   "fields": [{"name": "GPIO", "lsb": 0, "width": "NOUT", "kind": "W1S", "desc": ""}]},
+  {"name": "CLEAR", "offset": "0x08", "desc": "Clear the outputs written 1", "alias": "LOAD",
+   "fields": [{"name": "GPIO", "lsb": 0, "width": "NOUT", "kind": "W1C", "desc": ""}]},
+  {"name": "TOGGLE", "offset": "0x0C", "desc": "Toggle the outputs written 1", "alias": "LOAD",
+   "fields": [{"name": "GPIO", "lsb": 0, "width": "NOUT", "kind": "W1T", "desc": ""}]},
+
+  {"name": "INDATA", "offset": "0x10", "if": "NIN > 0", "desc": "Input data (two-clock synchronizer)",
+   "fields": [{"name": "PINS", "lsb": 0, "width": "NIN", "kind": "RO", "desc": ""}]},
+  {"name": "CHANGED", "offset": "0x14", "if": "NIN > 0", "desc": "Inputs that changed; write 1 to clear",
+   "fields": [{"name": "TGL", "lsb": 0, "width": "NIN", "kind": "W1C", "irq": true, "intr_type": "bothedge",
+               "hw": "rw", "enable": "MASK.EN", "desc": ""}]},
+  {"name": "MASK", "offset": "0x18", "if": "NIN > 0", "desc": "Interrupt enables of the CHANGED flags",
+   "fields": [{"name": "EN", "lsb": 0, "width": "NIN", "kind": "RW", "reset": 0, "desc": ""}]},
+  {"name": "ACTIVE", "offset": "0x1C", "if": "NIN > 0", "desc": "CHANGED flags that interrupt (MASK & CHANGED)",
+   "fields": [{"name": "ACT", "lsb": 0, "width": "NIN", "kind": "RO", "desc": ""}]},
+
+  {"name": "LOAD_ALT", "offset": "0x10", "if": "NIN == 0", "desc": "LOAD repeated (no inputs)", "alias": "LOAD",
+   "fields": [{"name": "GPIO", "lsb": 0, "width": "NOUT", "kind": "RW", "desc": ""}]},
+  {"name": "SET_ALT", "offset": "0x14", "if": "NIN == 0", "desc": "SET repeated (no inputs)", "alias": "LOAD",
+   "fields": [{"name": "GPIO", "lsb": 0, "width": "NOUT", "kind": "W1S", "desc": ""}]},
+  {"name": "CLEAR_ALT", "offset": "0x18", "if": "NIN == 0", "desc": "CLEAR repeated (no inputs)", "alias": "LOAD",
+   "fields": [{"name": "GPIO", "lsb": 0, "width": "NOUT", "kind": "W1C", "desc": ""}]},
+  {"name": "TOGGLE_ALT", "offset": "0x1C", "if": "NIN == 0", "desc": "TOGGLE repeated (no inputs)", "alias": "LOAD",
+   "fields": [{"name": "GPIO", "lsb": 0, "width": "NOUT", "kind": "W1T", "desc": ""}]}
+ ]
+}

@@ -18,6 +18,23 @@ Geliştirme aşamaları: **early-alpha → alpha → beta → release**. AXIL St
 
 
 
+## early-alpha 0.1.121 — register haritası şablonları, örnek başına çözme (D13)
+
+- Sahibin kararı (D13): yalnızca VHDL, uygulamada dil seçimi yok; HDL Generator her IP örneği için register
+  haritasından VHDL sarmalayıcıyı üretir ve çekirdeğin generic'lerini örneğin ayarlarından doldurur;
+  üreteç betikleri yalnızca değer hesaplar.
+- `axil_studio/core/regtemplate.py` (yeni): ayara bağlı register haritası (kanal sayısı, bit genişliği …)
+  için şablon. Register spec'e isteğe bağlı eklemeler: `parameters` (ad, aralık, varsayılan, `int` /
+  `bool`), register ve alanda `if`, register dizileri (`count`, `stride`, adda / açıklamada `{i}`),
+  sayılarda ve adlarda parametre ifadeleri (kısıtlı, güvenli değerlendirici). SystemRDL'in parametreli
+  bileşenleri gibi HDL üretilmeden önce çözülür; sonuç düz bir register haritası, doğrulanır. Şablon
+  olmayan register haritaları olduğu gibi kalır.
+- GPIO pilotunun haritası şablon oldu (`ips/axilgpio/core/axilgpio_regs.regspec.json`, NOUT / NIN /
+  DEFAULT_OUTPUT); 125 ayarda (kanıt setleri dahil) eski haritayla ve ürettiği HDL ile birebir aynı,
+  yani pilotun kanıtları geçerli. `gpio_regspec.gpio_spec` artık şablonu çözüyor.
+- Test: `tests/test_regtemplate.py` (GPIO eşitliği, çok kanallı dizi örneği, koşullar, çakışma, ifade
+  güvenliği, parametre tanımları).
+
 ## early-alpha 0.1.120 — birleştirme: xbargen VHDL çıktısı (3.2)
 
 - 3.2 dalı (`feature/vhdl-step-3.2-xbargen-vhdl`) birleştirildi: interconnect sarmalayıcıları VHDL olarak
