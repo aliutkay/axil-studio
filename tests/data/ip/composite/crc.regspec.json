@@ -1,0 +1,23 @@
+{
+ "format": "axil-regspec",
+ "version": 1,
+ "module": "crc_regs",
+ "desc": "CRC (composite IP test)",
+ "ip_version": "1.2.0",
+ "core": {"entity": "crc_core", "sources": ["crc_core.vhd"]},
+ "connect": [
+  {"from": "bus.aclk", "to": "core.i_clk"},
+  {"from": "bus.aresetn", "to": "core.i_rst_n"},
+  {"from": "regs.o_ctrl_clear", "to": "core.i_clear"},
+  {"from": "regs.o_poly_val", "to": "core.i_poly"},
+  {"from": "core.o_crc", "to": "regs.i_result_val"}
+ ],
+ "registers": [
+  {"name": "CTRL", "offset": "0x00", "desc": "Control",
+   "fields": [{"name": "CLEAR", "lsb": 0, "width": 1, "kind": "PULSE", "desc": "Restart CRC"}]},
+  {"name": "POLY", "offset": "0x04", "desc": "Polynomial",
+   "fields": [{"name": "VAL", "lsb": 0, "width": 16, "kind": "RW", "reset": "0x1021", "desc": "Generator polynomial"}]},
+  {"name": "RESULT", "offset": "0x08", "desc": "Result",
+   "fields": [{"name": "VAL", "lsb": 0, "width": 16, "kind": "RO", "desc": "CRC value"}]}
+ ]
+}

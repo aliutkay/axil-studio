@@ -37,7 +37,7 @@ from .axilgen import ModuleSpec, SpecError
 from axil_studio.i18n import tr
 
 # keys of a template that are not part of the plain register map (the IP definition keys: ipwrap.py)
-TEMPLATE_KEYS = ("parameters", "derived", "checks", "core", "pins", "connect")
+TEMPLATE_KEYS = ("parameters", "derived", "checks", "core", "pins", "connect", "blocks", "generate", "top", "cores")
 REG_NUMBERS = ("offset", "regwidth", "mementries")
 FIELD_NUMBERS = ("lsb", "width", "reset", "incrvalue", "decrvalue", "incrthreshold", "decrthreshold")
 PARAM_TYPES = ("int", "bool")

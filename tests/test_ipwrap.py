@@ -208,3 +208,99 @@ def test_gpio_wrapper_mutation_caught(mid, old, new):
     assert inst.top_vhdl.count(old) == 1
     r = E.check(30, 5, 0x1234, 1, 0, top_text=inst.top_vhdl.replace(old, new))
     assert r["status"] == "FAIL", f"{mid}: {r['status']}"
+
+
+# ------------------------------------------------------------------ composite IP (blocks, mirror, top skeleton)
+COMP_DIR = os.path.join(ROOT, "tests", "data", "ip", "composite")
+
+
+def comp_def():
+    with open(os.path.join(COMP_DIR, "top.regspec.json"), encoding="utf-8") as fh:
+        return json.load(fh)
+
+
+def test_composite_layout_and_names():
+    inst = W.build(comp_def(), {}, "pc", COMP_DIR)
+    assert inst.ok, inst.errors
+    assert [(b["name"], b["base"], b["size"]) for b in inst.blocks] == [("patgen", 0x100, 0x100), ("crc", 0x200, 0x100)]
+    offs = {r.name: r.offset for r in inst.spec.registers}
+    assert offs == {"ID": 0, "SUMMARY": 4, "PATGEN_CTRL": 0x100, "PATGEN_STATUS": 0x104,
+                    "CRC_CTRL": 0x200, "CRC_POLY": 0x204, "CRC_RESULT": 0x208}
+    assert [lb for lb, _, _ in inst.cores] == ["patgen", "crc"]
+    assert inst.mode == "regs" and inst.top_name == "patgen_top"
+
+
+def test_composite_skeleton():
+    inst = W.build(comp_def(), {}, "pc", COMP_DIR)
+    top = VP.parse_entity(inst.top_vhdl)
+    assert top.name == "patgen_top"
+    assert [p.name for p in top.ports][-3:] == ["patgen_trig_in", "patgen_pattern", "patgen_irq"]
+    t = inst.top_vhdl
+    assert "u_patgen : entity work.patgen_core" in t and "u_crc : entity work.crc_core" in t
+    assert "o_crc_ctrl_clear     => crc_clear" in t and "i_clear => crc_clear" in t
+    assert "o_crc   => crc_out" in t
+    assert "i_summary_crc        => crc_out" in t                     # the mirror reads the same wire
+    assert "-- TODO data path" in t
+    assert set(inst.todo) >= {"core.crc.i_data", "core.crc.i_valid", "core.patgen.i_mem_req"}
+    assert not any("not driven" in e for e in inst.errors)
+
+
+def test_composite_wrapper_needs_every_port():
+    d = comp_def()
+    d["generate"] = "wrapper"
+    inst = W.build(d, {}, "pc", COMP_DIR)
+    assert any("'core.crc.i_data' is not driven" in e for e in inst.errors)
+    d["connect"] = [{"from": "const.0", "to": ["core.patgen.i_mem_req", "core.patgen.i_mem_we",
+                                               "core.patgen.i_mem_addr", "core.patgen.i_mem_wdata"]},
+                    {"from": "core.patgen.o_pattern", "to": "core.crc.i_data"},
+                    {"from": "core.patgen.o_done", "to": "core.crc.i_valid"}]
+    inst = W.build(d, {}, "pc", COMP_DIR)
+    assert inst.ok, inst.errors
+    assert VP.parse_entity(inst.top_vhdl).name == "pc"
+    assert "i_data  => core_patgen_o_pattern," in inst.top_vhdl          # straight into the port map
+
+
+def test_composite_fixed_base_detach_and_errors():
+    d = comp_def()
+    d["blocks"][1]["base"] = "0x1000"
+    inst = W.build(d, {}, "pc", COMP_DIR)
+    assert inst.ok and inst.blocks[1]["base"] == 0x1000
+    d["blocks"][1]["base"] = "0x1080"
+    assert "not a multiple of its size" in W.build(d, {}, "pc", COMP_DIR).errors[0]
+    d = comp_def()
+    with open(os.path.join(COMP_DIR, "crc.regspec.json"), encoding="utf-8") as fh:
+        regs = json.load(fh)["registers"]
+    regs[2]["offset"] = "0x0C"
+    d["blocks"][1].update(detached=True, registers=regs)
+    inst = W.build(d, {}, "pc", COMP_DIR)
+    assert inst.ok and {r.name: r.offset for r in inst.spec.registers}["CRC_RESULT"] == 0x20C
+    d = comp_def()
+    d["registers"][1]["fields"][0]["mirror"] = "crc.NOPE.VAL"
+    assert "not found" in W.build(d, {}, "pc", COMP_DIR).errors[0]
+    d = comp_def()
+    d["blocks"][0]["src"] = "missing.regspec.json"
+    assert "register map not found" in W.build(d, {}, "pc", COMP_DIR).errors[0]
+    d = comp_def()
+    d["blocks"][1]["name"] = "patgen"
+    assert "used twice" in W.build(d, {}, "pc", COMP_DIR).errors[0]
+
+
+@pytest.mark.skipif(not HAVE_GHDL, reason="needs ghdl")
+@pytest.mark.parametrize("mode", ["regs", "wrapper"])
+def test_composite_is_strict_vhdl93(mode, tmp_path):
+    d = comp_def()
+    d["generate"] = mode
+    if mode == "wrapper":
+        d["connect"] = [{"from": "const.0", "to": ["core.patgen.i_mem_req", "core.patgen.i_mem_we",
+                                                   "core.patgen.i_mem_addr", "core.patgen.i_mem_wdata"]},
+                        {"from": "core.patgen.o_pattern", "to": "core.crc.i_data"},
+                        {"from": "core.patgen.o_done", "to": "core.crc.i_valid"}]
+    inst = W.build(d, {}, "pc", COMP_DIR)
+    assert inst.ok, inst.errors
+    (tmp_path / "regs.vhd").write_text(inst.regs_vhdl, encoding="utf-8")
+    (tmp_path / "top.vhd").write_text(inst.top_vhdl, encoding="utf-8")
+    files = [os.path.join(ROOT, "hdl", "vhdl", "common", "skidbuffer.vhd")] + inst.core_sources \
+        + [str(tmp_path / "regs.vhd"), str(tmp_path / "top.vhd")]
+    for f in files:
+        subprocess.run(["ghdl", "-a", "--std=93", f"--workdir={tmp_path}", f], check=True)
+    subprocess.run(["ghdl", "-e", "--std=93", f"--workdir={tmp_path}", inst.top_name], check=True, cwd=tmp_path)

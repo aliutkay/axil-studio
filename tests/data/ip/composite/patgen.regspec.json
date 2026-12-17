@@ -1,0 +1,34 @@
+{
+ "format": "axil-regspec",
+ "version": 1,
+ "module": "patgen_regs",
+ "desc": "Pattern generator (composite IP test)",
+ "ip_version": "1.0.0",
+ "core": {"entity": "patgen_core", "sources": ["patgen_core.vhd"], "generics": {"NOUT": 8, "ADDR_W": 8}},
+ "pins": [
+  {"name": "trig_in", "dir": "in", "width": 1, "desc": "Trigger"},
+  {"name": "pattern", "dir": "out", "width": 8, "scalar": false, "desc": "Pattern"},
+  {"name": "irq", "dir": "out", "width": 1, "desc": "Interrupt"}
+ ],
+ "connect": [
+  {"from": "bus.aclk", "to": "core.i_clk"},
+  {"from": "bus.aresetn", "to": "core.i_rst_n"},
+  {"from": "regs.o_ctrl_enable", "to": "core.i_enable"},
+  {"from": "regs.o_ctrl_mode", "to": "core.i_mode"},
+  {"from": "regs.o_ctrl_div", "to": "core.i_div"},
+  {"from": "pin.trig_in", "to": "core.i_trig"},
+  {"from": "core.o_busy", "to": "regs.i_status_busy"},
+  {"from": "core.o_done", "to": "regs.i_status_done"},
+  {"from": "core.o_pattern", "to": "pin.pattern"},
+  {"from": "core.o_irq", "to": "pin.irq"}
+ ],
+ "registers": [
+  {"name": "CTRL", "offset": "0x00", "desc": "Control",
+   "fields": [{"name": "ENABLE", "lsb": 0, "width": 1, "kind": "RW", "reset": 0, "desc": "Run"},
+              {"name": "MODE", "lsb": 1, "width": 2, "kind": "RW", "reset": 0, "desc": "Mode"},
+              {"name": "DIV", "lsb": 16, "width": 16, "kind": "RW", "reset": 1, "desc": "Divider"}]},
+  {"name": "STATUS", "offset": "0x04", "desc": "Status",
+   "fields": [{"name": "BUSY", "lsb": 0, "width": 1, "kind": "RO", "desc": "Busy"},
+              {"name": "DONE", "lsb": 1, "width": 1, "kind": "RO", "desc": "Done"}]}
+ ]
+}

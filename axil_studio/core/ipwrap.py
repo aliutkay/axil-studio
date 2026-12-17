@@ -25,6 +25,25 @@ Endpoints of a connection:
     any of them may end with a bit slice: [msb:lsb] or [bit] (expressions allowed)
 A connection with "count": "N" is repeated for i = 0 .. N-1, "{i}" in its endpoints being the index.
 
+Composite IP (owner decision 2026-12-17): one AXI slave and one register map over several cores.
+
+    "blocks": [ {"name": "crc", "src": "../crc/crc_regs.regspec.json", "base": "0x1000",
+                 "detached": false, "registers": [...]} ... ]
+        another IP's saved register map, placed at `base` (default: the next free address aligned to
+        the block's size, a power of two of at least 0x100; this IP's own registers come first, at 0).
+        Its registers are renamed <NAME>_<REG> (ports o_<name>_<reg>_<field>), its core becomes
+        instance u_<name> (endpoints core.<name>.<port>), its pins pin.<name>_<pin>, and its own
+        connections come along. "detached": true uses the block's "registers" given here instead of
+        the file's (the driver of the original IP may then not match).
+    field "mirror": "<BLOCK>.<REG>.<FIELD>" (or "<REG>.<FIELD>")
+        a read-only copy of another field: its input is wired to whatever drives that field.
+    "generate": "wrapper" | "regs"
+        wrapper (default): the generated AXI wrapper <inst> holds the register block and the cores;
+        every port must be connected. regs: only the register block is generated, plus a top skeleton
+        "top" (default <inst>_top) that the designer completes and owns (Studio writes it once): it
+        holds the register block and the cores with every register map signal wired; ports left
+        unconnected (the data path between the cores) are TODO signals.
+
 Rules checked (the result lists every problem): each core input, register block input and output pin is
 driven, every bit exactly once; directions and widths match; every name exists; a constant fits its width.
 Unused outputs of the core or of the register block are reported as warnings.
@@ -39,7 +58,9 @@ from . import vhdlparse as VP
 from .axilgen import SpecError
 from axil_studio.i18n import tr
 
-IP_KEYS = ("derived", "checks", "core", "pins", "connect")     # also in regtemplate.TEMPLATE_KEYS
+IP_KEYS = ("derived", "checks", "core", "pins", "connect", "blocks", "generate", "top")   # also in regtemplate.TEMPLATE_KEYS
+GENERATE_MODES = ("wrapper", "regs")
+MIN_BLOCK = 0x100
 
 BUS_PORTS = {"aclk": "S_AXI_ACLK", "aresetn": "S_AXI_ARESETN"}
 BUS_DERIVED = {"areset": "not S_AXI_ARESETN"}     # bus sources made in the wrapper
@@ -58,9 +79,14 @@ class Instance:
         self.spec = None            # register block ModuleSpec
         self.regs_vhdl = ""         # <name>_regs.vhd
         self.top_vhdl = ""          # <name>.vhd (the AXI wrapper)
-        self.core = None            # vhdlparse.Entity or None
+        self.core = None            # vhdlparse.Entity or None (the IP's own core)
         self.core_generics = {}     # {generic: value}
         self.core_sources = []      # absolute paths
+        self.cores = []             # [(label, Entity, generics)]: label "" is the own core, else a block
+        self.blocks = []            # [{name, base, size, src}] of a composite IP
+        self.mode = "wrapper"       # GENERATE_MODES
+        self.top_name = name        # entity of top_vhdl: <name> (wrapper) or the skeleton's name
+        self.todo = []              # endpoints left for the designer (regs mode)
         self.pins = []              # [(name, dir, width)]
         self.errors = []
         self.warnings = []
@@ -141,6 +167,17 @@ def build(d, values=None, name="ip0", base_dir="", lang="en"):
         inst.errors.append(message(msg, lang) or tr("Check failed: {0}").format(expr))
     if inst.errors:
         return inst
+    inst.mode = str(d.get("generate", "wrapper") or "wrapper")
+    if inst.mode not in GENERATE_MODES:
+        inst.errors.append(tr("generate must be one of {0}").format(", ".join(GENERATE_MODES)))
+        return inst
+    inst.top_name = str(d.get("top") or f"{name}_top") if inst.mode == "regs" else name
+    if d.get("blocks") or _has_mirror(d):
+        try:
+            d = compose(d, names, base_dir, inst)
+        except SpecError as e:
+            inst.errors.append(str(e))
+            return inst
     try:
         params = {p["name"] for p in T.parameters(d)}
         spec, _ = T.elaborate(d, {k: v for k, v in names.items() if k in params}, f"{name}_regs",
@@ -167,6 +204,8 @@ def build(d, values=None, name="ip0", base_dir="", lang="en"):
     core = d.get("core") or {}
     if core and ("if" not in core or T.evaluate(core["if"], names, "core.if")):
         _core(inst, core, names, base_dir, ends)
+    for c in d.get("cores", []) or []:
+        _core(inst, c, {}, "", ends, c["name"])
     if inst.errors:
         return inst
 
@@ -191,10 +230,178 @@ def build(d, values=None, name="ip0", base_dir="", lang="en"):
     for b in list(BUS_PORTS) + list(BUS_DERIVED):
         ends[f"bus.{b}"] = ("src", 1, True)
 
-    nets = inst.nets = _connect(inst, d, names, ends)
+    nets = inst.nets = _connect(inst, d, names, ends, todo=inst.mode == "regs")
     if not inst.errors:
         inst.top_vhdl = _top(inst, regs, ends, nets)
     return inst
+
+
+# ============================================================================ composite IP
+def _has_mirror(d):
+    return any(f.get("mirror") for r in d.get("registers", []) or [] for f in r.get("fields", []) or [])
+
+
+def _span(regs):
+    """Bytes a plain register list takes from address 0."""
+    end = 0
+    for r in regs:
+        off = r.get("offset", 0)
+        off = off if isinstance(off, int) else int(str(off), 0)
+        n = int(r.get("mementries", 0) or 0)
+        size = 4 * n if n else max(4, int(r.get("regwidth", 32)) // 8)
+        end = max(end, off + size)
+    return end
+
+
+def _block_size(span):
+    size = MIN_BLOCK
+    while size < span:
+        size *= 2
+    return size
+
+
+_PORT = re.compile(r"^([io])_(.+)$", re.I)
+
+
+def _block_end(text, blk):
+    """An endpoint of block `blk`'s own connections, renamed for the composite IP."""
+    m = _END.match(str(text))
+    if not m:
+        raise SpecError(tr("block {0}: '{1}' is not an endpoint").format(blk, text))
+    kind, nm, sl = m.group(1), m.group(2), m.group(3)
+    tail = f"[{sl}]" if sl is not None else ""
+    if kind == "regs":
+        pm = _PORT.match(nm)
+        if pm and nm.lower() != "o_irq":
+            nm = f"{pm.group(1)}_{blk}_{pm.group(2)}"
+    elif kind == "core":
+        nm = f"{blk}.{nm}"
+    elif kind == "pin":
+        nm = f"{blk}_{nm}"
+    return f"{kind}.{nm}{tail}"
+
+
+def load_block(b, base_dir):
+    """(path, template dict) of the register map a block entry points at."""
+    path = os.path.normpath(os.path.join(base_dir, str(b.get("src", ""))))
+    if not os.path.isfile(path):
+        raise SpecError(tr("Block '{0}': register map not found: {1}").format(b.get("name", "?"), path))
+    import json
+    try:
+        with open(path, encoding="utf-8") as f:
+            return path, json.load(f)
+    except (OSError, ValueError) as e:
+        raise SpecError(tr("Block '{0}': {1}").format(b.get("name", "?"), e)) from None
+
+
+def compose(d, names, base_dir="", inst=None):
+    """The flat definition of a composite IP: this IP's registers at 0, each block's registers at its
+    base (renamed), the blocks' cores / pins / connections renamed and appended, mirrors wired.
+    Parameters and expressions of this IP are resolved with `names`; a block is elaborated with its
+    own defaults (or its "values")."""
+    plain, _ = T.elaborate_dict(d, {k: v for k, v in names.items() if k in {p["name"] for p in T.parameters(d)}},
+                                extra={k: v for k, v in names.items() if k not in {p["name"] for p in T.parameters(d)}})
+    out = {k: v for k, v in d.items() if k not in ("parameters", "registers", "blocks")}
+    out["connect"] = list(d.get("connect", []) or [])
+    out["pins"] = list(d.get("pins", []) or [])
+    out["cores"] = []
+    regs = [dict(r, fields=[dict(f) for f in r.get("fields", [])]) for r in plain["registers"]]
+    top = _block_size(_span(regs)) if d.get("blocks") else 0
+    seen = set()
+    layout = []
+    for k, b in enumerate(d.get("blocks", []) or []):
+        bn = str(b.get("name", ""))
+        if not T._NAME.match(bn) or bn.lower() in seen:
+            raise SpecError(tr("blocks[{0}]: name '{1}' is not valid or used twice").format(k, bn))
+        seen.add(bn.lower())
+        path, bd = load_block(b, base_dir)
+        bdir = os.path.dirname(path)
+        bnames, failed = resolve(bd, b.get("values"))
+        for expr, msg in failed:
+            raise SpecError(tr("Block '{0}': {1}").format(bn, message(msg) or expr))
+        src = dict(bd, registers=b["registers"]) if b.get("detached") and b.get("registers") is not None else bd
+        bparams = {p["name"] for p in T.parameters(bd)}
+        bplain, _ = T.elaborate_dict(src, {x: v for x, v in bnames.items() if x in bparams},
+                                     extra={x: v for x, v in bnames.items() if x not in bparams})
+        size = _block_size(_span(bplain["registers"]))
+        if b.get("base") not in (None, "", "auto"):
+            base = b["base"] if isinstance(b["base"], int) else int(str(b["base"]), 0)
+            if base % size:
+                raise SpecError(tr("Block '{0}': base 0x{1:X} is not a multiple of its size 0x{2:X}").format(bn, base, size))
+        else:
+            base = (top + size - 1) // size * size
+        top = max(top, base + size)
+        layout.append({"name": bn, "base": base, "size": size, "src": path, "detached": bool(b.get("detached"))})
+        P = bn.upper() + "_"
+        for r in bplain["registers"]:
+            r = dict(r, name=P + r["name"], offset=base + int(str(r.get("offset", 0)), 0),
+                     fields=[dict(f) for f in r.get("fields", [])])
+            for key in ("alias", "wbuffer_trigger", "rbuffer_trigger"):
+                if isinstance(r.get(key), str) and r[key]:
+                    r[key] = P + r[key]
+            regs.append(r)
+        c = bd.get("core") or {}
+        if c and ("if" not in c or T.evaluate(c["if"], bnames, f"block {bn} core.if")):
+            out["cores"].append({"name": bn, "entity": c.get("entity", ""),
+                                 "sources": [os.path.normpath(os.path.join(bdir, s_)) for s_ in c.get("sources", [])],
+                                 "generics": {g: T.evaluate(e, bnames, f"block {bn} core.generics.{g}")
+                                              for g, e in (c.get("generics") or {}).items()}})
+        for j, p in enumerate(bd.get("pins", []) or []):
+            w = f"block {bn} pins[{j}]"
+            if "if" in p and not T.evaluate(p["if"], bnames, w + ".if"):
+                continue
+            out["pins"].append(dict({x: v for x, v in p.items() if x != "if"}, name=f"{bn}_{p.get('name', '')}",
+                                    width=T.evaluate(p.get("width", 1), bnames, w + ".width")))
+        for j, cn in enumerate(bd.get("connect", []) or []):
+            w = f"block {bn} connect[{j}]"
+            if "if" in cn and not T.evaluate(cn["if"], bnames, w + ".if"):
+                continue
+            n = T.evaluate(cn["count"], bnames, w + ".count") if "count" in cn else None
+            for i in range(n) if n is not None else [None]:
+                env = dict(bnames, i=i) if i is not None else bnames
+                dsts = cn.get("to", [])
+                dsts = [dsts] if isinstance(dsts, str) else dsts
+                fr = str(cn.get("from", ""))
+                fr = fr if fr.startswith("const.") else _block_end(T.substitute(fr, env, w), bn)
+                if fr.startswith("const."):
+                    fr = "const." + str(T.evaluate(fr[6:], env, w))
+                out["connect"].append({"from": fr, "to": [_block_end(T.substitute(t, env, w), bn) for t in dsts]})
+    # mirrors: a read-only copy wired to the source of the mirrored field
+    byname = {r["name"].upper(): r for r in regs}
+    for r in regs:
+        for f in r["fields"]:
+            ref = f.pop("mirror", None)
+            if not ref:
+                continue
+            parts = str(ref).split(".")
+            if len(parts) == 3:
+                tr_, tf = (parts[0] + "_" + parts[1]).upper(), parts[2]
+            elif len(parts) == 2:
+                tr_, tf = parts[0].upper(), parts[1]
+            else:
+                raise SpecError(tr("{0}.{1}: mirror '{2}' must be BLOCK.REG.FIELD or REG.FIELD").format(r["name"], f.get("name"), ref))
+            tgt = byname.get(tr_)
+            tfield = next((x for x in (tgt or {}).get("fields", []) if str(x.get("name", "")).upper() == tf.upper()), None)
+            if tfield is None:
+                raise SpecError(tr("{0}.{1}: mirrored field '{2}' not found").format(r["name"], f.get("name"), ref))
+            f["kind"] = "RO"
+            f["width"] = tfield.get("width", 1)
+            want = f"regs.i_{tgt['name']}_{tfield['name']}".lower()
+            mine = f"regs.i_{r['name']}_{f['name']}".lower()
+            hit = False
+            for cn in out["connect"]:
+                dsts = cn.get("to", [])
+                dsts = [dsts] if isinstance(dsts, str) else list(dsts)
+                if any(str(t).strip().lower() == want for t in dsts):
+                    cn["to"] = dsts + [mine]
+                    hit = True
+                    break
+            if not hit:
+                raise SpecError(tr("{0}.{1}: the mirrored field '{2}' is not connected").format(r["name"], f.get("name"), ref))
+    out["registers"] = regs
+    if inst is not None:
+        inst.blocks = layout
+    return out
 
 
 def _core_only(inst, d, names, base_dir):
@@ -210,10 +417,13 @@ def _core_only(inst, d, names, base_dir):
     return inst
 
 
-def _core(inst, core, names, base_dir, ends):
+def _core(inst, core, names, base_dir, ends, label=""):
     ent_name = str(core.get("entity", ""))
     srcs = [os.path.normpath(os.path.join(base_dir, s)) for s in core.get("sources", [])]
-    inst.core_sources = srcs
+    if label:
+        inst.core_sources = inst.core_sources + [s for s in srcs if s not in inst.core_sources]
+    else:
+        inst.core_sources = srcs + [s for s in inst.core_sources if s not in srcs]
     entity = None
     for s in srcs:
         if not os.path.isfile(s):
@@ -229,19 +439,23 @@ def _core(inst, core, names, base_dir, ends):
     if entity is None:
         inst.errors.append(tr("Entity '{0}' not found in the core sources").format(ent_name))
         return
-    inst.core = entity
+    if not label:
+        inst.core = entity
     gens = {}
     for g, expr in (core.get("generics") or {}).items():
         if entity.generic(g) is None:
             inst.errors.append(tr("Core '{0}' has no generic '{1}'").format(entity.name, g))
             continue
-        gens[entity.generic(g).name] = T.evaluate(expr, names, f"core.generics.{g}")
+        gens[entity.generic(g).name] = expr if isinstance(expr, int) else T.evaluate(expr, names, f"core.generics.{g}")
     try:
         VP.generic_map_entries(entity, gens)
     except VP.VhdlValueError as e:
         inst.errors.append(str(e))
         return
-    inst.core_generics = gens
+    if not label:
+        inst.core_generics = gens
+    inst.cores.append((label, entity, gens))
+    pre = f"core.{label}." if label else "core."
     env = VP._numeric_generic_env(entity, gens)
     for p in entity.ports:
         if p.direction not in ("in", "out"):
@@ -252,7 +466,7 @@ def _core(inst, core, names, base_dir, ends):
         except SpecError as e:
             inst.errors.append(str(e))
             continue
-        ends[f"core.{p.name}"] = ("src" if p.direction == "out" else "dst", w, s)
+        ends[f"{pre}{p.name}"] = ("src" if p.direction == "out" else "dst", w, s)
 
 
 def _endpoint(text, names, ends, where, role):
@@ -281,7 +495,7 @@ def _endpoint(text, names, ends, where, role):
     return key, lo, hi, None
 
 
-def _connect(inst, d, names, ends):
+def _connect(inst, d, names, ends, todo=False):
     """[(src(key, lo, hi, const), dst(key, lo, hi))] after checking widths and single drivers."""
     nets, driven, used = [], {}, set()
     for k, c in enumerate(d.get("connect", []) or []):
@@ -320,9 +534,14 @@ def _connect(inst, d, names, ends):
     for key, (dr, w, _) in ends.items():
         if dr == "dst":
             missing = [b for b in range(w) if (key, b) not in driven]
-            if missing:
+            if missing and todo:
+                inst.todo.append(key)
+                inst.warnings.append(tr("'{0}' is not connected: TODO in the top skeleton").format(key))
+            elif missing:
                 inst.errors.append(tr("'{0}' is not driven (bits {1})").format(key, _ranges(missing)))
         elif not key.startswith("bus.") and key not in used and not key.startswith("pin."):
+            if todo:
+                inst.todo.append(key)
             inst.warnings.append(tr("'{0}' is not used").format(key))
         elif key.startswith("pin.") and key not in used:
             inst.warnings.append(tr("Input pin '{0}' is not used").format(key[4:]))
@@ -347,22 +566,81 @@ def _sig(key):
         return nm
     if kind == "bus":
         return BUS_PORTS.get(nm, f"bus_{nm}")
-    return f"{kind}_{nm}"
+    return f"{kind}_{nm}".replace(".", "_")
+
+
+def _label(label):
+    return f"u_{label}" if label else "u_core"
+
+
+def _skeleton_names(inst, regs, ends, nets):
+    """Readable signal names for the top skeleton: a core port's signal is <core>_<port without i_/o_>
+    (the own core: the IP name), a register block output feeding one core input whole takes that
+    input's name; names that clash with a port of the top get a "_s" suffix."""
+    own = re.sub(r"_core$", "", inst.core.name) if inst.core is not None else "core"
+    taken = {p.name.lower() for p in regs.ports if p.name.upper().startswith("S_AXI_")}
+    taken |= {pn.lower() for pn, *_ in inst.pins}
+
+    def core_name(key):
+        parts = key.split(".")
+        lab, port = (parts[1], parts[2]) if len(parts) == 3 else (own, parts[1])
+        base = _PORT.sub(lambda m: m.group(2), port)
+        if base.lower() == lab.lower():
+            base = "out" if ends[key][0] == "src" else "in"
+        return f"{lab}_{base}"
+
+    alias = {}
+    for src, dst in nets:
+        if src[0] and src[0].startswith("regs.") and dst[0].startswith("core."):
+            if (src[1], src[2]) == (0, ends[src[0]][1] - 1) and (dst[1], dst[2]) == (0, ends[dst[0]][1] - 1):
+                alias.setdefault(src[0], core_name(dst[0]))
+    names, used = {}, set(taken)
+    for key in ends:
+        if key.startswith(("pin.", "bus.")):
+            continue
+        base = alias.get(key) or (core_name(key) if key.startswith("core.") else key.split(".", 1)[1])
+        nm = base
+        while nm.lower() in used:
+            nm += "_s"
+        used.add(nm.lower())
+        names[key] = nm
+
+    def sig(key):
+        return names.get(key) or _sig(key)
+    return sig
 
 
 def _top(inst, regs, ends, nets):
     n = inst.name
-    L = ["-" * 80,
-         f"-- Entity      : {n}",
-         "-- Standard    : VHDL-93",
-         "-- Generated   : by AXIL Studio (HDL Generator) from the IP definition; do not edit.",
-         f"-- Purpose     : AXI wrapper of IP instance {n}: the register block {n}_regs (generated from",
-         "--               the register map) and the IP core, joined by wires only.",
-         "-- Reset       : S_AXI_ARESETN is the asynchronous active-low reset from a reset bridge",
-         "--               (docs/RESET_STANDARD.md, RST-01); this entity has no registers.",
-         "-" * 80, "",
+    skel = inst.mode == "regs"
+    t = inst.top_name
+    sig = _skeleton_names(inst, regs, ends, nets) if skel else _sig
+    if skel:
+        head = ["-" * 80,
+                f"-- Entity      : {t}",
+                "-- Standard    : VHDL-93",
+                "-- Generated   : top skeleton by AXIL Studio, written once; this file is yours.",
+                f"-- Contents    : u_regs ({n}_regs, the AXI4-Lite register block)"
+                + "".join(f", {_label(lb)} ({e.name})" for lb, e, _ in inst.cores),
+                "--               Every register map signal is connected. Signals marked TODO are the",
+                "--               data path between the cores: connect them here or in HDL Designer.",
+                "-- Reset       : S_AXI_ARESETN is the asynchronous active-low reset from a reset bridge",
+                "--               (docs/RESET_STANDARD.md, RST-01).",
+                "-" * 80, ""]
+    else:
+        head = ["-" * 80,
+                f"-- Entity      : {n}",
+                "-- Standard    : VHDL-93",
+                "-- Generated   : by AXIL Studio (HDL Generator) from the IP definition; do not edit.",
+                f"-- Purpose     : AXI wrapper of IP instance {n}: the register block {n}_regs (generated from",
+                "--               the register map) and the IP core" + ("s" if len(inst.cores) > 1 else "")
+                + ", joined by wires only.",
+                "-- Reset       : S_AXI_ARESETN is the asynchronous active-low reset from a reset bridge",
+                "--               (docs/RESET_STANDARD.md, RST-01); this entity has no registers.",
+                "-" * 80, ""]
+    L = head + [
          "library ieee;", "use ieee.std_logic_1164.all;", "",
-         f"entity {n} is",
+         f"entity {t} is",
          "    generic (",
          "        C_AXI_ADDR_WIDTH : positive := " + str(_addr_default(regs)) + ";",
          "        OPT_SKIDBUFFER   : boolean  := false;",
@@ -378,7 +656,7 @@ def _top(inst, regs, ends, nets):
     wn = max(len(p[0]) for p in ports)
     for k, (pn, dr, tt) in enumerate(ports):
         L.append(f"        {pn:<{wn}} : {dr:<3} {tt}{';' if k < len(ports) - 1 else ''}")
-    L += ["    );", f"end entity {n};", "", f"architecture rtl of {n} is", ""]
+    L += ["    );", f"end entity {t};", "", f"architecture {'struct' if skel else 'rtl'} of {t} is", ""]
     # an input port of the register block / core driven whole by one source of the same shape is
     # mapped to that source directly: no signal, and no delta-cycle delay on clocks in simulation
     per_dst = {}
@@ -392,16 +670,21 @@ def _top(inst, regs, ends, nets):
         _, dw, ds = ends[dkey]
         _, sw, ss = ends[src[0]]
         if (dst[1], dst[2]) == (0, dw - 1) and (src[1], src[2]) == (0, sw - 1) and ds == ss:
-            direct[dkey] = _sig(src[0])
+            direct[dkey] = sig(src[0])
     nets_all = nets
     nets = [(s_, d_) for s_, d_ in nets if d_[0] not in direct]
     internal = [(k, v) for k, v in ends.items() if k.startswith(("regs.", "core.")) and k not in direct]
     derived = sorted({s_[0] for s_, _ in nets_all if s_[0] and s_[0].startswith("bus.") and s_[0][4:] in BUS_DERIVED})
     internal += [(k, ends[k]) for k in derived]
     if internal:
-        ws = max(len(_sig(k)) for k, _ in internal)
-        for k, (_, w, s) in internal:
-            L.append(f"    signal {_sig(k):<{ws}} : {_vtype(w, s)};")
+        ws = max(len(sig(k)) for k, _ in internal)
+        todo = [x for x in internal if x[0] in inst.todo]
+        for k, (_, w, s) in [x for x in internal if x[0] not in inst.todo]:
+            L.append(f"    signal {sig(k):<{ws}} : {_vtype(w, s)};")
+        if todo:
+            L += ["", "    -- TODO data path: drive / use these signals"]
+            for k, (_, w, s) in todo:
+                L.append(f"    signal {sig(k):<{ws}} : {_vtype(w, s)};")
         L.append("")
     L += ["begin", "", f"    u_regs : entity work.{n}_regs",
           "        generic map (",
@@ -410,42 +693,43 @@ def _top(inst, regs, ends, nets):
           "            OPT_LOWPOWER     => OPT_LOWPOWER",
           "        )", "        port map ("]
     L += _portmap([(p.name, p.name if p.name.upper().startswith("S_AXI_")
-                    else direct.get(f"regs.{p.name}", _sig(f"regs.{p.name}"))) for p in regs.ports])
+                    else direct.get(f"regs.{p.name}", sig(f"regs.{p.name}"))) for p in regs.ports])
     L.append("        );")
-    if inst.core is not None:
-        L += ["", f"    u_core : entity work.{inst.core.name}"]
-        gm = VP.generic_map_entries(inst.core, inst.core_generics)
+    for label, ent, gens in inst.cores:
+        pre = f"core.{label}." if label else "core."
+        L += ["", f"    {_label(label)} : entity work.{ent.name}"]
+        gm = VP.generic_map_entries(ent, gens)
         if gm:
             wg = max(len(g) for g, _ in gm)
             L.append("        generic map (")
             L += [f"            {g:<{wg}} => {lit}{',' if k < len(gm) - 1 else ''}" for k, (g, lit) in enumerate(gm)]
             L.append("        )")
         L.append("        port map (")
-        L += _portmap([(p.name, direct.get(f"core.{p.name}", _sig(f"core.{p.name}"))) for p in inst.core.ports])
+        L += _portmap([(p.name, direct.get(pre + p.name, sig(pre + p.name))) for p in ent.ports])
         L.append("        );")
     L += ["", "    -- connections"]
     for k in derived:
-        L.append(f"    {_sig(k)} <= {BUS_DERIVED[k[4:]]};")
+        L.append(f"    {sig(k)} <= {BUS_DERIVED[k[4:]]};")
     for src, dst in nets:
         dkey, dlo, dhi = dst[0], dst[1], dst[2]
         _, dw, ds = ends[dkey]
-        lhs = _sel(_sig(dkey), ds, dlo, dhi) if (dlo, dhi) != (0, dw - 1) else _sig(dkey)
+        lhs = _sel(sig(dkey), ds, dlo, dhi) if (dlo, dhi) != (0, dw - 1) else sig(dkey)
         width = dhi - dlo + 1
         if src[3] is not None:
-            one_bit = ds or (dlo == dhi and lhs != _sig(dkey))
+            one_bit = ds or (dlo == dhi and lhs != sig(dkey))
             rhs = f"'{src[3]}'" if one_bit else '"' + format(src[3], f"0{width}b") + '"'
         else:
             skey = src[0]
             _, sw, ss = ends[skey]
-            rhs = _sel(_sig(skey), ss, src[1], src[2]) if (src[1], src[2]) != (0, sw - 1) else _sig(skey)
+            rhs = _sel(sig(skey), ss, src[1], src[2]) if (src[1], src[2]) != (0, sw - 1) else sig(skey)
             # one bit: std_logic <-> std_logic_vector(0 downto 0)
             if width == 1:
-                if ds and not ss and rhs == _sig(skey):
+                if ds and not ss and rhs == sig(skey):
                     rhs = f"{rhs}(0)"
-                if ss and not ds and lhs == _sig(dkey):
+                if ss and not ds and lhs == sig(dkey):
                     lhs = f"{lhs}(0)"
         L.append(f"    {lhs} <= {rhs};")
-    L += ["", f"end architecture rtl;", ""]
+    L += ["", f"end architecture {'struct' if skel else 'rtl'};", ""]
     return "\n".join(L)
 
 

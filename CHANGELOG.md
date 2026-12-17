@@ -18,6 +18,21 @@ Geliştirme aşamaları: **early-alpha → alpha → beta → release**. AXIL St
 
 
 
+## early-alpha 0.1.131 — birleşik IP: block'lar, mirror, top iskeleti (üretici)
+
+- Bir IP artık başka IP'lerin kayıtlı register haritalarını block olarak içerebiliyor (`blocks`): tek AXI
+  slave, tek register haritası. Block'un register'ları `<BLOCK>_<REG>` adını ve kendi taban adresini alıyor
+  (verilmezse block boyutuna hizalı sıradaki adres; boyut en az 0x100, ikinin kuvveti); block'un çekirdeği
+  `u_<block>` olarak, pinleri `<block>_<pin>` olarak, kendi bağlantıları da yeniden adlandırılarak geliyor.
+  `detached` ile block'un register'ları yerinde düzenlenebiliyor.
+- Field `mirror`: başka bir field'ın salt okunur kopyası; girişi, kopyalanan field'ı süren kaynağa bağlanıyor.
+- `generate`: `wrapper` (varsayılan, her port bağlı olmalı) ya da `regs`: yalnız register block'u ve bir kez
+  yazılan top iskeleti (`top`); register haritasına giden her sinyal bağlı, çekirdekler arası veri yolu
+  TODO sinyali olarak kalıyor, okunur sinyal adlarıyla (`crc_clear`, `patgen_enable`).
+- Çok çekirdekli wrapper: tanımın kendi bağlantı listesi çekirdekler arası teli de verebiliyor.
+- `tests/data/ip/composite/` (patgen + crc), `tests/test_ipwrap.py`: yerleşim, adlar, mirror, iskelet,
+  hatalar; iki mod da GHDL `--std=93 -Wall` ile analiz ve elaborate edildi.
+
 ## early-alpha 0.1.130 — IP editörü: Kaynak → Arayüz akışı, port rolleri
 
 - Yeni IP artık tek yerden başlıyor: "Yeni IP…" önce çekirdeğin VHDL dosyasını istiyor (seç ya da sürükle);

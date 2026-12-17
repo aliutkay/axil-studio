@@ -1,0 +1,19 @@
+{
+ "format": "axil-regspec",
+ "version": 1,
+ "module": "pc_regs",
+ "desc": "patgen + crc behind one AXI slave",
+ "ip_version": "1.0.0",
+ "generate": "regs",
+ "top": "patgen_top",
+ "blocks": [
+  {"name": "patgen", "src": "patgen.regspec.json"},
+  {"name": "crc", "src": "crc.regspec.json"}
+ ],
+ "registers": [
+  {"name": "ID", "offset": "0x00", "desc": "IP identifier",
+   "fields": [{"name": "VAL", "lsb": 0, "width": 32, "kind": "CONST", "reset": "0x50474331", "desc": ""}]},
+  {"name": "SUMMARY", "offset": "0x04", "desc": "Copies of block fields",
+   "fields": [{"name": "CRC", "lsb": 0, "width": 16, "kind": "RO", "mirror": "crc.RESULT.VAL", "desc": ""}]}
+ ]
+}
