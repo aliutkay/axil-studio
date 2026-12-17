@@ -1136,6 +1136,8 @@ def main():
     ap.add_argument("--nm", type=int, default=None, help="--xbar: override the top interconnect's masters with "
                                                          "this many (hexbus, master1, ...)")
     ap.add_argument("--xbar-name", default=None, help="--xbar: override the top interconnect's module name")
+    ap.add_argument("--hdl", choices=("verilog", "vhdl"), default="verilog",
+                    help="--xbar: HDL language to emit (default: verilog)")
     a = ap.parse_args()
     if a.dump_spec:
         from . import hdlspec as H, xbargen
@@ -1195,9 +1197,11 @@ def main():
         if errs:
             raise SystemExit("\n".join("error: " + e for e in errs))
         for xs in specs:
-            for p in xbargen.write_xbar(xs, a.outdir):
+            for p in xbargen.write_xbar(xs, a.outdir, hdl=a.hdl):
                 print(p)
         return
+    if a.hdl != "verilog":
+        ap.error("--hdl vhdl is currently supported with --xbar only")
     if not a.spec:
         ap.error("a .regspec.json file is required")
     spec = ModuleSpec.load(a.spec)

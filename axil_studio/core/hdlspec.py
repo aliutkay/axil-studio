@@ -178,6 +178,15 @@ def verilog_names(d):
     return [f"{m}.v"] + ([f"{m}_pk.v"] if pk else [])
 
 
+def vhdl_names(d):
+    """Names of the VHDL files generate(..., hdl='vhdl') makes, in order."""
+    m = d["module"]
+    pk = d.get("hdl_designer_wrapper", True)
+    if kind_of(d) != "xbar":
+        raise HdlSpecError("VHDL output from hdlspec is supported for interconnect specs only")
+    return [f"{m}.vhd"] + ([f"{m}_pk.vhd"] if pk else [])
+
+
 def verilog(d, only=None):
     """{file name: Verilog text} of an HDL spec (or the text of file `only`). Raises HdlSpecError
     when the HDL spec is not usable."""
@@ -207,9 +216,30 @@ def verilog(d, only=None):
     return {name: make() for name, make in files.items()}
 
 
-def generate(d, outdir, with_spec=True):
-    """Write the Verilog files of an HDL spec (and the HDL spec itself); returns the paths."""
-    texts = verilog(d)
+def vhdl(d, only=None):
+    """{file name: VHDL text} of an interconnect HDL spec (or the text of file `only`).
+    Raises HdlSpecError when the HDL spec is not usable or is not an interconnect."""
+    errs = validate(d)
+    if errs:
+        raise HdlSpecError("\n".join(errs))
+    if kind_of(d) != "xbar":
+        raise HdlSpecError("VHDL output from hdlspec is supported for interconnect specs only")
+    spec = _xbar_spec(d)
+    p = dict(XBAR_PARAMETERS, **d.get("parameters", {}))
+    args = (int(p["OPT_LOWPOWER"]), int(p["OPT_LINGER"]), int(p["LGMAXBURST"]))
+    files = {f"{spec.module}.vhd": lambda: X.gen_xbar_vhdl(spec, *args)}
+    if spec.packed:
+        files[f"{spec.module}_pk.vhd"] = lambda: X.gen_xbar_pk_vhdl(spec, *args)
+    if only is not None:
+        return files[only]()
+    return {name: make() for name, make in files.items()}
+
+
+def generate(d, outdir, with_spec=True, hdl="verilog"):
+    """Write the HDL files of an HDL spec (and the HDL spec itself); returns the paths."""
+    if hdl not in X.HDL_LANGS:
+        raise ValueError(f"Unsupported HDL language: {hdl}")
+    texts = vhdl(d) if hdl == "vhdl" else verilog(d)
     os.makedirs(outdir, exist_ok=True)
     paths = []
     for name, text in texts.items():
@@ -227,9 +257,11 @@ def generate(d, outdir, with_spec=True):
 def main(argv=None):
     import argparse
     ap = argparse.ArgumentParser(prog="python -m axil_studio.core.hdlspec",
-                                 description="Verilog from an HDL spec file (axil-ip-hdlspec / axil-xbar-hdlspec)")
+                                 description="HDL from an HDL spec file (axil-ip-hdlspec / axil-xbar-hdlspec)")
     ap.add_argument("hdlspec", help="<module>.hdlspec.json")
     ap.add_argument("-o", "--outdir", default="hdl_out")
+    ap.add_argument("--hdl", choices=X.HDL_LANGS, default="verilog",
+                    help="HDL language (vhdl currently supported for interconnect specs)")
     ap.add_argument("--check", action="store_true", help="only validate the HDL spec")
     a = ap.parse_args(argv)
     try:
@@ -242,7 +274,11 @@ def main(argv=None):
     if a.check:
         print("ok")
         return
-    for p in generate(d, a.outdir, with_spec=False):
+    try:
+        paths = generate(d, a.outdir, with_spec=False, hdl=a.hdl)
+    except HdlSpecError as exc:
+        raise SystemExit(f"error: {exc}")
+    for p in paths:
         print(p)
 
 
