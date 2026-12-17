@@ -18,6 +18,10 @@ Geliştirme aşamaları: **early-alpha → alpha → beta → release**. AXIL St
 
 
 
+## early-alpha 0.1.129 — birleşik dala 3.5 (hexbus 1:1) eklendi
+
+- `feature/vhdl-step-3.5-hexbus` birleştirildi; ayrıntılar aşağıda.
+
 ## (dal feature/vhdl-step-3.5-hexbus) — hexbus VHDL, 1:1 çeviri (3.5)
 
 - `hdl/vhdl/hexbus/`: hexbus_axil_top ve hexbus_axil_top_pk için gereken 13 modül elle VHDL-93'e çevrildi
