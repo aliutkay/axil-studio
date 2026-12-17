@@ -81,7 +81,8 @@ Geliştirme aşamaları: **early-alpha → alpha → beta → release**. AXIL St
   asıl karşılaştırma Libero raporuyla yapılır. FF ve RAM eşit; Cyclone V LUT farkı %2–5.
 - Libero (Synplify Pro, PolarFire MPF100T, varsayılan generic'ler): LUT farkı %1–2 (Yosys'taki `MX4` farkı
   Libero'da yok), FF ve RAM eşit veya çok yakın; `cmd_seq` sarmalayıcısında VHDL %20 fazla carry hücresi (ARI1)
-  kullanıyor, sınırın altında, ayrıca incelenecek. Rapor: `hdl/vhdl/cmd_seq/libero.log`.
+  kullanıyor: fazlanın tamamı CSR okuma mux'ı için Synplify'ın ARI1'i geniş mux olarak kullanması (LUT4
+  karşılığında azalıyor, aritmetik eşit); kod değiştirilmedi. Rapor: `hdl/vhdl/cmd_seq/libero.log`.
 - Test: `tests/test_cmdseq_vhdl.py`; 1:1 dosyalar reset dönüşümüne kadar `tests/test_vhdl_rules.py`'de
   bekleyen listede.
 
