@@ -1922,5 +1922,20 @@
  "{0}: bit field must stay within 32 bits ({1})": "{0}: alan 32 bitin içinde kalmalı ({1})",
  "bits {0}…{1} do not fit in 32 bits": "{0}…{1} bitleri 32 bite sığmıyor",
  "{0}: no VHDL entity configured ({1})": "{0}: VHDL entity tanımlı değil ({1})",
- "{0}: no VHDL entity found in {1}": "{0}: {1} içinde VHDL entity bulunamadı"
+ "{0}: no VHDL entity found in {1}": "{0}: {1} içinde VHDL entity bulunamadı",
+ "Unknown register map parameter '{0}'": "Bilinmeyen register haritası parametresi '{0}'",
+ "{0}: a parameter needs a name (letters, digits, _)": "{0}: parametrenin bir adı olmalı (harf, rakam, _)",
+ "{0}: count must not be negative": "{0}: adet negatif olamaz",
+ "{0}: default {1} is outside {2}..{3}": "{0}: varsayılan {1}, {2}..{3} aralığının dışında",
+ "{0}: division by zero in {1}": "{0}: {1} içinde sıfıra bölme",
+ "{0}: expected a number or an expression, not {1!r}": "{0}: sayı ya da ifade bekleniyordu, {1!r} değil",
+ "{0}: expected an integer, not {1!r}": "{0}: tam sayı bekleniyordu, {1!r} değil",
+ "{0}: expected true / false, not {1!r}": "{0}: true / false bekleniyordu, {1!r} değil",
+ "{0}: min {1} is above max {2}": "{0}: en küçük {1}, en büyük {2} değerinden büyük",
+ "{0}: not a valid expression: {1}": "{0}: geçerli bir ifade değil: {1}",
+ "{0}: not allowed in an expression: {1}": "{0}: ifadede izin verilmiyor: {1}",
+ "{0}: parameter name '{1}' used twice or reserved": "{0}: '{1}' parametre adı iki kez kullanılmış ya da ayrılmış",
+ "{0}: parameter type must be one of {1}": "{0}: parametre tipi şunlardan biri olmalı: {1}",
+ "{0}: unknown parameter '{1}' in {2}": "{0}: {2} içinde bilinmeyen parametre '{1}'",
+ "{0}: {1} is outside {2}..{3}": "{0}: {1}, {2}..{3} aralığının dışında"
 }
