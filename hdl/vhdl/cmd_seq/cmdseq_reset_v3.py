@@ -356,13 +356,47 @@ def _build_miter(top, gold_ports, gate_ports):
     )
 
 
+# Yosys 0.72 `fsm_extract` asserts in kernel/consteval.h:136 on cmd_seq.sw_state
+# when cmd_seq is the top module, and otherwise one-hot-recodes async-reset ($adff)
+# FSMs while leaving ref/'s sync-reset FSMs binary-encoded. Disabling Yosys FSM
+# recoding in the synthesis script (never in VHDL) gives an apples-to-apples count.
+_PF_FLOW_NOFSM = (
+    "synth_microchip -top {top} -family polarfire -noiopad -run :prepare\n"
+    'setattr -set fsm_encoding "none" w:*\n'
+    "synth_microchip -top {top} -family polarfire -noiopad -run prepare:map_ffs\n"
+    "setattr -unset init w:*\n"
+    "synth_microchip -top {top} -family polarfire -noiopad -run map_ffs:"
+)
+_CV_FLOW_NOFSM = (
+    "synth_intel_alm -top {top} -family cyclonev -noiopad -run :coarse\n"
+    'setattr -set fsm_encoding "none" w:*\n'
+    "synth_intel_alm -top {top} -family cyclonev -noiopad -run coarse:"
+)
+
+
+def _synth_stats(top, read_cmd, work, side, tries, target):
+    txt = os.path.join(work, f"{side}_{target}.txt")
+    tmpl = _PF_FLOW_NOFSM if target == "polarfire" else _CV_FLOW_NOFSM
+    flow = tmpl.format(top=top)
+    ok, _ = hdlproof.run_yosys(f"{read_cmd}\n{flow}\ntee -o {hdlproof._q(txt)} stat\n", work, tries=tries)
+    if not ok or not os.path.exists(txt):
+        return {}
+    with open(txt, encoding="utf-8", errors="replace") as fh:
+        return hdlproof._stat(fh.read(), target)
+
+
 def _synth_both(top, params, work, tries=4):
     res = {}
     read_gold = hdlproof._read_vhdl_cmd(top, equiv_cmdseq._vhdl_files(top), params, work, "synth_gold")
     read_gate = hdlproof._read_vhdl_cmd(
         top, [os.path.join(HERE, f) for f in equiv_cmdseq.FILE_LISTS[top][1]], params, work, "synth_gate"
     )
-    equiv_cmdseq._synth_both_cmdseq(res, top, read_gold, read_gate, work, tries)
+    for i, t in enumerate(hdlproof.DEFAULT_TARGETS):
+        g = _synth_stats(top, read_gold, work, "gold", tries, t)
+        h = _synth_stats(top, read_gate, work, "gate", tries, t)
+        res[f"gold_{t}"], res[f"gate_{t}"] = g, h
+        if i == 0:
+            res["gold"], res["gate"] = g, h
     return res
 
 
@@ -522,6 +556,7 @@ def main(argv=None):
     ap.add_argument("--engine", default=None)
     ap.add_argument("--timeout", type=int, default=1800)
     ap.add_argument("--no-synth", action="store_true")
+    ap.add_argument("--synth-only", action="store_true", help="Skip SBY and run Yosys resource counts only")
     ap.add_argument("--mutations", action="store_true", help="Run mutation tests")
     ap.add_argument("--quick", action="store_true", help="Run QUICK_SETS only at quick depth")
     ap.add_argument("--jobs", type=int, default=1, help="Parallel workers (capped at 2)")
@@ -553,6 +588,22 @@ def main(argv=None):
 
     def _run_one(item):
         name, top, params, mode, depth, engine = item
+        if args.synth_only:
+            t0 = time.time()
+            work = tempfile.mkdtemp(prefix="cmdseq_v3_synth_")
+            try:
+                r = dict(ok=True, status="SYNTH", mode=mode, depth=depth, engine=engine, seconds=0.0, log="")
+                r.update(_synth_both(top, params, work))
+                r["ok"] = all(r.get(f"{s}_{t}") for s in ("gold", "gate") for t in hdlproof.DEFAULT_TARGETS)
+                if not r["ok"]:
+                    r["status"] = "ERROR"
+                r["seconds"] = time.time() - t0
+            finally:
+                if args.keep:
+                    shutil.rmtree(args.keep, ignore_errors=True)
+                    shutil.copytree(work, args.keep)
+                shutil.rmtree(work, ignore_errors=True)
+            return item, r
         r = check(
             top,
             params,
@@ -569,7 +620,7 @@ def main(argv=None):
         name, top, params, _, _, engine = item
         label = hdlproof.format_label(params, hex_keys=equiv_cmdseq._HEX_KEYS) or "defaults"
         res_str = ""
-        if not args.no_synth and r["ok"]:
+        if (args.synth_only or not args.no_synth) and r["ok"]:
             res_str = " | " + " ".join(
                 f"{tg}: LUT {r.get('gold_' + tg, {}).get('LUT')}->{r.get('gate_' + tg, {}).get('LUT')} "
                 f"MX4 {r.get('gold_' + tg, {}).get('MX4', 0)}->{r.get('gate_' + tg, {}).get('MX4', 0)} "
@@ -578,9 +629,10 @@ def main(argv=None):
                 f"RAM {r.get('gold_' + tg, {}).get('RAM')}->{r.get('gate_' + tg, {}).get('RAM')}"
                 for tg in hdlproof.DEFAULT_TARGETS
             )
-        return f"{format_status(r)} [{engine}] ({r['seconds']:.1f}s){res_str} | {name} ({top}: {label})"
+        status_str = "SYNTH" if args.synth_only else format_status(r)
+        return f"{status_str} [{engine}] ({r['seconds']:.1f}s){res_str} | {name} ({top}: {label})"
 
-    jobs = max(1, min(2, int(args.jobs)))
+    jobs = 1 if args.synth_only else max(1, min(2, int(args.jobs)))
     bad = 0
     if jobs > 1 and len(tasks) > 1:
         from concurrent.futures import ThreadPoolExecutor, as_completed

@@ -20,6 +20,8 @@ Geliştirme aşamaları: **early-alpha → alpha → beta → release**. AXIL St
 
 ## (dal feature/vhdl-step-3.4b-cmdseq-reset) — cmd_seq reset dönüşümü (V3), birleştirilmedi
 
+- Açık maddeler: V3 betiği ve mutasyonlar güncellendi (tümü yakalanıyor); Libero FF / RAM kontrolü bekliyor.
+
 - `cmd_seq_core`, `cmd_seq`, `cmd_seq_axi4` RST-01 stiline çevrildi (asenkron reset, ilk değer yok);
   1:1 sürüm `hdl/vhdl/cmd_seq/ref/` altında altın model.
 - V3 denkliği `cmdseq_reset_v3.py`: 10 setin 8'i BOUNDED(12–16) geçti, `seq_min_tmo` ve `axi4_small_ids`
