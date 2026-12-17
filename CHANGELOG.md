@@ -18,6 +18,14 @@ Geliştirme aşamaları: **early-alpha → alpha → beta → release**. AXIL St
 
 
 
+## early-alpha 0.1.128 — IP editörü: daha okunur wrapper şeması
+
+- Bağlantı şemasında hiçbir kablo artık bir bloğun üstünden geçmiyor: pinlere doğrudan giden register
+  portları çekirdeğin üstünden geçiyor, çekirdek portları bağlandığı tarafa bakıyor (register bloğu / bus
+  solda, pinler sağda), bloklar arasındaki her kablonun kendi dikey yolu var, pinler bağlandığı portun
+  hizasında.
+- `tests/test_ipwrap.py`: GHDL'in çalıştırılabilir çıktısı artık depo köküne değil geçici klasöre yazılıyor.
+
 ## early-alpha 0.1.127 — Register Map Editor'de IP tanımı ekranları (çekirdek, parametreler, bağlantılar, kontrol)
 
 - Register Map Editor artık bir IP'yi baştan sona tanımlar, Python yazmadan: solda adım listesi

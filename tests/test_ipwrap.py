@@ -181,7 +181,8 @@ def test_generated_wrapper_is_strict_vhdl93(which, core_dir, tmp_path):
     for f in files:
         r = subprocess.run(["ghdl", "-a", "--std=93", "-Wall", f"--workdir={w}", f], capture_output=True, text=True)
         assert r.returncode == 0 and not r.stderr.strip(), (f, r.stderr)
-    r = subprocess.run(["ghdl", "-e", "--std=93", f"--workdir={w}", inst.name], capture_output=True, text=True)
+    r = subprocess.run(["ghdl", "-e", "--std=93", f"--workdir={w}", inst.name], capture_output=True, text=True,
+                       cwd=str(tmp_path))       # the executable goes to tmp_path, not the repository
     assert r.returncode == 0, r.stderr
 
 

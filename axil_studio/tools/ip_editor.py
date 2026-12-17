@@ -165,31 +165,65 @@ class WireDiagram(QWidget):
         self._sel = k
         self.update()
 
+    def _edges(self):
+        """[(connection index, source key, destination key)] of the connections drawn."""
+        out = []
+        for k, c in enumerate(self.d.get("connect", []) or []):
+            tos = [c.get("to")] if isinstance(c.get("to"), str) else (c.get("to") or [])
+            for to in tos:
+                out.append((k, _strip_slice(c.get("from", "")), _strip_slice(to)))
+        return out
+
     def _layout(self):
-        """{endpoint key: QPointF} and the boxes."""
+        """({endpoint key: QPointF}, register box, core box, {wire: lane x}).
+
+        Readable without wires over the boxes: register ports that go straight to pins come first and pass
+        above the core; a core port faces the side it connects to (register block / bus on the left, pins on
+        the right); each wire between the boxes has its own vertical lane; a pin sits at the height of the
+        port it connects to."""
         w, h = self.width(), self.height()
         inst = self.inst
+        edges = self._edges()
+        peer = {}
+        for _, a, b in edges:
+            peer.setdefault(a, set()).add(b.split(".")[0])
+            peer.setdefault(b, set()).add(a.split(".")[0])
         regs = [k for k in (inst.ends if inst else {}) if k.startswith("regs.")]
+        regs.sort(key=lambda k: 0 if "pin" in peer.get(k, ()) else 1)
+        n_top = sum(1 for k in regs if "pin" in peer.get(k, ()))
         core = [f"core.{p.name}" for p in inst.core.ports] if inst is not None and inst.core is not None else []
-        pins = [f"pin.{p.get('name')}" for p in self.d.get("pins", []) or []]
-        top, bot = 34, h - 34
-        rbox = QRectF(w * 0.14, top, w * 0.24, bot - top)
-        cbox = QRectF(w * 0.52, top + 20, w * 0.22, bot - top - 20) if core else None
+        left = [k for k in core if peer.get(k, set()) & {"regs", "bus"}]
+        right = [k for k in core if k not in left]
+        top, bot = 34, h - 40
+        step = (bot - top - 22) / (len(regs) + 1) if regs else 20
+        rbox = QRectF(w * 0.13, top, w * 0.25, bot - top)
         pos = {}
-
-        def spread(keys, x, y0, y1):
-            for k, key in enumerate(keys):
-                pos[key] = QPointF(x, y0 + (k + 1) * (y1 - y0) / (len(keys) + 1))
-        spread(regs, rbox.right(), rbox.top() + 22, rbox.bottom())
-        if cbox is not None:
-            ins = [k for k in core if inst.ends.get(k, ("dst",))[0] == "dst"]
-            outs = [k for k in core if k not in ins]
-            spread(ins, cbox.left(), cbox.top() + 22, cbox.bottom())
-            spread(outs, cbox.right(), cbox.top() + 22, cbox.bottom())
-        spread(pins, w - 70, top, bot)
-        pos["bus.aclk"] = QPointF(rbox.left() - 24, bot + 10)
-        pos["bus.aresetn"] = QPointF(rbox.left() - 24, bot + 22)
-        return pos, rbox, cbox
+        for k, key in enumerate(regs):
+            pos[key] = QPointF(rbox.right(), top + 22 + (k + 1) * step)
+        cbox = None
+        if core:
+            ctop = top + 22 + (n_top + 0.5) * step if n_top else top + 10
+            cbox = QRectF(w * 0.55, ctop, w * 0.2, bot - ctop)
+            for keys, x in ((left, cbox.left()), (right, cbox.right())):
+                for k, key in enumerate(keys):
+                    pos[key] = QPointF(x, cbox.top() + 22 + (k + 1) * (cbox.height() - 22) / (len(keys) + 1))
+        pos["bus.aclk"] = QPointF(rbox.left() - 24, bot + 12)
+        pos["bus.aresetn"] = QPointF(rbox.left() - 24, bot + 26)
+        used = []
+        for pd in self.d.get("pins", []) or []:
+            key = f"pin.{pd.get('name')}"
+            ys = [pos[o].y() for _, a, b in edges for o in ((b,) if a == key else (a,) if b == key else ())
+                  if o in pos]
+            y = ys[0] if ys else top + 22
+            while any(abs(y - u) < 14 for u in used):
+                y += 14
+            used.append(y)
+            pos[key] = QPointF(w - 70, y)
+        gap_l, gap_r = rbox.right() + 10, (cbox.left() if cbox else w - 80) - 10
+        inner = [e for e in edges if (e[1].split(".")[0] in ("regs", "bus") and e[2].startswith("core."))
+                 or (e[1].startswith("core.") and e[2].startswith("regs."))]
+        lanes = {e: gap_l + (n + 1) * (gap_r - gap_l) / (len(inner) + 1) for n, e in enumerate(inner)}
+        return pos, rbox, cbox, lanes
 
     def paintEvent(self, _ev):
         t = theme.manager().tokens
@@ -200,7 +234,7 @@ class WireDiagram(QWidget):
             p.setPen(QColor(t["muted"]))
             p.drawText(self.rect(), Qt.AlignmentFlag.AlignCenter, tr("The diagram appears once the IP builds."))
             return
-        pos, rbox, cbox = self._layout()
+        pos, rbox, cbox, lanes = self._layout()
         small = theme.mono_font(-1)
         p.setFont(small)
         p.setPen(QPen(QColor(t["border"]), 1, Qt.PenStyle.DashLine))
@@ -236,25 +270,19 @@ class WireDiagram(QWidget):
                            align | Qt.AlignmentFlag.AlignVCenter, name)
         # wires
         self._wires = []
-        for k, c in enumerate(self.d.get("connect", []) or []):
-            a = pos.get(_strip_slice(c.get("from", "")))
-            tos = [c.get("to")] if isinstance(c.get("to"), str) else (c.get("to") or [])
-            for to in tos:
-                b = pos.get(_strip_slice(to))
-                if a is None or b is None:
-                    continue
-                if c.get("from", "").startswith("bus."):     # clock / reset: under the register block
-                    mid = rbox.right() + (b.x() - rbox.right()) * 0.3
-                else:
-                    mid = (a.x() + b.x()) / 2
-                pts = [a, QPointF(mid, a.y()), QPointF(mid, b.y()), b]
-                self._wires.append((k, pts))
-                src = c.get("from", "")
-                col = t["accent"] if k == self._sel else t["faint"] if src.startswith("bus.") \
-                    else t["acc_RO"] if src.startswith("core.") else t["acc_RW"]
-                p.setPen(QPen(QColor(col), 2.4 if k == self._sel else 1.3))
-                for i in range(3):
-                    p.drawLine(pts[i], pts[i + 1])
+        for e in self._edges():
+            k, sa, sb = e
+            a, b = pos.get(sa), pos.get(sb)
+            if a is None or b is None:
+                continue
+            x = lanes[e] if e in lanes else max(a.x(), b.x()) - 30
+            pts = [a, QPointF(x, a.y()), QPointF(x, b.y()), b]
+            self._wires.append((k, pts))
+            col = t["accent"] if k == self._sel else t["faint"] if sa.startswith("bus.") \
+                else t["acc_RO"] if sa.startswith("core.") else t["acc_RW"]
+            p.setPen(QPen(QColor(col), 2.4 if k == self._sel else 1.3))
+            for i in range(3):
+                p.drawLine(pts[i], pts[i + 1])
         p.setPen(QColor(t["muted"]))
         for key in ("bus.aclk", "bus.aresetn"):
             pt = pos[key]
