@@ -52,6 +52,14 @@ Son güncelleme: 2026-12-17. Bu dosya, işi devralan asistanın kaldığı yerde
 
 ## Açık işler (öncelik sırasıyla)
 
+0. **Yalnız VHDL dışa aktarım (sürüyor):** worktree `C:\Users\aliutkay\axil-wt\vhdl-export`, dal `feature/vhdl-export`.
+   - Uygulama araçların son VHDL sürümlerini kullanacak; dil seçimi kalkıyor. cmd_seq ve hexbus,
+     reset adımları bitene kadar Verilog olarak gidiyor.
+   - Alt ajan brifi `par-scratch\brief_export.txt`, log `par-scratch\agy_export.log`.
+   - Bitince sonucu doğrula, CHANGELOG'u yaz, commit'le, pushla ve integ'e birleştir.
+   - Libero kıyasları: 3.4b sonuçları `par-scratch\libero34b_*.log`; 3.5b için betik `par-scratch\libero35b.sh`
+     (çıktılar `libero35b_*.log`). Libero'yu yalnız ana oturum çalıştırır, aynı anda tek iş.
+
 1. **3.4b cmd_seq reset dönüşümü:** worktree `step-3.4b`, dal `feature/vhdl-step-3.4b-cmdseq-reset`,
    son commit `31937e0` (WIP).
    - V3 betiği ve mutasyonlar güncel; tüm mutasyonlar yakalanıyor.
@@ -70,8 +78,8 @@ Son güncelleme: 2026-12-17. Bu dosya, işi devralan asistanın kaldığı yerde
      değil, kurallara göre elle düzeltilir.
    - Rapordaki "21 önceden var olan hata" (`tests/part2/test_hdl.py` CRLF altın farkı vb.) o worktree'ye
      özgü olabilir; integ'de tam paket temiz geçiyor. Birleştirmeden önce kontrol et.
-3. **IP editörü:** Registers ekranının alt durum çubuğu (prototipteki footer) henüz yok. Uygulamayı açıp
-   ekranları prototiple bir kez de gözle karşılaştır.
+3. **IP editörü:** alt durum satırı pencerenin durum çubuğunda (Ready + doğrulama özeti) zaten var.
+   Uygulamayı açıp ekranları prototiple bir kez de gözle karşılaştır.
 4. **Bekleyen yol haritası:** sıradaki adımlar için `docs/ROADMAP_VHDL.md` Faz 3 tablosuna bak.
 
 ## Yardımcılar
