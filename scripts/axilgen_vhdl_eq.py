@@ -9,9 +9,10 @@ clock once reset is released, as V3 does for a hand-refactored file:
 - reset is held for the first two clocks and may come back at any time;
 - every output is compared on every clock where reset is released now and was released one clock
   before; S_AXI_RDATA only while S_AXI_RVALID when OPT_LOWPOWER is off (the VHDL read data register is
-  then not reset, so it means nothing until the first read), and S_AXI_RDATA not while a read accepted
-  in the first two clocks after reset release is outstanding: the Verilog 2-FF input synchronizers
-  have no reset while the VHDL ones reset to 0, so such a read may return different synchronizer data.
+  then not reset, so it means nothing until the first read);
+- the Verilog 2-FF input synchronizers (RO fields with sync) have no reset while the VHDL ones reset
+  to 0 (intended): the synchronized inputs are assumed 0 during reset, in the two clocks before reset
+  is asserted and in the first two clocks after its release, so both hold the same data afterwards.
 
 SymbiYosys with the GHDL plugin (oss-cad-suite). Run in WSL:
     tabbypy3 scripts/axilgen_vhdl_eq.py [map ...] [--mode prove|bmc] [--depth N]
@@ -35,7 +36,12 @@ from axil_studio.core import axilgen as G          # noqa: E402
 SKID_V = os.path.join(ROOT, "hdl", "v2005", "common", "skidbuffer.v")
 SKID_VHD = os.path.join(ROOT, "hdl", "vhdl", "common", "skidbuffer.vhd")
 DEPTH = 16
-DEPTHS = {"sparse": 12}    # 16 clocks with the skid buffer exceed 30 minutes
+# (depth without, depth with OPT_SKIDBUFFER) where 16 clocks exceed 30 minutes per run
+DEPTHS = {"sparse": (16, 12), "wide": (16, 8), "trig": (10, 8)}
+
+
+def depth_for(name, skid):
+    return DEPTHS.get(name, (DEPTH, DEPTH))[1 if skid else 0]
 MATRIX = [(0, 0, 0), (0, 1, 2), (1, 0, 1), (1, 1, 0)]       # (skid, lowpower, extra address bits)
 
 AXI_IN = [("S_AXI_AWVALID", 1), ("S_AXI_AWADDR", "AW"), ("S_AXI_AWPROT", 3), ("S_AXI_WVALID", 1),
@@ -52,6 +58,12 @@ def ports(spec, aw):
     for d, w, n, _ in G._user_ports(spec):
         (outs if d == "output" else ins).append((n, w))
     return ins, outs
+
+
+def sync_ports(spec):
+    """IP-side inputs that pass through a 2-FF synchronizer (RO fields with sync)."""
+    return [f"i_{G.fbase(r, f)}" for r in spec.regs if not (r.alias or r.external)
+            for f in r.fields if f.kind == "RO" and f.sync]
 
 
 def miter(spec, aw, lowpower):
@@ -73,28 +85,23 @@ def miter(spec, aw, lowpower):
           "\t\tpast_rstn <= S_AXI_ARESETN;",
           "\t\tif (!S_AXI_ARESETN) run <= 0;",
           "\t\telse if (run != 2'b11) run <= run + 1'b1;",
-          "\tend",
-          # a read accepted before the synchronizers settle may return pre-reset input data, held
-          # under RREADY backpressure; RDATA is not compared until no such read is outstanding
-          "\twire arhs = S_AXI_ARVALID && g_S_AXI_ARREADY;",
-          "\twire rhs = g_S_AXI_RVALID && S_AXI_RREADY;",
-          "\treg [1:0] outst = 0;",
-          "\treg taint = 0;",
-          "\twire [1:0] outst_nx = outst + arhs - rhs;",
-          "\talways @(posedge S_AXI_ACLK)",
-          "\tif (!S_AXI_ARESETN) begin outst <= 0; taint <= 0; end",
-          "\telse begin",
-          "\t\toutst <= outst_nx;",
-          "\t\tif (arhs && run != 2'b11) taint <= 1'b1;",
-          "\t\telse if (outst_nx == 0) taint <= 1'b0;",
-          "\tend",
-          "\talways @(*) if (age < 2) assume(!S_AXI_ARESETN);",
+          "\tend"]
+    syncs = sync_ports(spec)
+    if syncs:
+        # the Verilog 2-FF input synchronizers have no reset, the VHDL ones reset to 0: compare under
+        # the assumption that the synchronized inputs are 0 during reset, in the two clocks before it
+        # and in the first two clocks after it, so both synchronizers hold the same data afterwards
+        L += ["\twire sync_idle = ({" + ", ".join(syncs) + "} == 0);",
+              "\treg [1:0] quiet = 0;",
+              "\talways @(posedge S_AXI_ACLK)",
+              "\t\tif (!sync_idle) quiet <= 0; else if (quiet != 2'b11) quiet <= quiet + 1'b1;",
+              "\talways @(*) if (!S_AXI_ARESETN || run < 2) assume(sync_idle);",
+              "\talways @(*) if (age >= 2 && !S_AXI_ARESETN && past_rstn) assume(quiet >= 2);"]
+    L += ["\talways @(*) if (age < 2) assume(!S_AXI_ARESETN);",
           "\talways @(*) if (age >= 2 && S_AXI_ARESETN && past_rstn) begin"]
     for n, _ in outs:
         if n == "S_AXI_RDATA" and not lowpower:
-            L.append(f"\t\tif (g_S_AXI_RVALID && !taint) assert(g_{n} == v_{n});")
-        elif n == "S_AXI_RDATA":
-            L.append(f"\t\tif (!taint) assert(g_{n} == v_{n});")
+            L.append(f"\t\tif (g_S_AXI_RVALID) assert(g_{n} == v_{n});")
         else:
             L.append(f"\t\tassert(g_{n} == v_{n});")
     L += ["\tend", "endmodule", ""]
@@ -185,7 +192,7 @@ def main(argv):
     bad = 0
     for name in a.maps or list(V5.SPECS):
         for skid, lp, ex in MATRIX:
-            r = check(V5.SPECS[name], skid, lp, ex, a.depth or DEPTHS.get(name, DEPTH), a.mode, keep=a.keep)
+            r = check(V5.SPECS[name], skid, lp, ex, a.depth or depth_for(name, skid), a.mode, keep=a.keep)
             print(f"{name} {label(skid, lp, ex)}: {r['status']} ({r['seconds']:.0f} s)", flush=True)
             if not r["ok"]:
                 bad += 1
