@@ -18,6 +18,10 @@ Geliştirme aşamaları: **early-alpha → alpha → beta → release**. AXIL St
 
 
 
+## (sürüm değişmedi) — devir notu
+
+`docs/HANDOFF.md`: durum, kurallar ve açık işler (3.4b, 3.5b) bir sonraki oturum için.
+
 ## early-alpha 0.1.133 — IP ekranları prototip görünümünde
 
 IP tanım adımları onaylı prototipin görünümüne getirildi (yeni `axil_studio/tools/ip_widgets.py`):
