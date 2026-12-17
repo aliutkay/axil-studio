@@ -2,7 +2,7 @@
 ips/axilgpio/vhdl against ips/axilgpio/vhdl/ref/.
 
 1. V3: every parameter set of axilgpio is equal to its 1:1 translation (ref/) after reset and
-   around every later reset (ips/axilgpio/vhdl/gpio_reset_v3.py).
+   around every later reset (ips/axilgpio/vhdl/verif/gpio_reset_v3.py).
 2. A forgotten reset is caught: axilgpio with bvalid_proc's asynchronous reset removed fails V3.
 3. Resources: no gross blow-up (>1.5x + 4) from the reset change on PolarFire (synth_microchip) or
    Cyclone V (synth_intel_alm).
@@ -15,9 +15,9 @@ import pytest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 VHDL = os.path.join(ROOT, "ips", "axilgpio", "vhdl")
-UART_VHDL = os.path.join(ROOT, "ips", "uart", "vhdl")
+COMMON = os.path.join(ROOT, "hdl", "vhdl", "common")
 SCRIPTS = os.path.join(ROOT, "scripts")
-for _p in (VHDL, SCRIPTS):
+for _p in (os.path.join(VHDL, "verif"), SCRIPTS):
     if _p not in sys.path:
         sys.path.insert(0, _p)
 
@@ -69,7 +69,7 @@ def test_forgotten_reset_is_caught(tmp_path):
     mutant = tmp_path / "axilgpio.vhd"
     mutant.write_text(src.replace(old, new), encoding="utf-8", newline="\n")
     gate = [
-        os.path.join(UART_VHDL, "skidbuffer.vhd"),
+        os.path.join(COMMON, "skidbuffer.vhd"),
         str(mutant),
     ]
     r = reset_v3.check(reset_v3.PARAMS[0], gate=gate, timeout=300, synth=False)

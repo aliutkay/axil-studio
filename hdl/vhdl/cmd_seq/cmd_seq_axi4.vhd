@@ -5,7 +5,7 @@
 --               (proven equal to the Verilog, tests/test_cmdseq_vhdl.py) is
 --               ref/cmd_seq_axi4.vhd.
 -- Reset       : docs/RESET_STANDARD.md (roadmap step 3.4, part 2), checked
---               equal to ref/ after reset (V3, cmdseq_reset_v3.py).
+--               equal to ref/ after reset (V3, verif/cmdseq_reset_v3.py).
 --               S_AXI_ARESETN comes from a reset bridge (RST-01, RST-21) and
 --               resets bid_q and rid_q (slave port response IDs, driving
 --               S_AXI_BID / S_AXI_RID) asynchronously to zero in id_proc

@@ -1,7 +1,7 @@
 """axilgpio IP, VHDL-93 source (ips/axilgpio/vhdl/ref): the 1:1 translation equals the Verilog one (roadmap step 2.1).
 
 1. Formal equivalence (V1): proven cycle by cycle equal to the Verilog original for several parameter
-   sets (ips/axilgpio/vhdl/equiv.py over scripts/hdlproof.py), initial values included.
+   sets (ips/axilgpio/vhdl/verif/equiv.py over scripts/hdlproof.py), initial values included.
 2. Resources (PolarFire via synth_microchip, Cyclone V via synth_intel_alm): the same FF / CARRY /
    RAM counts are reported; the test only stops a gross blow-up.
 3. Strict VHDL-93: GHDL analyses both the reset-refactored file and ref/ with --std=93 and no warnings.
@@ -20,8 +20,8 @@ VHDL = os.path.join(ROOT, "ips", "axilgpio", "vhdl")
 sys.path.insert(0, os.path.join(ROOT, "scripts"))
 import hdlproof  # noqa: E402
 
-# Loaded under its own name: ips/uart/vhdl/equiv.py is imported as `equiv` by other tests.
-_spec = importlib.util.spec_from_file_location("axilgpio_equiv", os.path.join(VHDL, "equiv.py"))
+# Loaded under its own name: ips/uart/vhdl/verif/equiv.py is imported as `equiv` by other tests.
+_spec = importlib.util.spec_from_file_location("axilgpio_equiv", os.path.join(VHDL, "verif", "equiv.py"))
 equiv = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(equiv)
 
@@ -55,7 +55,7 @@ def test_source_is_strict_vhdl93(tmp_path, folder):
         ]
     else:
         files = [
-            os.path.join(ROOT, "ips", "uart", "vhdl", "skidbuffer.vhd"),
+            os.path.join(ROOT, "hdl", "vhdl", "common", "skidbuffer.vhd"),
             os.path.join(VHDL, "axilgpio.vhd"),
         ]
     for f in files:

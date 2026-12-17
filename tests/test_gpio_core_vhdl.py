@@ -1,5 +1,5 @@
 """The VHDL GPIO core (ips/axilgpio/core/axilgpio_core.vhd) equals the Verilog core after reset
-(ips/axilgpio/core/core_eq.py, k-induction), and small faults in it are caught.
+(ips/axilgpio/core/verif/core_eq.py, k-induction), and small faults in it are caught.
 Needs SymbiYosys with the GHDL plugin (oss-cad-suite); skipped without it."""
 
 import os
@@ -10,7 +10,7 @@ import sys
 import pytest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-sys.path.insert(0, os.path.join(ROOT, "ips", "axilgpio", "core"))
+sys.path.insert(0, os.path.join(ROOT, "ips", "axilgpio", "core", "verif"))
 import core_eq as E      # noqa: E402
 
 pytestmark = pytest.mark.skipif(shutil.which("sby") is None, reason="needs SymbiYosys (sby)")

@@ -24,8 +24,8 @@ Paths are relative to the package folder. The RTL is Verilog-2005, without `loca
 | `hdl/txuart_v2.v` | Module `txuart_v2`: ZipCPU txuart with corrected parity polarity (`hdl/patches/txuart_v2.patch`) |
 | `hdl/axiluart_phy_pk.v` | HDL Designer wrapper with packed `SLAVE_AXI_REQ/RSP` ports |
 | `vhdl/*.vhd` | The RTL in VHDL-93 with the project reset style (see *VHDL-93* and *Reset*); exported |
-| `vhdl/ref/*.vhd` | The 1:1 VHDL-93 translation of the Verilog (`vhdl/equiv.py` proves it equal); the V3 reference, not exported |
-| `vhdl/reset_v3.py` | V3 proof: `vhdl/*.vhd` equal to `vhdl/ref/` after reset |
+| `vhdl/ref/*.vhd` | The 1:1 VHDL-93 translation of the Verilog (`vhdl/verif/equiv.py` proves it equal); the V3 reference, not exported |
+| `vhdl/verif/reset_v3.py` | V3 proof: `vhdl/*.vhd` (and `hdl/vhdl/common/skidbuffer.vhd`) equal to `vhdl/ref/` after reset |
 | `sim/cocotb/cocotb_formats_loopback.py` | cocotb on GHDL testbench (6-format loopback, reuses `interface/uart_phy.py`) |
 | `sim/vhdl/tb_formats_loopback.vhd` | Plain VHDL-93 self-checking testbench for the same 6-format loopback scenario |
 | `tests/tb/tb_axiluart_phy.v` | Self-checking testbench (Icarus Verilog) |
@@ -103,7 +103,7 @@ against `vhdl/*.vhd`. Both check the same gapless 100-byte loopback scenario acr
 entity, generic and signal names; comments and license headers kept): `skidbuffer.vhd`, `ufifo.vhd`,
 `rxuart.vhd`, `txuart_v2.vhd`, `axiluart_v2.vhd`, `uart_phy_adapter.vhd`, `axiluart_phy.vhd`
 (compile in this order). `vhdl/` holds the same files changed to the project reset style (see
-*Reset*), plus `axiluart_phy_pk.vhd`; those are the files AXIL Studio exports. Boolean generics stand for the Verilog `[0:0]` flags, `std_logic_vector`
+*Reset*), plus `axiluart_phy_pk.vhd` (with the reset-refactored `skidbuffer.vhd` in `hdl/vhdl/common/skidbuffer.vhd`); those are the files AXIL Studio exports. Boolean generics stand for the Verilog `[0:0]` flags, `std_logic_vector`
 generics for the vector parameters. Not translated: the ZipCPU `FORMAL` sections and the
 `USE_LITE_UART` variant. `vhdl/axiluart_phy_pk.vhd` provides the VHDL-93 `_pk` wrapper; AXIL Studio's generator output switches from Verilog to VHDL in step 1.4.
 
@@ -114,13 +114,13 @@ generics for the vector parameters. Not translated: the ZipCPU `FORMAL` sections
 `vhdl/axiluart_phy_pk.vhd` is a pure-wiring VHDL-93 wrapper (no registers or reset logic) with the
 same packed `SLAVE_AXI_REQ` (`110 downto 0`) / `SLAVE_AXI_RSP` (`40 downto 0`) bit layout as
 `hdl/axiluart_phy_pk.v`, forwarding all 9 generics unchanged to `entity work.axiluart_phy`.
-`vhdl/pk_equiv.py` and `tests/test_uart_pk_vhdl.py` verify the wrapper via a SymbiYosys + GHDL
+`vhdl/verif/pk_equiv.py` and `tests/test_uart_pk_vhdl.py` verify the wrapper via a SymbiYosys + GHDL
 k-induction miter (`mode prove`, 6 / 6 generic sets proven, 3 / 3 mutations caught), GHDL
 `--std=93 -Wall` elaboration (including range rejection for `LGFLEN` `1` and `11`), and Yosys
 synthesis (`496` FF on PolarFire and Cyclone V, matching `axiluart_phy`).
 
 How the translation is checked (`tests/test_uart_vhdl.py`; needs Yosys with the GHDL plugin):
-- `vhdl/equiv.py` proves every `vhdl/ref/` module equal to its Verilog original, cycle by cycle, with several
+- `vhdl/verif/equiv.py` proves every `vhdl/ref/` module equal to its Verilog original, cycle by cycle, with several
   parameter sets (Yosys `equiv_make` / `equiv_simple` / `equiv_induct`, initial values included)
   and prints the resources of both side by side for the target families (PolarFire with Yosys
   `synth_microchip`, Cyclone V with `synth_intel_alm`). Counts differ by a few cells either way,
@@ -130,13 +130,13 @@ How the translation is checked (`tests/test_uart_vhdl.py`; needs Yosys with the 
 - The netlist GHDL makes from `vhdl/` (the reset-refactored files) passes the Verilog testbenches
   of `tests/tb`.
 ```
-python3 vhdl/equiv.py                 # all modules
-python3 vhdl/equiv.py axiluart_phy    # one module
-python3 vhdl/equiv.py --sweep vhdl/sweep.log --resume --jobs 2   # parameter sweep, resumable
+python3 vhdl/verif/equiv.py                 # all modules
+python3 vhdl/verif/equiv.py axiluart_phy    # one module
+python3 vhdl/verif/equiv.py --sweep vhdl/reports/sweep.log --resume --jobs 2   # parameter sweep, resumable
 ```
 
 ### Parameter sweep (`axiluart_phy`, roadmap step 1.1)
-`vhdl/sweep.log` holds one line per set: every FIFO depth `LGFLEN` 2 .. 10 times every pin set
+`vhdl/reports/sweep.log` holds one line per set: every FIFO depth `LGFLEN` 2 .. 10 times every pin set
 (`HAS_TX`, `HAS_RX`, `HAS_DE`, `HAS_RE`, `HAS_FLOW`; 32 combinations), with random `INITIAL_SETUP`,
 `DEF_CTRL` and `DEF_TIMING` = 288 sets. Yosys 0.72 + GHDL 7.0.
 
@@ -177,7 +177,7 @@ Converted by hand, process by process, from `vhdl/ref/`.
 - **Intended difference.** `S_AXI_ARESETN` also resets the transmitter, whose reset the original leaves
   unconnected: a reset during a character ends it and TX goes idle at once.
 
-### V3: the refactored files against `vhdl/ref/` (`vhdl/reset_v3.py`, `tests/test_uart_reset.py`)
+### V3: the refactored files against `vhdl/ref/` (`vhdl/verif/reset_v3.py`, `tests/test_uart_reset.py`)
 After a hard reset, and around every later hard or soft reset, every output of the refactored module
 equals the 1:1 module on every clock. Datapath outputs that are not reset are compared while their
 valid is high (`o_data` / `o_valid`, `o_empty_n`, `o_wr`, `S_AXI_RDATA` / `S_AXI_RVALID`). Two
@@ -201,7 +201,7 @@ does not close in reasonable time because of wide counters (24-bit baud counters
 the FIFO memory that is not reset, or the size of the whole IP. Closing them (induction invariants,
 a full FIFO pointer wrap) is a later stage. The `ufifo` sets with 16 or more entries take up to
 30 minutes each and the whole IP a few minutes per set: `tests/test_uart_reset.py` runs them only
-with `AXIL_LONG_PROOFS=1` (`python3 vhdl/reset_v3.py` runs everything). The two `axiluart_phy` sets
+with `AXIL_LONG_PROOFS=1` (`python3 vhdl/verif/reset_v3.py` runs everything). The two `axiluart_phy` sets
 with LGFLEN 5 and 6 need about 7 GB for the SAT solver at 16 clocks (WSL: `ulimit -v 6800000`, one
 proof at a time); with 3 GB the solver stops at 11–14 clocks without a difference. `rxuart` compares data bits that are undefined in both
 designs as equal (a frame shorter than 8 bits leaves bits of `data_reg` unwritten in both).
@@ -231,7 +231,7 @@ lead / tail sweep) through the Debug Bridge connection, with an optional PC adap
 
 Microchip Libero SoC 2026.1 / Synplify Pro `Y-2026.03M` (`PolarFire MPF100T FCG484 STD`), comparing Verilog original vs the 1:1 VHDL-93 translation on this branch (0 errors on all runs):
 
-**`axiluart_phy`** (`ips/uart/vhdl/libero.log`):
+**`axiluart_phy`** (`ips/uart/vhdl/reports/libero.log`):
 
 | Set | LUT4 (Verilog -> VHDL) | DFF (Verilog -> VHDL) | ARI1 (V -> H) | RAM (`RAM64x12`) | MACC |
 |---|---|---|---|---|---|
@@ -240,7 +240,7 @@ Microchip Libero SoC 2026.1 / Synplify Pro `Y-2026.03M` (`PolarFire MPF100T FCG4
 | `rx_only_lgflen2` (HAS_TX 0, no DE/RE) | 588 -> 460 | 454 -> 428 | 218 -> 218 | 1 -> 1 | 0 -> 0 |
 | `tx_only_lgflen6_flow` (HAS_RX 0, HAS_FLOW 1) | 622 -> 595 | 490 -> 490 | 211 -> 197 | 2 -> 2 | 0 -> 0 |
 
-**`skidbuffer`** (`ips/uart/vhdl/libero_skidbuffer.log`, `hdl/v2005/common/skidbuffer.v` vs `ips/uart/vhdl/skidbuffer.vhd`):
+**`skidbuffer`** (`ips/uart/vhdl/reports/libero_skidbuffer.log`, `hdl/v2005/common/skidbuffer.v` vs `hdl/vhdl/common/skidbuffer.vhd`):
 
 | Set | LUT4 (Verilog -> VHDL) | DFF (Verilog -> VHDL) | ARI1 | RAM | MACC |
 |---|---|---|---|---|---|

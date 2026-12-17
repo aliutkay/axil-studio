@@ -2,7 +2,7 @@
 """V1 equivalence miter (SymbiYosys) between xbargen's Verilog and VHDL wrappers.
 
 Gold = xbargen.gen_xbar / gen_xbar_pk (.v) + hdl/v2005/{common/skidbuffer,interconnect/addrdecode,interconnect/axilxbar}.v
-Gate = xbargen.gen_xbar_vhdl / gen_xbar_pk_vhdl (.vhd) + ips/uart/vhdl/skidbuffer.vhd + hdl/vhdl/interconnect/{addrdecode,axilxbar}.vhd
+Gate = xbargen.gen_xbar_vhdl / gen_xbar_pk_vhdl (.vhd) + hdl/vhdl/common/skidbuffer.vhd + hdl/vhdl/interconnect/{addrdecode,axilxbar}.vhd
 
 Because the VHDL crossbar uses asynchronous reset with no initial values while the Verilog
 crossbar uses synchronous reset with initial values, the miter follows step 3.1's reset rule:
@@ -40,7 +40,7 @@ VERILOG_CORES = [
 ]
 
 VHDL_CORES = [
-    os.path.join(ROOT, "ips", "uart", "vhdl", "skidbuffer.vhd"),
+    os.path.join(ROOT, "hdl", "vhdl", "common", "skidbuffer.vhd"),
     os.path.join(ROOT, "hdl", "vhdl", "interconnect", "addrdecode.vhd"),
     os.path.join(ROOT, "hdl", "vhdl", "interconnect", "axilxbar.vhd"),
 ]

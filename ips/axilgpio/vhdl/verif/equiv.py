@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
 """Prove that the 1:1 VHDL-93 translation of the axilgpio IP behaves exactly like the Verilog original.
 
-    python3 ips/axilgpio/vhdl/equiv.py          # every parameter set
-    python3 ips/axilgpio/vhdl/equiv.py --sweep ips/axilgpio/vhdl/sweep.log [--resume] [--jobs N]
+    python3 ips/axilgpio/vhdl/verif/equiv.py          # every parameter set
+    python3 ips/axilgpio/vhdl/verif/equiv.py --sweep ips/axilgpio/vhdl/reports/sweep.log [--resume] [--jobs N]
 
-Thin wrapper over `scripts/hdlproof.py` (V1 equivalence). Points at `ref/axilgpio.vhd` (the 1:1
+Thin wrapper over `scripts/hdlproof.py` (V1 equivalence). Points at `../ref/axilgpio.vhd` (the 1:1
 translation, V3 gold) and the 1:1 skid buffer `ips/uart/vhdl/ref/skidbuffer.vhd`; the
-reset-refactored `axilgpio.vhd` is checked against `ref/` by `gpio_reset_v3.py`.
+reset-refactored `axilgpio.vhd` is checked against `../ref/` by `verif/gpio_reset_v3.py`.
 Needs Yosys with the GHDL plugin (`yosys -m ghdl`). Exit code 0 = every proof passed.
 """
 import os
@@ -14,7 +14,8 @@ import random
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-IP = os.path.dirname(HERE)
+VHDL_DIR = os.path.dirname(HERE)
+IP = os.path.dirname(VHDL_DIR)
 ROOT = os.path.dirname(os.path.dirname(IP))
 SCRIPTS = os.path.join(ROOT, "scripts")
 if SCRIPTS not in sys.path:
@@ -23,7 +24,7 @@ if SCRIPTS not in sys.path:
 import hdlproof  # noqa: E402
 from hdlproof import B, N, U  # noqa: E402
 
-REF = os.path.join(HERE, "ref")
+REF = os.path.join(VHDL_DIR, "ref")
 VERILOG = [os.path.join(IP, "hdl", "axilgpio.v"), os.path.join(ROOT, "hdl", "v2005", "common", "skidbuffer.v")]
 VHDL = [os.path.join(ROOT, "ips", "uart", "vhdl", "ref", "skidbuffer.vhd"), os.path.join(REF, "axilgpio.vhd")]
 

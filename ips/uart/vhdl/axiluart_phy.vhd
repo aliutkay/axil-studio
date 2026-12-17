@@ -4,7 +4,7 @@
 -- Translated  : from ips/uart/hdl/axiluart_phy.v. The 1:1 translation (proven
 --               equal to the Verilog, tests/test_uart_vhdl.py) is ref/axiluart_phy.vhd.
 -- Reset       : docs/RESET_STANDARD.md (roadmap step 1.2), checked equal to ref/
---               after reset (bounded V3, vhdl/reset_v3.py). S_AXI_ARESETN comes
+--               after reset (bounded V3, vhdl/verif/reset_v3.py). S_AXI_ARESETN comes
 --               from a reset bridge (RST-01) and is the asynchronous reset of the
 --               bus split and the rst_n of the line adapter; axiluart_v2 takes it
 --               directly (see there for the one intended difference, the
@@ -18,7 +18,7 @@
 --               0x1C      : reserved, reads 0
 -- Dependencies: axiluart_v2.vhd (i_tx_go, o_tx_active, sticky RX flags),
 --               uart_phy_adapter.vhd, rxuart.vhd, txuart_v2.vhd, ufifo.vhd,
---               skidbuffer.vhd
+--               hdl/vhdl/common/skidbuffer.vhd
 --------------------------------------------------------------------------------
 library ieee;
 use ieee.std_logic_1164.all;

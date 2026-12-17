@@ -13,12 +13,12 @@ the RTL in `hdl/` and the HDL generator in `generator/`.
 | `hdl/axilgpio_pk.v` | HDL Designer wrapper with packed `SLAVE_AXI_REQ/RSP` ports |
 | `hdl/axilgpio_a32.v` | Wrapper with a 32-bit AXI address (the core uses `[4:0]`) |
 | `hdl/axilgpio_axi4.v` | Full AXI4 slave wrapper (IDs, one transfer at a time in each direction) |
-| `vhdl/axilgpio.vhd` | Reset-refactored VHDL-93 core (`S_AXI_ARESETN` async reset, no initial values; see *Reset*); needs `ips/uart/vhdl/skidbuffer.vhd` |
+| `vhdl/axilgpio.vhd` | Reset-refactored VHDL-93 core (`S_AXI_ARESETN` async reset, no initial values; see *Reset*); needs `hdl/vhdl/common/skidbuffer.vhd` |
 | `vhdl/axilgpio_pk.vhd` | VHDL-93 HDL Designer packed wrapper (`SLAVE_AXI_REQ/RSP` + generics passed through to `axilgpio`) |
 | `vhdl/ref/axilgpio.vhd` | 1:1 VHDL-93 translation of `hdl/axilgpio.v` (V3 gold, not exported); needs `ips/uart/vhdl/ref/skidbuffer.vhd` |
-| `vhdl/equiv.py` | Equivalence proof of `vhdl/ref/axilgpio.vhd` against `hdl/axilgpio.v` (V1 sets and V2 sweep) |
-| `vhdl/gpio_reset_v3.py` | V3 equivalence proof (`vhdl/ref/axilgpio.vhd` vs reset-refactored `vhdl/axilgpio.vhd`) |
-| `vhdl/pk_equiv.py` | SymbiYosys + GHDL miter proof and Yosys FF comparison for `vhdl/axilgpio_pk.vhd` |
+| `vhdl/verif/equiv.py` | Equivalence proof of `vhdl/ref/axilgpio.vhd` against `hdl/axilgpio.v` (V1 sets and V2 sweep) |
+| `vhdl/verif/gpio_reset_v3.py` | V3 equivalence proof (`vhdl/ref/axilgpio.vhd` vs reset-refactored `vhdl/axilgpio.vhd`) |
+| `vhdl/verif/pk_equiv.py` | SymbiYosys + GHDL miter proof and Yosys FF comparison for `vhdl/axilgpio_pk.vhd` |
 | `generator/` | HDL generator: number of outputs and inputs, outputs after reset, skid buffer → `NOUT`, `NIN`, `DEFAULT_OUTPUT`, `OPT_SKIDBUFFER` |
 
 ## Registers
@@ -39,20 +39,20 @@ register structure is fixed (it is the core's), so the Register Map Editor keeps
 ## VHDL-93
 `vhdl/ref/axilgpio.vhd` is the 1:1 hand translation of `hdl/axilgpio.v` (roadmap step 2.1, V3 gold, not
 exported): same entity, generic and port names, synchronous reset and initial values. `vhdl/axilgpio.vhd`
-is the reset-refactored version (step 2.2, see *Reset*); compile `ips/uart/vhdl/skidbuffer.vhd`, then
+is the reset-refactored version (step 2.2, see *Reset*); compile `hdl/vhdl/common/skidbuffer.vhd`, then
 `vhdl/axilgpio.vhd`. `DEFAULT_OUTPUT` is a 32-bit generic (VHDL-93 generics cannot depend on `NOUT`);
 only its low `NOUT` bits are used. Not translated: the ZipCPU `FORMAL` section. The `_pk` wrapper
 now has a VHDL-93 version (`vhdl/axilgpio_pk.vhd`, step 2.3); `_a32` and `_axi4` are still Verilog.
 
 How the 1:1 translation is checked (`tests/test_gpio_vhdl.py`; needs Yosys with the GHDL plugin):
-- V1: `vhdl/equiv.py` proves `vhdl/ref/axilgpio.vhd` equal to the Verilog, cycle by cycle (Yosys `equiv_make` /
+- V1: `vhdl/verif/equiv.py` proves `vhdl/ref/axilgpio.vhd` equal to the Verilog, cycle by cycle (Yosys `equiv_make` /
   `equiv_simple` / `equiv_induct`, initial values included), for 6 parameter sets, and compares the
   resources for the target families (PolarFire with Yosys `synth_microchip`, Cyclone V with
   `synth_intel_alm`). With `OPT_LOWPOWER` and the write skid buffer, Yosys simplifies the upper bits
   of the skid buffer output that the GPIO never reads differently on the two sides; that one
   internal net is left unpaired (`hdlproof` `no_match`). Every output is still compared, and a
   deliberately wrong VHDL (SET of byte 3 as XOR) still fails with it.
-- V2: `vhdl/sweep.log`, 88 sets: `NOUT` 1, 2, 7, 8, 9, 15, 16, 17, 24, 31, 32 times `NIN` 0, 1, 5, 8, 9,
+- V2: `vhdl/reports/sweep.log`, 88 sets: `NOUT` 1, 2, 7, 8, 9, 15, 16, 17, 24, 31, 32 times `NIN` 0, 1, 5, 8, 9,
   16, 31, 32, every `OPT_SKIDBUFFER` x `OPT_LOWPOWER` pair in turn, address widths 5 / 6 / 12 and a
   random `DEFAULT_OUTPUT` per set. **88 / 88 proven** (about 3 minutes with 3 jobs). Its resource
   columns were recorded with an earlier Yosys flow; the proofs are what counts.
@@ -73,13 +73,13 @@ gross blow-up; final numbers come from Libero / Quartus (roadmap V8).
 | NOUT 17, NIN 20, no skid buffer, OPT_LOWPOWER, 8-bit address | 218 -> 208 | 144 -> 150 | 141 |
 
 ```
-python3 vhdl/equiv.py                                   # the 6 V1 sets
-python3 vhdl/equiv.py --sweep vhdl/sweep.log --jobs 3   # V2 sweep, add --resume to continue
+python3 vhdl/verif/equiv.py                                   # the 6 V1 sets
+python3 vhdl/verif/equiv.py --sweep vhdl/reports/sweep.log --jobs 3   # V2 sweep, add --resume to continue
 ```
 
 ### Libero (V8)
 
-Microchip Libero SoC 2026.1 / Synplify Pro `Y-2026.03M` (`PolarFire MPF100T FCG484 STD`, `VHDL_93`), from `ips/axilgpio/vhdl/libero.log` (0 errors on all runs):
+Microchip Libero SoC 2026.1 / Synplify Pro `Y-2026.03M` (`PolarFire MPF100T FCG484 STD`, `VHDL_93`), from `ips/axilgpio/vhdl/reports/libero.log` (0 errors on all runs):
 
 | Set | LUT4 (Verilog -> VHDL) | DFF (Verilog -> VHDL) | ARI1 (V -> H) | RAM | MACC |
 |---|---|---|---|---|---|
@@ -98,7 +98,7 @@ python scripts/libero_report.py --block gpio
 
 `vhdl/axilgpio.vhd` is converted by hand, process by process, from `vhdl/ref/axilgpio.vhd` following
 `docs/RESET_STANDARD.md` and `docs/VHDL_CODING_RULES.md`. It instantiates the reset-refactored
-`ips/uart/vhdl/skidbuffer.vhd` (step 1.2) and drives `rst_n => S_AXI_ARESETN` directly without an
+`hdl/vhdl/common/skidbuffer.vhd` (step 1.2) and drives `rst_n => S_AXI_ARESETN` directly without an
 inverted `i_reset` signal (RST-04, RST-21). No signal carries a `:=` initial value (RST-07).
 
 - **Control-path and pin-driving registers (async active-low reset on `S_AXI_ARESETN = '0'`, RST-09, RST-19, RST-21):**
@@ -109,7 +109,7 @@ inverted `i_reset` signal (RST-04, RST-21). No signal carries a `:=` initial val
   - `toggled`, `r_mask` (when `NIN > 0`): change-detection W1C flags (W1C clear stays synchronous inside the clocked branch, RST-14) and interrupt mask register; reset to `'0'`.
 - **Datapath register (`axil_read_data`):** split into two `OPT_LOWPOWER` generate branches (the reset branch tests only `S_AXI_ARESETN`, RST-13). When `OPT_LOWPOWER` is true, `axil_read_data` resets asynchronously to zero; when `OPT_LOWPOWER` is false, it sits in a clock-only `process (S_AXI_ACLK)` without reset (RST-11, RST-12).
 
-### V3, mutation, and V4 (`vhdl/gpio_reset_v3.py`, `tests/test_gpio_reset.py`, `tests/test_vhdl_rules.py`)
+### V3, mutation, and V4 (`vhdl/verif/gpio_reset_v3.py`, `tests/test_gpio_reset.py`, `tests/test_vhdl_rules.py`)
 
 - **V3:** proves `vhdl/axilgpio.vhd` equal to `vhdl/ref/axilgpio.vhd` after a hard reset (>= 2 clocks, RST-03) and around any later reset. Full temporal induction does not converge (`axilwskid.r_data` with `OPT_SKIDBUFFER` and `r_mask` with `NIN > 0` can stay unobserved for arbitrarily many cycles), so bounded proofs from reset are used (roadmap principle 6, decision D6): **6 / 6** sets pass (12 / 8 / 16 / 16 / 10 / 16 clocks, 0 failed). When `not OPT_LOWPOWER`, `S_AXI_RDATA` is compared while `S_AXI_RVALID` is high (`hdlproof` `qualify`).
 - **Mutation:** removing the asynchronous reset of `axil_bvalid` (`bvalid_proc`) fails V3 (`test_forgotten_reset_is_caught`).
@@ -127,7 +127,7 @@ inverted `i_reset` signal (RST-04, RST-21). No signal carries a `:=` initial val
 | `NOUT=17, NIN=20, no skid, LP, AW=8` | BOUNDED(16) | 49.2 s | 208 -> 189 | 141 -> 141 | 150 -> 134 | 141 -> 141 |
 
 ```bash
-python3 vhdl/gpio_reset_v3.py
+python3 vhdl/verif/gpio_reset_v3.py
 ```
 
 ## Generics and packed wrapper (roadmap step 2.3)
@@ -142,7 +142,7 @@ python3 vhdl/gpio_reset_v3.py
 with `C_AXI_DATA_WIDTH => 32` fixed by the 32-bit packed bus, and sizing `o_gpio`/`i_gpio` from
 `NOUT`/`NIN`.
 
-- **Proof (`vhdl/pk_equiv.py`, `tests/test_gpio_pk_vhdl.py`):** SymbiYosys (`mode prove`, `abc pdr`)
+- **Proof (`vhdl/verif/pk_equiv.py`, `tests/test_gpio_pk_vhdl.py`):** SymbiYosys (`mode prove`, `abc pdr`)
   + GHDL plugin proves a miter between `axilgpio` directly and `axilgpio_pk` (packing/unpacking
   `SLAVE_AXI_REQ`/`RSP` in the miter) across **6 / 6** parameter sets (defaults, `NOUT=32/NIN=32`,
   `NOUT=8/NIN=0`, `NOUT=1/NIN=1/OPT_SKIDBUFFER=0`, `NOUT=12/NIN=9/OPT_LOWPOWER=1`, and

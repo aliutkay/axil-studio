@@ -40,7 +40,7 @@ import test_vhdl_rules as vhdl_rules                    # noqa: E402
 import xbargen_vhdl_eq as eq                            # noqa: E402
 
 VHDL_DEPS = [
-    os.path.join(ROOT, "ips", "uart", "vhdl", "skidbuffer.vhd"),
+    os.path.join(ROOT, "hdl", "vhdl", "common", "skidbuffer.vhd"),
     os.path.join(ROOT, "hdl", "vhdl", "interconnect", "addrdecode.vhd"),
     os.path.join(ROOT, "hdl", "vhdl", "interconnect", "axilxbar.vhd"),
 ]

@@ -6,7 +6,7 @@
 --               ref/cmd_seq_core.vhd. The `ifdef FORMAL section of the
 --               Verilog original is not translated.
 -- Reset       : docs/RESET_STANDARD.md (roadmap step 3.4, part 2), checked
---               equal to ref/ after reset (V3, cmdseq_reset_v3.py).
+--               equal to ref/ after reset (V3, verif/cmdseq_reset_v3.py).
 --               - rst_n (replaces rst): asynchronous active-low reset from the
 --                 domain reset bridge (RST-01, RST-21). Resets all control,
 --                 counter, status, output-strobe, and architectural register

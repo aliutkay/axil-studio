@@ -1,15 +1,16 @@
 """V5 (AXI4-Lite protocol and register model, scripts/axilgen_v5.py) on the generated GPIO wrappers of
 the D9 pilot, for the axilgpio.v parameter sets teq_gpio.py checks.
 
-Run in WSL (oss-cad-suite):  tabbypy3 ips/axilgpio/core/v5_gpio.py
+Run in WSL (oss-cad-suite):  tabbypy3 ips/axilgpio/core/verif/v5_gpio.py
 """
 
 import os
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-sys.path.insert(0, HERE)
-sys.path.insert(0, os.path.abspath(os.path.join(HERE, "..", "..", "..", "scripts")))
+CORE = os.path.dirname(HERE)
+sys.path.insert(0, CORE)
+sys.path.insert(0, os.path.abspath(os.path.join(CORE, "..", "..", "..", "scripts")))
 import gpio_regspec as GR          # noqa: E402
 import axilgen_v5 as V5            # noqa: E402
 

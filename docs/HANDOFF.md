@@ -60,7 +60,7 @@ Son güncelleme: 2026-12-17. Bu dosya, işi devralan asistanın kaldığı yerde
    - Libero kıyasları: 3.4b sonuçları `par-scratch\libero34b_*.log`; 3.5b için betik `par-scratch\libero35b.sh`
      (çıktılar `libero35b_*.log`). Libero'yu yalnız ana oturum çalıştırır, aynı anda tek iş.
 
-1. **3.4b cmd_seq reset dönüşümü: birleştirildi (0.1.134).** Libero sonucu `hdl/vhdl/cmd_seq/libero.log`.
+1. **3.4b cmd_seq reset dönüşümü: birleştirildi (0.1.134).** Libero sonucu `hdl/vhdl/cmd_seq/reports/libero.log`.
 2. **3.5b hexbus reset dönüşümü:** worktree `step-3.5b`, dal `feature/vhdl-step-3.5b-hexbus-reset`,
    son commit `43211d1`. Sahibin birleştirme kararı bekleniyor.
    - 1:1 dosyalar `hdl/vhdl/hexbus/ref/` altında (V3 altını). Yeni stil `hdl/vhdl/hexbus/*.vhd`;
@@ -82,17 +82,12 @@ Son güncelleme: 2026-12-17. Bu dosya, işi devralan asistanın kaldığı yerde
    `.vm` netlistlerinde ARI1 zincirlerini ref / yeni karşılaştır (`par-scratch\ffdiff.py` benzeri; projeler
    `v8-libero-scratch\c34b_ref`, `c34b_new`). Gerçek bir tasarım farkıysa kurallara göre elle düzelt;
    Synplify eşleme farkıysa belgele.
-4. **Klasör düzeni (sahip istedi):** dışa aktarım ile 3.4b / 3.5b birleştirildikten sonra yapılacak
-   (önce yapılırsa o dallarla çakışır). Plan:
-   - Her VHDL blok klasöründe (`ips/uart/vhdl`, `ips/axilgpio/vhdl`, `hdl/vhdl/{interconnect,cmd_seq,hexbus}`)
-     kökte yalnız dağıtılan `.vhd` kalsın. `ref/` (1:1 altın) yerinde kalır. Kanıt betikleri (`equiv*.py`,
-     `*_reset_v3.py`, `pk_equiv.py`, `v5_*.py`) `verif/` altına, kayıtlar (`sweep*.log`, `libero*.log`,
-     `v3_run.log`) `reports/` altına taşınır.
-   - `ips/uart/vhdl/skidbuffer.vhd`, `hdl/vhdl/common/skidbuffer.vhd` ile birebir aynı; tek kopya
-     (`hdl/vhdl/common`) kalır.
-   - Verilog tarafı: `hdl/v2005` → `hdl/verilog`, `hdl/cmd_seq` → `hdl/verilog/cmd_seq`.
-   - Bütün yol başvuruları (testler, `axil-ip.json` / `*.axlib.json`, üreteçler, `xbargen` başlık yorumları)
-     güncellenir. Tam test paketi ve WSL GHDL kanıt testleri geçmeli.
+4. **Klasör düzeni (sahip istedi):** `ips/uart/vhdl`, `ips/axilgpio/{vhdl,core}`, `hdl/vhdl/{interconnect,cmd_seq}`
+   klasörleri düzenlendi (`feature/tidy-folders`): kökte yalnız dağıtılan `.vhd` (ve `core/` altında uygulama
+   dosyaları), 1:1 altın `ref/` yerinde, kanıt betikleri `verif/`, kayıtlar `reports/` altında;
+   `ips/uart/vhdl/skidbuffer.vhd` kopyası kaldırıldı (`hdl/vhdl/common/skidbuffer.vhd` tek kopya).
+   - Kalanlar (3.5b birleştirilince): `hdl/vhdl/hexbus` düzenlemesi ve Verilog tarafı
+     (`hdl/v2005` → `hdl/verilog`, `hdl/cmd_seq` → `hdl/verilog/cmd_seq`).
 5. **Bekleyen yol haritası:** sıradaki adımlar için `docs/ROADMAP_VHDL.md` Faz 3 tablosuna bak.
 
 ## Yardımcılar

@@ -1,7 +1,7 @@
 """V5 (AXI4-Lite protocol + register behavior) formal tests for `axilgpio.vhd` (roadmap step 2.5).
 
 - Representative quick parameter sets (defaults, NIN=0, OPT_SKIDBUFFER=0, OPT_LOWPOWER=1):
-  k-induction proof (`mode prove`) and reachability (`mode cover`) via `ips/axilgpio/vhdl/v5_gpio_vhdl.py`
+  k-induction proof (`mode prove`) and reachability (`mode cover`) via `ips/axilgpio/vhdl/verif/v5_gpio_vhdl.py`
   binding `verif/axil/wb2axip/faxil_slave.v` (`F_OPT_ASYNC_RESET=1`, `F_OPT_INITIAL=0`) and
   port-level register checks to GHDL-elaborated `axilgpio.vhd`.
 - Mutation tests: small faults injected into a temporary copy of `axilgpio.vhd` must each make
@@ -25,7 +25,7 @@ if SCRIPTS not in sys.path:
 
 import hdlproof  # noqa: E402
 
-_spec = importlib.util.spec_from_file_location("v5_gpio_vhdl", os.path.join(VHDL, "v5_gpio_vhdl.py"))
+_spec = importlib.util.spec_from_file_location("v5_gpio_vhdl", os.path.join(VHDL, "verif", "v5_gpio_vhdl.py"))
 v5 = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(v5)
 

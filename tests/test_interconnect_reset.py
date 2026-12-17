@@ -2,7 +2,7 @@
 hdl/vhdl/interconnect against hdl/vhdl/interconnect/ref/.
 
 1. V3: every parameter set of addrdecode and axilxbar is equal to its 1:1 translation (ref/)
-   after reset and around every later reset (hdl/vhdl/interconnect/xbar_reset_v3.py). Full proof
+   after reset and around every later reset (hdl/vhdl/interconnect/verif/xbar_reset_v3.py). Full proof
    where temporal induction closes (addrdecode: all 8 sets), bounded proof from reset where it
    does not (roadmap principle 6, decision D6).
 2. A forgotten reset is caught: axilxbar with s_bvalid_proc's asynchronous reset removed fails V3.
@@ -17,9 +17,9 @@ import pytest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 VHDL = os.path.join(ROOT, "hdl", "vhdl", "interconnect")
-UART_VHDL = os.path.join(ROOT, "ips", "uart", "vhdl")
+COMMON = os.path.join(ROOT, "hdl", "vhdl", "common")
 SCRIPTS = os.path.join(ROOT, "scripts")
-for _p in (VHDL, SCRIPTS):
+for _p in (os.path.join(VHDL, "verif"), SCRIPTS):
     if _p not in sys.path:
         sys.path.insert(0, _p)
 
@@ -88,7 +88,7 @@ def test_forgotten_reset_is_caught_axilxbar(tmp_path):
     fast_idx = equiv_axilxbar.PARAM_NAMES.index("m1_s1_default_map")
     fast_params = reset_v3.MODULES["axilxbar"]["params"][fast_idx]
     gate = [
-        os.path.join(UART_VHDL, "skidbuffer.vhd"),
+        os.path.join(COMMON, "skidbuffer.vhd"),
         os.path.join(VHDL, "addrdecode.vhd"),
         str(mutant),
     ]

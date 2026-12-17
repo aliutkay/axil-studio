@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""V3: prove the reset-refactored GPIO VHDL equal to the 1:1 translation (ref/).
+"""V3: prove the reset-refactored GPIO VHDL equal to the 1:1 translation (../ref/).
 
-    python3 ips/axilgpio/vhdl/gpio_reset_v3.py          # every parameter set
-    python3 ips/axilgpio/vhdl/gpio_reset_v3.py 1        # one parameter set by index
+    python3 ips/axilgpio/vhdl/verif/gpio_reset_v3.py          # every parameter set
+    python3 ips/axilgpio/vhdl/verif/gpio_reset_v3.py 1        # one parameter set by index
 
 Roadmap step 2.2, docs/RESET_STANDARD.md. Thin wrapper over `scripts/hdlproof.py` check_v3:
 after a hard reset of at least two clocks (RST-03), and around any later reset, every output of
@@ -18,9 +18,11 @@ import sys
 import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-ROOT = os.path.dirname(os.path.dirname(os.path.dirname(HERE)))
-REF = os.path.join(HERE, "ref")
+VHDL_DIR = os.path.dirname(HERE)
+ROOT = os.path.dirname(os.path.dirname(os.path.dirname(VHDL_DIR)))
+REF = os.path.join(VHDL_DIR, "ref")
 UART_VHDL = os.path.join(ROOT, "ips", "uart", "vhdl")
+COMMON = os.path.join(ROOT, "hdl", "vhdl", "common")
 SCRIPTS = os.path.join(ROOT, "scripts")
 if SCRIPTS not in sys.path:
     sys.path.insert(0, SCRIPTS)
@@ -32,7 +34,7 @@ equiv = importlib.util.module_from_spec(_equiv_spec)
 _equiv_spec.loader.exec_module(equiv)
 
 GOLD = [os.path.join(UART_VHDL, "ref", "skidbuffer.vhd"), os.path.join(REF, "axilgpio.vhd")]
-GATE = [os.path.join(UART_VHDL, "skidbuffer.vhd"), os.path.join(HERE, "axilgpio.vhd")]
+GATE = [os.path.join(COMMON, "skidbuffer.vhd"), os.path.join(VHDL_DIR, "axilgpio.vhd")]
 PARAMS = equiv.PARAMS
 
 # None = full proof (temporal induction); an integer or per-set dict = bounded proof of that

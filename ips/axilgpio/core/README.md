@@ -7,8 +7,8 @@ generates from the register map, and the core keeps only what is not a register.
 |---|---|
 | `gpio_regspec.py` | the register map (`gpio_spec`) and the IP files: generated wrapper `<module>_regs.v`, top `<module>.v` with axilgpio.v's ports, and the core. `python gpio_regspec.py -o out --nout 30 --nin 5 --default-output 0x1234` |
 | `axilgpio_core.v` | the core: two-clock input synchronizer, ACTIVE = MASK & CHANGED, the interrupt pin registered one clock after the wrapper's `o_irq` |
-| `teq_gpio.py` | transaction-level equivalence with ZipCPU's `../hdl/axilgpio.v` (formal miter, bounded) |
-| `v5_gpio.py` | V5 (`scripts/axilgen_v5.py`) on the generated wrappers |
+| `verif/teq_gpio.py` | transaction-level equivalence with ZipCPU's `../hdl/axilgpio.v` (formal miter, bounded) |
+| `verif/v5_gpio.py` | V5 (`scripts/axilgen_v5.py`) on the generated wrappers |
 
 ## Register map
 
@@ -28,7 +28,7 @@ Same offsets and behaviour as `axilgpio.v`, written with SystemRDL features of 3
 With NIN = 0, 0x10-0x1C are four more aliases of LOAD (RW, W1S, W1C, W1T), as `axilgpio.v` repeats
 its first four registers.
 
-## Equivalence check (`teq_gpio.py`)
+## Equivalence check (`verif/teq_gpio.py`)
 
 One sequencer gives the same AXI4-Lite transactions (read or write, any address, data and byte
 strobes) to `axilgpio.v` and to the new IP. Each IP has its own master with free valid / ready

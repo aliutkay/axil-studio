@@ -19,6 +19,7 @@ import pytest
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 UART = os.path.join(ROOT, "ips", "uart")
 VHDL = os.path.join(UART, "vhdl")
+COMMON = os.path.join(ROOT, "hdl", "vhdl", "common")
 SIM_VHDL = os.path.join(UART, "sim", "vhdl")
 SIM_COCOTB = os.path.join(UART, "sim", "cocotb")
 UART_IFC = os.path.join(UART, "interface")
@@ -61,7 +62,7 @@ def test_formats_loopback_vhdl(tmp_path):
     with open(tb_vhd, "rb") as fh:
         fh.read().decode("ascii")
 
-    srcs = [os.path.join(VHDL, f) for f in ORDER] + [tb_vhd]
+    srcs = [os.path.join(COMMON if f == "skidbuffer.vhd" else VHDL, f) for f in ORDER] + [tb_vhd]
     res = subprocess.run(
         ["ghdl", "-a", "--std=93", "-Wall", f"--workdir={tmp_path}"] + srcs,
         capture_output=True,
@@ -96,7 +97,7 @@ def test_formats_loopback_cocotb(tmp_path, monkeypatch):
     runner = get_runner("ghdl")
 
     build_dir = tmp_path / "sim_build"
-    sources = [os.path.join(VHDL, f) for f in ORDER]
+    sources = [os.path.join(COMMON if f == "skidbuffer.vhd" else VHDL, f) for f in ORDER]
 
     runner.build(
         sources=sources,

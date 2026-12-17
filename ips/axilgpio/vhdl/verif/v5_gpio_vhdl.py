@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """V5 (AXI4-Lite protocol + register behavior) formal proof of the GPIO VHDL (`axilgpio.vhd`).
 
-    python3 ips/axilgpio/vhdl/v5_gpio_vhdl.py                  # all 6 sets: prove + cover
-    python3 ips/axilgpio/vhdl/v5_gpio_vhdl.py 0 3              # selected sets by index
-    python3 ips/axilgpio/vhdl/v5_gpio_vhdl.py --mutations        # run mutation checks
-    python3 ips/axilgpio/vhdl/v5_gpio_vhdl.py --mode prove 0     # prove only
+    python3 ips/axilgpio/vhdl/verif/v5_gpio_vhdl.py                  # all 6 sets: prove + cover
+    python3 ips/axilgpio/vhdl/verif/v5_gpio_vhdl.py 0 3              # selected sets by index
+    python3 ips/axilgpio/vhdl/verif/v5_gpio_vhdl.py --mutations        # run mutation checks
+    python3 ips/axilgpio/vhdl/verif/v5_gpio_vhdl.py --mode prove 0     # prove only
 
 Roadmap step 2.5 (docs/ROADMAP_VHDL.md row V5, docs/AXI_VERIFICATION_TEMPLATES.md F1-F4):
 - Elaborates `axilgpio.vhd` (with `skidbuffer.vhd`) via the Yosys GHDL plugin and `-g` generics.
@@ -33,8 +33,8 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-ROOT = os.path.dirname(os.path.dirname(os.path.dirname(HERE)))
-UART_VHDL = os.path.join(ROOT, "ips", "uart", "vhdl")
+VHDL_DIR = os.path.dirname(HERE)
+ROOT = os.path.dirname(os.path.dirname(os.path.dirname(VHDL_DIR)))
 SCRIPTS = os.path.join(ROOT, "scripts")
 if SCRIPTS not in sys.path:
     sys.path.insert(0, SCRIPTS)
@@ -42,8 +42,8 @@ if SCRIPTS not in sys.path:
 import hdlproof  # noqa: E402
 from hdlproof import B, N, U  # noqa: E402
 
-SKID = os.path.join(UART_VHDL, "skidbuffer.vhd")
-CORE = os.path.join(HERE, "axilgpio.vhd")
+SKID = os.path.join(ROOT, "hdl", "vhdl", "common", "skidbuffer.vhd")
+CORE = os.path.join(VHDL_DIR, "axilgpio.vhd")
 FAXIL_SLAVE = os.path.join(ROOT, "verif", "axil", "wb2axip", "faxil_slave.v")
 
 # Same 6 parameter sets as pk_equiv.py and gpio_reset_v3.py

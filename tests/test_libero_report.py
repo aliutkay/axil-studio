@@ -19,10 +19,10 @@ BLOWUP = libero_report.BLOWUP
 RESOURCE_KEYS = libero_report.RESOURCE_KEYS
 
 BLOCK_LOGS = [
-    ("skidbuffer", ROOT / "ips" / "uart" / "vhdl" / "libero_skidbuffer.log"),
-    ("addrdecode", ROOT / "hdl" / "vhdl" / "interconnect" / "libero_addrdecode.log"),
-    ("gpio", ROOT / "ips" / "axilgpio" / "vhdl" / "libero.log"),
-    ("uart", ROOT / "ips" / "uart" / "vhdl" / "libero.log"),
+    ("skidbuffer", ROOT / "ips" / "uart" / "vhdl" / "reports" / "libero_skidbuffer.log"),
+    ("addrdecode", ROOT / "hdl" / "vhdl" / "interconnect" / "reports" / "libero_addrdecode.log"),
+    ("gpio", ROOT / "ips" / "axilgpio" / "vhdl" / "reports" / "libero.log"),
+    ("uart", ROOT / "ips" / "uart" / "vhdl" / "reports" / "libero.log"),
 ]
 
 

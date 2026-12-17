@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
 """Prove that the 1:1 VHDL-93 translation of addrdecode behaves exactly like the Verilog original.
 
-    python3 hdl/vhdl/interconnect/equiv_addrdecode.py
-    python3 hdl/vhdl/interconnect/equiv_addrdecode.py --sweep hdl/vhdl/interconnect/sweep_addrdecode.log [--resume] [--jobs N]
+    python3 hdl/vhdl/interconnect/verif/equiv_addrdecode.py
+    python3 hdl/vhdl/interconnect/verif/equiv_addrdecode.py --sweep hdl/vhdl/interconnect/reports/sweep_addrdecode.log [--resume] [--jobs N]
 
 Thin wrapper over `scripts/hdlproof.py` (V1 equivalence + V2 sweep). V1 / V2 prove the 1:1
-translation in `ref/` (synchronous reset, initial values as in the Verilog); the reset-refactored
-file next to this script is proven equal to `ref/` after reset by V3 (`tests/test_interconnect_reset.py`).
+translation in `../ref/` (synchronous reset, initial values as in the Verilog); the reset-refactored
+file in `hdl/vhdl/interconnect/` is proven equal to `../ref/` after reset by V3 (`tests/test_interconnect_reset.py`).
 Needs Yosys with the GHDL plugin (`yosys -m ghdl`). Exit code 0 = every proof passed.
 """
 import hashlib
@@ -15,7 +15,8 @@ import random
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-ROOT = os.path.dirname(os.path.dirname(os.path.dirname(HERE)))
+BLOCK = os.path.dirname(HERE)
+ROOT = os.path.dirname(os.path.dirname(os.path.dirname(BLOCK)))
 SCRIPTS = os.path.join(ROOT, "scripts")
 if SCRIPTS not in sys.path:
     sys.path.insert(0, SCRIPTS)
@@ -23,7 +24,7 @@ if SCRIPTS not in sys.path:
 import hdlproof  # noqa: E402
 from hdlproof import B, N, U  # noqa: E402
 
-REF = os.path.join(HERE, "ref")
+REF = os.path.join(BLOCK, "ref")
 VERILOG = [os.path.join(ROOT, "hdl", "v2005", "interconnect", "addrdecode.v")]
 VHDL = [os.path.join(REF, "addrdecode.vhd")]
 
