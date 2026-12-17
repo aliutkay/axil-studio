@@ -18,6 +18,23 @@ Geliştirme aşamaları: **early-alpha → alpha → beta → release**. AXIL St
 
 
 
+## early-alpha 0.1.132 — birleşik IP ekranları (Register Map Editor)
+
+Onaylı prototip ekranları uygulamada:
+- **Registers:** "Block içe al…" ile başka bir IP'nin kayıtlı register haritası bu IP'ye block olarak eklenir
+  (tek AXI slave). Liste `local` ve her block için başlık satırıyla gruplanır (taban adres, boyut, durum).
+  İçe alınan block'un register'ları gri ve kilitli; Detach ile burada düzenlenir, Attach ile dosyadan geri gelir.
+  Block için taban adres (Auto ya da boyutun katı) ve Remove block. Block field'ında sağ tık → "Bu IP'nin bir
+  register'ına mirror…": salt okunur kopya, Port sütununda `= crc.RESULT.VAL`.
+- **Kaynak:** IP kartı (ad, sürüm, açıklama, arayüz) bu adıma taşındı; yanında ÜRETİM kartı:
+  "Wrapper + register'lar" ya da "Register block + top iskeleti" ve top entity adı.
+- **Arayüz:** her block çekirdeği kendi tablosuyla alt alta (`u_crc · crc_core`); bağlantı sütunu diğer ucu,
+  bağlanmayanlar iskelet modunda "Top iskeletinde TODO".
+- **Kontrol ve kaydet:** dosya sekmeleri moda göre (`<ip>_regs.vhd` + `<top>.vhd (iskelet)`); iskelet modunda
+  TODO'lar hata değil bilgi.
+- Erişim türleri: düzenleyici tüm türleri sunar (RW, RO, PULSE, W1C, W1S, W1T, W0C, RC, RS, CONST); lejant renk başına bir tür.
+- Test verisi klasörü (`tests/data/ip/composite`) spec testinin dosya listesinden çıkarıldı.
+
 ## early-alpha 0.1.131 — birleşik IP: block'lar, mirror, top iskeleti (üretici)
 
 - Bir IP artık başka IP'lerin kayıtlı register haritalarını block olarak içerebiliyor (`blocks`): tek AXI

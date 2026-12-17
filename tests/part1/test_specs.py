@@ -17,7 +17,7 @@ from axil_studio.core.model import EnumValue, Project
 from tests.conftest import DATA, ROOT
 from tests.helpers import hier_project, tiny_spec
 
-REGSPECS = sorted(os.listdir(os.path.join(DATA, "ip")))
+REGSPECS = sorted(f for f in os.listdir(os.path.join(DATA, "ip")) if os.path.isfile(os.path.join(DATA, "ip", f)))
 XBARS = sorted(os.listdir(os.path.join(DATA, "xbar")))
 
 

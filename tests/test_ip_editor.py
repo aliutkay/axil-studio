@@ -251,3 +251,131 @@ def test_screens_render(page, gpio_copy, monkeypatch, tmp_path):
     shot("6_registers")
     st.go(E.STEP_CHECK)
     shot("7_check")
+
+
+# ------------------------------------------------------------------ composite IP (blocks, mirror, skeleton)
+COMP_DIR = os.path.join(ROOT, "tests", "data", "ip", "composite")
+
+
+@pytest.fixture
+def comp_copy(tmp_path):
+    for f in os.listdir(COMP_DIR):
+        shutil.copy(os.path.join(COMP_DIR, f), tmp_path / f)
+    return tmp_path / "top.regspec.json"
+
+
+def _rows(page):
+    from tests.conftest import ROOT as _r  # noqa: F401
+    from axil_studio.tools.regmap import ROLE, real_items
+    import re
+    return [(it.data(0, ROLE), it.text(1) or re.search(r"0x[0-9A-F]+", it.text(0)).group(0))
+            for it in real_items(page.reg_tree)]
+
+
+def _select(page, key):
+    from axil_studio.tools.regmap import ROLE, real_items
+    it = next(i for i in real_items(page.reg_tree) if i.data(0, ROLE) == key)
+    page.reg_tree.setCurrentItem(it)
+
+
+def test_composite_opens_with_block_rows(page, comp_copy, monkeypatch):
+    from axil_studio.tools.ip_editor import STEP_REGS
+    open_file(page, comp_copy, monkeypatch)
+    assert page.ip_steps.steps.currentRow() == STEP_REGS
+    rows = _rows(page)
+    assert rows[0] == ("b:", "0x000") and ("ID", "0x000") in rows
+    assert ("b:patgen", "0x100") in rows and ("PATGEN_CTRL", "0x100") in rows
+    assert ("b:crc", "0x200") in rows and ("CRC_RESULT", "0x208") in rows
+    inst = page.ip_steps.inst
+    assert inst.ok, inst.errors
+    assert inst.mode == "regs" and "u_crc : entity work.crc_core" in inst.top_vhdl
+
+
+def test_imported_block_is_locked_until_detached(page, comp_copy, monkeypatch):
+    open_file(page, comp_copy, monkeypatch)
+    _select(page, "CRC_POLY")
+    n = len(page._sel_reg().fields)
+    page.add_field()                     # locked: nothing happens, no dialog
+    assert len(page._sel_reg().fields) == n
+    assert not page.add_field_btn.isEnabled()
+    _select(page, "b:crc")
+    assert page.block_bar.isVisible() or not page.isVisible()
+    page.toggle_detach(ask=False)
+    assert page.template["blocks"][1]["detached"]
+    _select(page, "CRC_POLY")
+    r = page._sel_reg()
+    r.fields[0].reset = 0x8005
+    page._mark()
+    page.template_changed()
+    regs = page.template["blocks"][1]["registers"]
+    assert int(str(next(x for x in regs if x["name"] == "POLY")["fields"][0]["reset"]), 0) == 0x8005
+    assert next(x for x in regs if x["name"] == "POLY")["offset"] == "0x04"
+    assert page.ip_steps.inst.ok, page.ip_steps.inst.errors
+
+
+def test_block_base_and_remove(page, comp_copy, monkeypatch):
+    open_file(page, comp_copy, monkeypatch)
+    _select(page, "b:crc")
+    assert not page.set_block_base("crc", "0x1080")       # not aligned
+    assert page.set_block_base("crc", "0x1000")
+    assert ("CRC_CTRL", "0x1000") in _rows(page)
+    assert page.template["blocks"][1]["base"] == "0x1000"
+    _select(page, "b:crc")
+    assert page.set_block_base("crc", "")
+    assert "base" not in page.template["blocks"][1]
+    _select(page, "b:patgen")
+    page.remove_block(ask=False)
+    assert [b["name"] for b in page.template["blocks"]] == ["crc"]
+    assert not any(k == "PATGEN_CTRL" for k, _ in _rows(page))
+
+
+def test_mirror_and_import_and_save(page, comp_copy, monkeypatch, tmp_path):
+    open_file(page, comp_copy, monkeypatch)
+    _select(page, "PATGEN_STATUS")
+    page._select_field("BUSY")
+    page.mirror_field("SUMMARY")
+    summ = next(r for r in page.template["registers"] if r["name"] == "SUMMARY")
+    assert {f["name"]: f.get("mirror") for f in summ["fields"]} == {"CRC": "crc.RESULT.VAL", "BUSY": "patgen.STATUS.BUSY"}
+    assert "i_summary_busy       => patgen_busy" in page.ip_steps.inst.top_vhdl
+    n = page.add_block(str(tmp_path / "crc.regspec.json"))
+    assert n == "crc2" and ("b:crc2", "0x300") in _rows(page)
+    assert page.save()
+    saved = json.loads(comp_copy.read_text(encoding="utf-8"))
+    assert [b["name"] for b in saved["blocks"]] == ["patgen", "crc", "crc2"]
+    assert [r["name"] for r in saved["registers"]] == ["ID", "SUMMARY"]
+    assert {f["name"]: f.get("mirror") for f in saved["registers"][1]["fields"]}["BUSY"] == "patgen.STATUS.BUSY"
+
+
+def test_generate_mode_and_check_tabs(page, comp_copy, monkeypatch):
+    from axil_studio.tools import ip_editor as E
+    open_file(page, comp_copy, monkeypatch)
+    st = page.ip_steps
+    st.go(E.STEP_CHECK)
+    tabs = [st.check_step.files.tabText(k) for k in range(st.check_step.files.count())]
+    assert tabs == ["ip0_regs.vhd", "patgen_top.vhd (skeleton)"] or tabs == ["ip0_regs.vhd", "patgen_top.vhd (iskelet)"]
+    st.go(E.STEP_SOURCE)
+    st.source_step.mode_btns["wrapper"].click()
+    assert "generate" not in page.template
+    assert st.inst.mode == "wrapper" and any("is not driven" in e for e in st.inst.errors)
+    st.go(E.STEP_IFACE)
+    assert len(st.iface_step._block_widgets) == 2
+
+
+def test_composite_screens_render(page, comp_copy, monkeypatch):
+    from axil_studio.tools import ip_editor as E
+    from PySide6.QtWidgets import QApplication
+    out = os.environ.get("AXIL_SHOTS")
+    open_file(page, comp_copy, monkeypatch)
+    st = page.ip_steps
+    for name, step, key in (("c1_source", E.STEP_SOURCE, None), ("c2_interface", E.STEP_IFACE, None),
+                            ("c3_registers", E.STEP_REGS, "b:crc"), ("c4_registers_field", E.STEP_REGS, "SUMMARY"),
+                            ("c5_check", E.STEP_CHECK, None)):
+        st.go(step)
+        if key:
+            _select(page, key)
+        for _ in range(3):
+            QApplication.processEvents()
+        img = (st.iface_step.body.parentWidget() if step == E.STEP_IFACE and out else page).grab()
+        assert not img.isNull()
+        if out:
+            img.save(os.path.join(out, f"ip_{name}.png"))

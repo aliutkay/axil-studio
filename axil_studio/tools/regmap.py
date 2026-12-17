@@ -852,6 +852,8 @@ class RegMapEditorPage(ToolPage):
         self._loading = False
         self.fixed_hdl = ""         # the open project IP brings its own HDL: why its structure is locked
         self.template = None        # the open IP definition (register map template dict), None: a plain map
+        self._layout = []           # blocks of a composite IP (ipwrap.compose): [{name, base, size, ...}]
+        self._mirrors = {}          # {(register, field): "BLOCK.REG.FIELD"} added since the last split
         self._struct = []           # widgets that change the register structure (off while locked)
 
         # ---- header: where the map lives + main action
@@ -911,6 +913,7 @@ class RegMapEditorPage(ToolPage):
         form.addRow(tr("IP interface"), self.panel_cb)
         ipcard.lay.addLayout(form)
         left_lay.addWidget(ipcard)
+        self.ipcard, self.left_lay = ipcard, left_lay       # an IP definition shows the card in its Source step
 
         regs_box = QWidget()
         rl = QVBoxLayout(regs_box)
@@ -920,6 +923,10 @@ class RegMapEditorPage(ToolPage):
         rhead.addWidget(ui.label(tr("REGISTERS"), "section"))
         rhead.addStretch(1)
         self.add_reg_btn = small_button("Register", self.add_reg, tr("New register (Ctrl+R)"), None, "plus")
+        self.import_blk_btn = small_button(tr("Import block…"), self.import_block,
+                                           tr("Another IP's saved register map as a block of this one (one AXI slave)"),
+                                           None, "plus")
+        rhead.addWidget(self.import_blk_btn)
         rhead.addWidget(self.add_reg_btn)
         self._struct.append(self.add_reg_btn)
         rl.addLayout(rhead)
@@ -977,6 +984,21 @@ class RegMapEditorPage(ToolPage):
         th.addWidget(self.add_field_btn, 0, Qt.AlignmentFlag.AlignTop)
         self._struct.append(self.add_field_btn)
         fl.addLayout(th)
+        self.block_bar = QWidget()
+        bb = QHBoxLayout(self.block_bar)
+        bb.setContentsMargins(0, 0, 0, 0)
+        bb.setSpacing(4)
+        self.blk_base_btn = small_button(tr("Base offset…"), self.edit_block_base,
+                                         tr("Base offset of the block (Auto: aligned to its size)"))
+        self.blk_detach_btn = small_button(tr("Detach"), self.toggle_detach,
+                                           tr("Edit the block's registers here; the driver of the original IP may then not match"))
+        self.blk_del_btn = small_button(tr("Remove block"), self.remove_block)
+        for b in (self.blk_base_btn, self.blk_detach_btn):
+            bb.addWidget(b)
+        bb.addStretch(1)
+        bb.addWidget(self.blk_del_btn)
+        self.block_bar.hide()
+        fl.addWidget(self.block_bar)
         self.bitmap = BitMap()
         self.bitmap.fieldClicked.connect(self._select_field)
         self.bitmap.fieldActivated.connect(self._activate_field)
@@ -1009,7 +1031,7 @@ class RegMapEditorPage(ToolPage):
         fbar.setSpacing(4)
         fbar.addStretch(1)
         self.legend = []
-        for k in G.EDITOR_KINDS:
+        for k in G.LEGEND_KINDS:
             dot = ui.label("", "muted")
             dot.setToolTip(f"{KIND_SHORT[k]}: {G.KIND_HELP[k]}")
             dot.setProperty("kind", k)
@@ -1248,12 +1270,244 @@ class RegMapEditorPage(ToolPage):
         self.version_ed.setReadOnly(locked)
         self._update_place_buttons()
 
-    def _locked(self):
-        """True (with a status message) when the register structure may not change."""
+    def _locked(self, *regs):
+        """True (with a status message) when the register structure may not change (also when one of
+        `regs` belongs to an imported block)."""
         if self.fixed_hdl:
             self.status(tr("{0}: the register structure cannot be changed").format(self.fixed_hdl))
             return True
+        for r in regs:
+            b = self._block_of(r) if r is not None else None
+            if b is not None and not b["detached"]:
+                self.status(tr("{0} belongs to the imported block {1}: Detach it to edit").format(r.name, b["name"]))
+                return True
         return False
+
+    # ------------------------------------------------------------ blocks of a composite IP
+    def _block_of(self, r):
+        """The layout entry of the block register `r` lies in (None: this IP's own registers)."""
+        return next((b for b in self._layout if b["base"] <= r.offset < b["base"] + b["size"]), None)
+
+    def _block_entry(self, name):
+        return next((b for b in (self.template or {}).get("blocks", []) or [] if b.get("name") == name), None)
+
+    def _sel_block(self):
+        """Name of the block whose row is selected ("" for this IP's own registers), else None."""
+        it = self.reg_tree.currentItem()
+        key = it.data(0, ROLE) if it else None
+        return key[2:] if isinstance(key, str) and key.startswith("b:") else None
+
+    def _split_registers(self, d):
+        """Write the edited composite map back into definition `d`: this IP's registers to "registers"
+        (with their mirrors), a detached block's registers to its entry (unprefixed, offsets in the block)."""
+        old = {(r.get("name"), f.get("name")): f["mirror"] for r in d.get("registers", []) or []
+               for f in r.get("fields", []) or [] if f.get("mirror")}
+        old.update(self._mirrors)
+        local, per = [], {}
+        for r in self.spec.to_dict()["registers"]:
+            off = int(str(r["offset"]), 0)
+            b = next((x for x in self._layout if x["base"] <= off < x["base"] + x["size"]), None)
+            if b is None:
+                for f in r.get("fields", []):
+                    if (r["name"], f["name"]) in old:
+                        f["mirror"] = old[(r["name"], f["name"])]
+                local.append(r)
+            else:
+                per.setdefault(b["name"], []).append(r)
+        for b in self._layout:
+            e = next((x for x in d.get("blocks", []) or [] if x.get("name") == b["name"]), None)
+            if e is not None and e.get("detached"):
+                pre = b["name"].upper() + "_"
+                e["registers"] = [dict(r, name=r["name"][len(pre):] if r["name"].startswith(pre) else r["name"],
+                                       offset=f"0x{int(str(r['offset']), 0) - b['base']:02X}")
+                                  for r in per.get(b["name"], [])]
+        d["registers"] = local
+
+    def _ensure_template(self):
+        """Blocks live in an IP definition: a plain register map becomes one (with no core)."""
+        if self.template is None:
+            d = self.spec.to_dict()
+            d["generate"] = "regs"
+            self.template = d
+            base = os.path.dirname(self.origin[1]) if self.origin and self.origin[0] == "file" else (self.outdir or ROOT)
+            self.ip_steps.set_template(d, base)
+        return self.template
+
+    def import_block(self):
+        if self._locked():
+            return
+        start = self.ip_steps.base_dir or self.outdir or ROOT
+        path, _ = QFileDialog.getOpenFileName(self, tr("Import block: saved register map"), start, SPEC_FILTER)
+        if path:
+            self.add_block(path)
+
+    def add_block(self, path, name=None):
+        """Add the register map at `path` as a block (name: from its module, without _regs)."""
+        try:
+            with open(path, encoding="utf-8") as fh:
+                bd = json.load(fh)
+        except (OSError, ValueError) as exc:
+            return self.error(tr("Could not open"), exc)
+        had = self.template is not None
+        d = self._ensure_template()
+        if had and not T.is_template(d):
+            self._split_registers(d)
+        name = name or re.sub(r"_regs$", "", str(bd.get("module") or os.path.basename(path).split(".")[0])).lower()
+        name = re.sub(r"\W", "_", name) or "blk"
+        taken = {b.get("name") for b in d.get("blocks", []) or []}
+        n, k = name, 2
+        while n in taken:
+            n, k = f"{name}{k}", k + 1
+        base = self.ip_steps.base_dir or os.path.dirname(path)
+        try:
+            rel = os.path.relpath(path, base).replace(os.sep, "/")
+        except ValueError:
+            rel = path.replace(os.sep, "/")
+        d.setdefault("blocks", []).append({"name": n, "src": rel})
+        if not d.get("core"):
+            d["generate"] = "regs"
+        self.registers_from_template(select="b:" + n)
+        self.template_changed()
+        self.status(tr("Block {0} imported from {1}").format(n, rel))
+        return n
+
+    def _block_change(self, name):
+        self.registers_from_template(select="b:" + name if name is not None else None)
+        self.template_changed()
+
+    def edit_block_base(self):
+        name = self._sel_block()
+        e = self._block_entry(name) if name else None
+        if e is None:
+            return
+        b = next(x for x in self._layout if x["name"] == name)
+        text, ok = QInputDialog.getText(self, tr("Base offset"),
+                                        tr("Base offset of {0} (size 0x{1:X}); empty: Auto").format(name, b["size"]),
+                                        text=str(e.get("base", "")))
+        if ok:
+            self.set_block_base(name, text)
+
+    def set_block_base(self, name, text):
+        e = self._block_entry(name)
+        b = next((x for x in self._layout if x["name"] == name), None)
+        if e is None or b is None:
+            return False
+        text = str(text).strip()
+        v = None
+        if text and text.lower() != "auto":
+            try:
+                v = int(text, 0)
+            except ValueError:
+                self.status(tr("Not a number: {0}").format(text))
+                return False
+            if v % b["size"]:
+                self.status(tr("The base must be a multiple of the block size 0x{0:X}").format(b["size"]))
+                return False
+        self._split_registers(self.template)
+        if v is None:
+            e.pop("base", None)
+        else:
+            e["base"] = f"0x{v:04X}"
+        self._block_change(name)
+        return True
+
+    def toggle_detach(self, ask=True):
+        name = self._sel_block()
+        e = self._block_entry(name) if name else None
+        if e is None:
+            return
+        b = next(x for x in self._layout if x["name"] == name)
+        if not e.get("detached"):
+            if b.get("template"):
+                return self.status(tr("{0} is a register map template with parameters: it cannot be detached").format(name))
+            if ask and not ui.confirm(self, tr("Detach block"), tr(
+                    "The registers of {0} become editable here. The driver of the original IP may then not match "
+                    "this IP.").format(name), ok=tr("Detach")):
+                return
+            self._split_registers(self.template)
+            _p, bd = W.load_block(e, self.ip_steps.base_dir)
+            e["detached"] = True
+            e["registers"] = bd.get("registers", [])
+        else:
+            if ask and not ui.confirm(self, tr("Attach block"), tr(
+                    "The edits made to {0} here are dropped; its registers come from its file again.").format(name),
+                    ok=tr("Attach")):
+                return
+            self._split_registers(self.template)
+            e.pop("detached", None)
+            e.pop("registers", None)
+        self._block_change(name)
+
+    def remove_block(self, ask=True):
+        name = self._sel_block()
+        d = self.template
+        if not name or d is None:
+            return
+        if ask and not ui.confirm(self, tr("Remove block"), tr("Block {0} and its registers are removed from this IP.")
+                                  .format(name)):
+            return
+        self._split_registers(d)
+        d["blocks"] = [b for b in d.get("blocks", []) if b.get("name") != name]
+        if not d["blocks"]:
+            d.pop("blocks")
+        self._block_change(None)
+
+    def mirror_field(self, target=None):
+        """Put a read-only copy of the selected field of an imported block into a register of this IP
+        (target: its name, "" for a new register, None: ask)."""
+        r, f = self._sel_field()
+        b = self._block_of(r) if r is not None else None
+        if f is None or b is None:
+            return
+        own = [x for x in self.spec.regs if self._block_of(x) is None]
+        if target is None:
+            names = [x.name for x in own] + [tr("+ new register")]
+            pick, ok = QInputDialog.getItem(self, tr("Mirror"), tr("Read-only copy of {0}.{1} in register:")
+                                            .format(r.name, f.name), names, 0, False)
+            if not ok:
+                return
+            target = "" if pick == names[-1] else pick
+        ref = f"{b['name']}.{r.name[len(b['name']) + 1:]}.{f.name}"
+        if not target:
+            end = max([x.offset + 4 * max(1, x.regwidth // 32) for x in own] + [0])
+            if end + 4 > min(x["base"] for x in self._layout):
+                return self.status(tr("No room for a new register below the first block"))
+            n, k = f"{b['name'].upper()}_COPY", 2
+            while n in {x.name for x in self.spec.registers}:
+                n, k = f"{b['name'].upper()}_COPY{k}", k + 1
+            dst = G.RegSpec(n, end)
+            dst.fields = []
+            self.spec.registers.append(dst)
+        else:
+            dst = next((x for x in own if x.name == target), None)
+            if dst is None:
+                return
+        used = 0
+        for x in dst.fields:
+            used |= x.mask
+        lsb = next((k for k in range(33 - f.width) if not used & (((1 << f.width) - 1) << k)), None)
+        if lsb is None:
+            return self.status(tr("No room for {0} bits in {1}").format(f.width, dst.name))
+        fname = f.name if f.name not in {x.name for x in dst.fields} else f"{r.name}_{f.name}"
+        new = G.FieldSpec(fname, lsb, f.width, "RO", 0, tr("Copy of {0}").format(ref))
+        dst.fields.append(new)
+        self._mirrors[(dst.name, fname)] = ref
+        self._refresh_regs(dst.name)
+        self._refresh_fields(fname)
+        self._mark()
+        if self.template is not None:
+            self.template_changed()
+        self.status(tr("{0}.{1}: read-only copy of {2}").format(dst.name, fname, ref))
+
+    def mirror_of(self, r, f):
+        m = self._mirrors.get((r.name, f.name))
+        if m:
+            return m
+        for x in (self.template or {}).get("registers", []) or []:
+            if x.get("name") == r.name:
+                return next((y.get("mirror") for y in x.get("fields", []) if y.get("name") == f.name and y.get("mirror")),
+                            None)
+        return None
 
     def _fill_panel_ids(self):
         """The interface ids found on this computer (the field stays free text)."""
@@ -1373,30 +1627,67 @@ class RegMapEditorPage(ToolPage):
         self.reg_tree.blockSignals(True)
         self.reg_tree.clear()
         target = None
-        for r in self.spec.regs:
-            hits = [f.name for f in sorted(r.fields, key=lambda f: -f.lsb) if self._field_hit(f, q)]
-            if q and not hits and q not in r.name.lower() and q not in r.desc.lower():
-                continue                       # filtered out by the search
-            strobe = "/".join(s for s, on in (("wr", r.wr_strobe), ("rd", r.rd_strobe)) if on)
-            label = r.name + (f"   · {', '.join(hits)}" if hits else "")
-            it = QTreeWidgetItem([label, f"0x{r.offset:02X}", r.access, strobe])
-            it.setData(0, ROLE, r.name)
-            it.setFont(1, mono)
-            it.setToolTip(0, single_line(r.desc) + (tr("\nBit fields matching the search: {0}").format(', '.join(hits)) if hits else ""))
-            if hits:
-                it.setForeground(0, accent)
-            self.reg_tree.addTopLevelItem(it)
-            ui.tree_row_actions(self.reg_tree, it, 4, self.edit_reg, self.del_reg,
-                                edit_tip=tr("Edit register"), delete_tip=tr("Delete register"))
-            if r.name == keep:
-                target = it
-        regs = real_items(self.reg_tree)
+        span = max([self.spec.span] + [b["base"] + b["size"] for b in self._layout])
+        digits = max(2, (max(span - 1, 1).bit_length() + 3) // 4) if self._layout else 2
+        muted = QColor(theme.manager().tokens["muted"])
+        if self._layout:
+            groups = [(None, [r for r in self.spec.regs if self._block_of(r) is None])]
+            groups += [(b, [r for r in self.spec.regs if self._block_of(r) is b]) for b in self._layout]
+            groups.sort(key=lambda g: g[0]["base"] if g[0] else 0)
+        else:
+            groups = [(None, self.spec.regs)]
+        for b, regs in groups:
+            if self._layout:
+                state = tr("imported") if b and not b["detached"] else tr("detached") if b else tr("local")
+                size = b["size"] if b else min(x["base"] for x in self._layout)
+                tag = f"{size // 1024} KB" if size >= 1024 else f"{size} B"
+                key = "b:" + (b["name"] if b else "")
+                hdr = QTreeWidgetItem([("▣  " if b and not b["detached"] else "▢  ") + (b["name"] if b else tr("local"))
+                                       + f"   0x{(b['base'] if b else 0):0{digits}X}  ·  {tag}"
+                                       + (f"  ·  {state}" if b else "")])
+                hdr.setData(0, ROLE, key)
+                f0 = hdr.font(0)
+                f0.setBold(True)
+                hdr.setFont(0, f0)
+                hdr.setToolTip(0, b["src"] if b else tr("Registers defined in this IP"))
+                self.reg_tree.addTopLevelItem(hdr)
+                hdr.setFirstColumnSpanned(True)
+                if keep == key:
+                    target = hdr
+            target = self._add_reg_rows(regs, q, mono, accent, digits, b, muted, keep) or target
+        regs = [it for it in real_items(self.reg_tree) if not str(it.data(0, ROLE) or "").startswith("b:")]
         if target is None and regs:
             target = regs[0]
         add_tail_space(self.reg_tree)
         self.reg_tree.setCurrentItem(target)
         self.reg_tree.blockSignals(False)
         self._reg_changed()
+
+    def _add_reg_rows(self, regs, q, mono, accent, digits, blk, muted, keep):
+        """Rows of `regs` (of block `blk`, None: this IP's own); returns the row named `keep`."""
+        locked = blk is not None and not blk["detached"]
+        target = None
+        for r in regs:
+            hits = [f.name for f in sorted(r.fields, key=lambda f: -f.lsb) if self._field_hit(f, q)]
+            if q and not hits and q not in r.name.lower() and q not in r.desc.lower():
+                continue                       # filtered out by the search
+            strobe = "/".join(s for s, on in (("wr", r.wr_strobe), ("rd", r.rd_strobe)) if on)
+            label = ("    " if self._layout else "") + r.name + (f"   · {', '.join(hits)}" if hits else "")
+            it = QTreeWidgetItem([label, f"0x{r.offset:0{digits}X}", r.access, strobe])
+            it.setData(0, ROLE, r.name)
+            it.setFont(1, mono)
+            it.setToolTip(0, single_line(r.desc) + (tr("\nBit fields matching the search: {0}").format(', '.join(hits)) if hits else ""))
+            if hits:
+                it.setForeground(0, accent)
+            elif locked:
+                it.setForeground(0, muted)
+            self.reg_tree.addTopLevelItem(it)
+            if not locked:
+                ui.tree_row_actions(self.reg_tree, it, 4, self.edit_reg, self.del_reg,
+                                    edit_tip=tr("Edit register"), delete_tip=tr("Delete register"))
+            if r.name == keep:
+                target = it
+        return target
 
     def _reg_changed(self):
         """Another register: show its fields; while searching, select the first field found."""
@@ -1412,6 +1703,13 @@ class RegMapEditorPage(ToolPage):
     def _reg_menu(self, pos):
         m = QMenu(self)
         free = not self.fixed_hdl
+        if self._sel_block():
+            m.addAction(tr("Base offset…"), self.edit_block_base)
+            m.addAction(self.blk_detach_btn.text(), self.toggle_detach)
+            m.addSeparator()
+            m.addAction(tr("Remove block"), self.remove_block)
+            m.exec(self.reg_tree.viewport().mapToGlobal(pos))
+            return
         m.addAction(tr("New register"), self.add_reg).setEnabled(free)
         if self._sel_reg():
             m.addAction(tr("Edit"), self.edit_reg)
@@ -1436,6 +1734,8 @@ class RegMapEditorPage(ToolPage):
 
     def edit_reg(self):
         r = self._sel_reg()
+        if self._sel_block():
+            return self.edit_block_base()
         if self._template_locked():
             return
         if not r:
@@ -1448,7 +1748,7 @@ class RegMapEditorPage(ToolPage):
         self._mark()
 
     def dup_reg(self):
-        if self._locked():
+        if self._locked(self._sel_reg()):
             return
         r = self._sel_reg()
         if not r:
@@ -1465,7 +1765,9 @@ class RegMapEditorPage(ToolPage):
         self._mark()
 
     def del_reg(self):
-        if self._locked():
+        if self._sel_block():
+            return self.remove_block()
+        if self._locked(self._sel_reg()):
             return
         r = self._sel_reg()
         if r and ui.confirm(self, tr("Delete register"), tr("Register {0} and its {1} bit fields will be deleted.").format(r.name, len(r.fields))):
@@ -1474,15 +1776,15 @@ class RegMapEditorPage(ToolPage):
             self._mark()
 
     def move_reg(self, delta):
-        if self._locked():
-            return
         r = self._sel_reg()
+        if self._locked(r):
+            return
         regs = self.spec.regs
         if not r:
             return
         i = regs.index(r)
         j = i + delta
-        if 0 <= j < len(regs):
+        if 0 <= j < len(regs) and self._block_of(regs[j]) is self._block_of(r) and not self._locked(regs[j]):
             regs[i].offset, regs[j].offset = regs[j].offset, regs[i].offset
             self._refresh_regs(r.name)
             self._mark()
@@ -1490,7 +1792,7 @@ class RegMapEditorPage(ToolPage):
     def repack(self):
         if self._locked():
             return
-        for i, r in enumerate(self.spec.regs):
+        for i, r in enumerate([x for x in self.spec.regs if self._block_of(x) is None]):
             r.offset = 4 * i
         self._refresh_regs()
         self._mark()
@@ -1539,9 +1841,30 @@ class RegMapEditorPage(ToolPage):
         self.fields.reg_name = r.name if r else ""
         if expanded is None:
             expanded = self._expanded_names()
-        self.add_field_btn.setEnabled(r is not None and not self.fixed_hdl)
+        self.add_field_btn.setEnabled(r is not None and not self.fixed_hdl
+                                      and not (self._layout and r is not None and self._block_of(r) is not None
+                                               and not self._block_of(r)["detached"]))
         self.fields.blockSignals(True)
         self.fields.clear()
+        blk = self._sel_block() if hasattr(self, "block_bar") else None
+        if hasattr(self, "block_bar"):
+            self.block_bar.setVisible(bool(blk))
+        if blk is not None:
+            self.fields.blockSignals(False)
+            self.bitmap.set_register(None)
+            self.add_field_btn.setEnabled(False)
+            b = next((x for x in self._layout if x["name"] == blk), None)
+            if b is None:
+                self.reg_title.setText(tr("local"))
+                self.reg_sub.setText(tr("Registers defined in this IP"))
+                return
+            e = self._block_entry(blk) or {}
+            self.reg_title.setText(f"{blk}   ·   0x{b['base']:04X} – 0x{b['base'] + b['size'] - 1:04X}")
+            self.reg_sub.setText("  ·  ".join(x for x in (
+                tr("detached") if b["detached"] else tr("imported"), os.path.basename(b["src"]), b.get("entity") or "",
+                tr("base fixed") if e.get("base") else tr("base Auto"), tr("{0} registers").format(len(b["regs"]))) if x))
+            self.blk_detach_btn.setText(tr("Attach") if b["detached"] else tr("Detach"))
+            return
         if not r:
             self.fields.blockSignals(False)
             self.reg_title.setText(tr("No register"))
@@ -1557,6 +1880,9 @@ class RegMapEditorPage(ToolPage):
             kind = f.kind + "".join(f" · {s}" for s, on in (("irq", f.irq), ("sync", f.sync)) if on)
             reset = N.format_value(f.reset, f.width, f.fmt) if f.kind in ("RW", "CONST") else ""
             ports = (", ".join(G.port_names(r, f)) if f.kind in G.KINDS else "") or "—"
+            mref = self.mirror_of(r, f) if self.template is not None else None
+            if mref:
+                ports = f"= {mref}"
             nval = tr("{0} defined  ▾").format(len(f.values)) if f.values else tr("add  ▸")
             it = QTreeWidgetItem([f.name, f.bits, kind, N.label(f.fmt, f.width), reset, nval, ports,
                                   single_line(f.desc)])
@@ -1639,6 +1965,9 @@ class RegMapEditorPage(ToolPage):
         k = self._key(it)
         m = QMenu(self)
         free = not self.fixed_hdl
+        if k and self._layout and self._sel_reg() is not None and self._block_of(self._sel_reg()) is not None:
+            m.addAction(tr("Mirror into a register of this IP…"), self.mirror_field)
+            m.addSeparator()
         if k:
             m.addAction(tr("Add value meaning"), lambda: self.add_value(k[1]))
             m.addAction(tr("Edit bit field"), self.edit_field)
@@ -1654,7 +1983,7 @@ class RegMapEditorPage(ToolPage):
         return r, next((f for f in (r.fields if r else []) if f.name == name), None)
 
     def add_field(self, lsb=None):
-        if self._locked():
+        if self._locked(self._sel_reg()):
             return
         r = self._sel_reg()
         if not r:
@@ -1691,9 +2020,9 @@ class RegMapEditorPage(ToolPage):
         self._mark()
 
     def del_field(self):
-        if self._locked():
-            return
         r, f = self._sel_field()
+        if self._locked(r):
+            return
         if f and ui.confirm(self, tr("Delete bit field"), tr("Bit field {0}.{1} will be deleted.").format(r.name, f.name)):
             r.fields.remove(f)
             self._refresh_regs(r.name)
@@ -1877,6 +2206,8 @@ class RegMapEditorPage(ToolPage):
         if not idx:
             return
         r = None if new_register else self._sel_reg()
+        if self._locked(r):
+            return
         self._place(idx, r)
 
     def _drop_on_bitmap(self, idx, lsb):
@@ -1939,7 +2270,7 @@ class RegMapEditorPage(ToolPage):
         """Move unplaced fields into `reg` (None: new registers, see _place_new), side by side from
         bit `lsb` when it is given and free, otherwise at the first free bits. Names are kept unique
         in the register (NAME_2 …)."""
-        if self._locked():
+        if self._locked(reg):
             return
         fields = [self.spec.unplaced[i] for i in sorted(set(indexes)) if 0 <= i < len(self.spec.unplaced)]
         if not fields:
@@ -2003,7 +2334,7 @@ class RegMapEditorPage(ToolPage):
         else:
             r = next((x for x in self.spec.registers if x.name == reg_name), None)
             f = next((x for x in (r.fields if r else []) if x.name == field_name), None)
-        if not f:
+        if not f or self._locked(r):
             return
         r.fields.remove(f)
         moved = copy.deepcopy(f)
@@ -2028,6 +2359,8 @@ class RegMapEditorPage(ToolPage):
         if f is None:
             return
         dst = next((r for r in self.spec.registers if r.name == to_reg), None) if to_reg else None
+        if self._locked(src, dst):
+            return
         if dst is not None:                    # no room there: the field stays where it is
             used = 0
             for x in dst.fields:
@@ -2046,7 +2379,7 @@ class RegMapEditorPage(ToolPage):
         if self._locked():
             return
         r, f = self._field(name)
-        if not f:
+        if not f or self._locked(r):
             return
         old = f.bits
         f.lsb = lsb
@@ -2189,6 +2522,7 @@ class RegMapEditorPage(ToolPage):
             with open(path, encoding="utf-8") as fh:
                 raw = json.load(fh)
             if isinstance(raw, dict) and is_ip_definition(raw):
+                self.ip_steps.base_dir = os.path.dirname(path)     # blocks and cores are relative to it
                 spec = self._elaborated(raw, {})
                 self.template = raw
             else:
@@ -2349,9 +2683,17 @@ class RegMapEditorPage(ToolPage):
     def _elaborated(self, d, values):
         """The register map of template `d` for `values` (empty where it cannot be built: the steps
         list the problems)."""
+        self._layout = []
         try:
             names, _ = W.resolve(d, values)
             params = {p["name"] for p in T.parameters(d)}
+            if d.get("blocks") or W._has_mirror(d):
+                from types import SimpleNamespace
+                hold = SimpleNamespace(blocks=[])
+                plain = W.compose(d, names, self.ip_steps.base_dir, hold)
+                spec = G.ModuleSpec.from_dict({k: v for k, v in plain.items() if k not in T.TEMPLATE_KEYS})
+                self._layout = hold.blocks
+                return spec
             spec, _ = T.elaborate(d, {k: v for k, v in names.items() if k in params}, d.get("module"),
                                   extra={k: v for k, v in names.items() if k not in params})
             return spec
@@ -2361,13 +2703,14 @@ class RegMapEditorPage(ToolPage):
 
     def _leave_template(self):
         self.template = None
+        self._layout, self._mirrors = [], {}
         self.ip_steps.set_template(None)
 
     def _template_locked(self):
         if self.template is not None and T.is_template(self.template):
             self.status(tr("Values given by formulas cannot be edited here yet"))
             return True
-        return False
+        return self._locked(self._sel_reg()) if self._layout else False
 
     def new_ip(self):
         """A new IP: an empty definition whose Source step asks for the core's VHDL file."""
@@ -2384,10 +2727,13 @@ class RegMapEditorPage(ToolPage):
         self._leave_template()
         self._show_origin()
 
-    def registers_from_template(self):
+    def registers_from_template(self, select=None):
         """A step added registers to the definition: show the register list again from it."""
         self.spec = self._elaborated(self.template, self.ip_steps.preview)
+        self._mirrors = {}
         self._show_spec_widgets()
+        if select:
+            self._refresh_regs(select)
 
     def make_ip(self):
         """Turn the register map being edited into an IP definition with a core (the steps appear)."""
@@ -2407,6 +2753,9 @@ class RegMapEditorPage(ToolPage):
         if T.is_template(d):
             self.spec = self._elaborated(d, self.ip_steps.preview)
             self._show_spec_widgets()
+        elif self._layout or W._has_mirror(d) or self._mirrors:
+            self._split_registers(d)
+            self._mirrors = {}
         else:
             d["registers"] = self.spec.to_dict()["registers"]
         self.ip_steps.rebuild()
@@ -2422,7 +2771,12 @@ class RegMapEditorPage(ToolPage):
             if k in cur:
                 d[k] = cur[k]
         if not T.is_template(self.template):
-            d["registers"] = cur["registers"]
+            if self._layout or self._mirrors or W._has_mirror(d):
+                if d.get("blocks"):
+                    d["blocks"] = [dict(b) for b in d["blocks"]]
+                self._split_registers(d)
+            else:
+                d["registers"] = cur["registers"]
         return d
 
     def _save_template(self, path=None):

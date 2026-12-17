@@ -331,7 +331,9 @@ def compose(d, names, base_dir="", inst=None):
         else:
             base = (top + size - 1) // size * size
         top = max(top, base + size)
-        layout.append({"name": bn, "base": base, "size": size, "src": path, "detached": bool(b.get("detached"))})
+        layout.append({"name": bn, "base": base, "size": size, "src": path, "detached": bool(b.get("detached")),
+                       "template": T.is_template(bd), "entity": (bd.get("core") or {}).get("entity", ""),
+                       "regs": [bn.upper() + "_" + r["name"] for r in bplain["registers"]]})
         P = bn.upper() + "_"
         for r in bplain["registers"]:
             r = dict(r, name=P + r["name"], offset=base + int(str(r.get("offset", 0)), 0),
@@ -388,16 +390,12 @@ def compose(d, names, base_dir="", inst=None):
             f["width"] = tfield.get("width", 1)
             want = f"regs.i_{tgt['name']}_{tfield['name']}".lower()
             mine = f"regs.i_{r['name']}_{f['name']}".lower()
-            hit = False
-            for cn in out["connect"]:
+            for cn in out["connect"]:          # not connected yet: the build reports the copy's input
                 dsts = cn.get("to", [])
                 dsts = [dsts] if isinstance(dsts, str) else list(dsts)
                 if any(str(t).strip().lower() == want for t in dsts):
                     cn["to"] = dsts + [mine]
-                    hit = True
                     break
-            if not hit:
-                raise SpecError(tr("{0}.{1}: the mirrored field '{2}' is not connected").format(r["name"], f.get("name"), ref))
     out["registers"] = regs
     if inst is not None:
         inst.blocks = layout

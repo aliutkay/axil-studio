@@ -54,9 +54,9 @@ KIND_HELP = {
     "RC": tr("IP event flag (i_ sets it), held, cleared by reading it (SystemRDL stickybit, rclr)"),
     "RS": tr("Control (o_): written by the bus, set to all ones by reading it (SystemRDL rset)"),
 }
-# Kinds the register map editor offers (the SystemRDL kinds above are generated and proven, the
-# editor gets them after the owner has approved its new screens; a file may already use them)
-EDITOR_KINDS = ("RW", "RO", "PULSE", "W1C", "CONST")
+# Kinds the register map editor offers (owner-approved screens 2026-12-17: all of them)
+EDITOR_KINDS = ("RW", "RO", "PULSE", "W1C", "W1S", "W1T", "W0C", "RC", "RS", "CONST")
+LEGEND_KINDS = ("RW", "RO", "PULSE", "W1C", "CONST")     # one per colour
 # Kinds with a register in the slave that the bus writes and the IP reads (o_), besides RW
 STORED_KINDS = ("W1S", "W1T", "RS")
 # IP event flags (i_ sets them, held until the bus clears them), besides W1C
