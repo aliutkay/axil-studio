@@ -1,16 +1,16 @@
 # Devir notu (AI oturumları arası)
 
-Son güncelleme: 2026-12-17. Bu dosya, işi devralan asistanın kaldığı yerden devam etmesi için yazıldı.
+Son güncelleme: 2026-12-18. Bu dosya, işi devralan asistanın kaldığı yerden devam etmesi için yazıldı.
 Önce bu dosyayı, sonra `docs/ROADMAP_VHDL.md` (0.1 proje kuralları, bölüm 2–3, Faz 3, bölüm 7),
 `docs/RESET_STANDARD.md` ve `docs/VHDL_CODING_RULES.md` dosyalarını oku.
 
 ## Depo ve çalışma ağaçları
 
-- Ana çalışma ağacı: `C:\Users\aliutkay\axil-wt\integ`, dal `feature/vhdl-integration` (uygulama, sürüm 0.1.136).
+- Ana çalışma ağacı: `C:\Users\aliutkay\axil-wt\integ`, dal `feature/vhdl-integration` (uygulama, sürüm 0.1.137). `main` bu dala ileri sarıldı (2026-12-18).
 - Her yol haritası adımının kendi worktree'si ve dalı var: `C:\Users\aliutkay\axil-wt\step-<adım>`
   (`feature/vhdl-step-...`). Bitmiş adımlar `feature/vhdl-integration`'a birleştirilir.
 - Python: `C:\Users\aliutkay\AppData\Local\Programs\Python\Python314\python.exe`.
-- Testler: `python -m pytest -q` (integ'de tamamı ~75 sn; son çalıştırma 901 passed, 0 failed; bir soket testi ara sıra kararsız, tekrar çalıştır).
+- Testler: `python -m pytest -q` (integ'de tamamı ~75 sn; son çalıştırma 913 passed, 0 failed; bir soket testi ara sıra kararsız, tekrar çalıştır).
   WSL'de GHDL / SymbiYosys gerektiren testler `tabbypy3 -m pytest ...` ile çalışır.
 - Çeviri: `python scripts/i18n_check.py` 0 eksik vermeli; yeni ekran metinleri `axil_studio/i18n/tr.json`'a
   eklenir (json.dump, indent=1, ensure_ascii=False, LF).
@@ -53,6 +53,8 @@ Son güncelleme: 2026-12-17. Bu dosya, işi devralan asistanın kaldığı yerde
   `pc` itmesi; ARI1 +1 / −3 ileride incelenecek).
 - **0.1.135** (`41eedb7`): yalnız VHDL dışa aktarım (dal `feature/vhdl-export`). Dil seçimi yok; cmd_seq ve
   hexbus dışa aktarımda hâlâ Verilog (`axil_studio/core/sources.py` `CMD_SEQ_SOURCES`, `generators/hexbus_axil_top`).
+- **0.1.136**: klasör düzeni 1. kısım (`verif/`, `reports/`).
+- **0.1.137** (`38c89c1`): 3.5b hexbus reset dönüşümü birleştirildi (iki elle Libero düzeltmesi; ayrıntı CHANGELOG).
 
 ## Açık işler (öncelik sırasıyla)
 
@@ -61,20 +63,11 @@ Son güncelleme: 2026-12-17. Bu dosya, işi devralan asistanın kaldığı yerde
    getirilmeli ve testlerle doğrulanmalı.
 
 1. **3.4b cmd_seq reset dönüşümü: birleştirildi (0.1.134).** Libero sonucu `hdl/vhdl/cmd_seq/reports/libero.log`.
-2. **3.5b hexbus reset dönüşümü:** worktree `step-3.5b`, dal `feature/vhdl-step-3.5b-hexbus-reset`,
-   son commit `43211d1`. Sahibin birleştirme kararı bekleniyor.
-   - 1:1 dosyalar `hdl/vhdl/hexbus/ref/` altında (V3 altını). Yeni stil `hdl/vhdl/hexbus/*.vhd`;
-     V3 betiği `hexbus_reset_v3.py`. Windows hızlı testleri: 38 passed, 20 xfailed.
-   - Libero V8 (`hdl/vhdl/hexbus/libero.log`):
-     - hbauto, hbidle, rxuartlite tek başına: FF, ARI1 ve RAM eşit.
-     - `hexbus_axil_top`: RAM eşit, DFF 661→660, ARI1 219→254, LUT 676→718.
-   - ARI1 +35'in kaynağı: üst modülün içinde hbauto'da `period_cnt` için ayrı bir 32 bitlik çıkarıcı
-     (`ctrl_proc.period_cnt_10`). Ref'te Synplify tek çıkarıcıyı (`un5`) paylaşıyor. Reset dönüşümü
-     `period_val`'i ayrı bir süreç (`data_proc`) içine taşıdı; olası neden bu.
-   - hbidle LUT 7→36 (patlama korumasını aşıyor): `idl_word_r` asenkron reset ile IDLE_WORD'e kuruluyor.
-     `i_busy='0'` iken IDLE_WORD'e yeniden yükleme artık SLE'nin senkron girişlerine değil, LUT'lara gidiyor.
-   - İnceleme için Libero projeleri: `v8-libero-scratch\c35b_{ref,new}_<top>`; modül başına sayım betiği
-     `par-scratchrigrp.py`.
+2. **3.5b hexbus reset dönüşümü: birleştirildi (0.1.137).** Libero `hdl/vhdl/hexbus/libero.log`:
+   hbidle (sayaç kendi artırması) ve hbauto (`period_src` / `period_dec` ortak azaltıcı) elle düzeltildi.
+   `hexbus_axil_top`: RAM eşit, DFF 661→660, ARI1 219→222 (yalnız Synplify eşlemesi; ileride bakılabilir).
+   V3: üst 4/4 kanıtlı, hbidle BOUNDED(512), hbauto 3/3 BOUNDED(32), 5/5 mutasyon. hexbus dışa aktarımı
+   hâlâ Verilog: madde 0 ile birlikte VHDL'ye bağlanmalı.
 3. **IP editörü:** alt durum satırı pencerenin durum çubuğunda (Ready + doğrulama özeti) zaten var.
    Uygulamayı açıp ekranları prototiple bir kez de gözle karşılaştır.
 3b. **İleride incelenecek — cmd_seq ARI1 (CARRY) farkı:** 3.4b Libero'da ARI1 `cmd_seq` 1520→1521,
@@ -86,7 +79,7 @@ Son güncelleme: 2026-12-17. Bu dosya, işi devralan asistanın kaldığı yerde
    klasörleri düzenlendi (`feature/tidy-folders`): kökte yalnız dağıtılan `.vhd` (ve `core/` altında uygulama
    dosyaları), 1:1 altın `ref/` yerinde, kanıt betikleri `verif/`, kayıtlar `reports/` altında;
    `ips/uart/vhdl/skidbuffer.vhd` kopyası kaldırıldı (`hdl/vhdl/common/skidbuffer.vhd` tek kopya).
-   - Kalanlar (3.5b birleştirilince): `hdl/vhdl/hexbus` düzenlemesi ve Verilog tarafı
+   - Kalanlar (sıradaki iş): `hdl/vhdl/hexbus` düzenlemesi ve Verilog tarafı
      (`hdl/v2005` → `hdl/verilog`, `hdl/cmd_seq` → `hdl/verilog/cmd_seq`).
 5. **İleride (sahip onayladı, şimdi değil) — tam (sınırsız) V3 kanıtı:** V3 şu an çoğu blokta sınırlı.
    Yöntem: k-indüksiyon için elle yazılan değişmezler (sayaç sınırları, FSM durumları, işaretçi
