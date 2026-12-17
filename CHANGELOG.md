@@ -18,6 +18,26 @@ Geliştirme aşamaları: **early-alpha → alpha → beta → release**. AXIL St
 
 
 
+## early-alpha 0.1.120 — birleştirme: xbargen VHDL çıktısı (3.2)
+
+- 3.2 dalı (`feature/vhdl-step-3.2-xbargen-vhdl`) birleştirildi: interconnect sarmalayıcıları VHDL olarak
+  üretilebiliyor. Sahibin kararıyla dil seçeneği (`hdl="verilog"|"vhdl"`, `--hdl`) kaldırılacak; VHDL
+  tek çıktı olacak (sonraki adım).
+
+## (dal feature/vhdl-step-3.2-xbargen-vhdl, 0.1.112) — xbargen VHDL çıktısı (yol haritası 3.2)
+
+- `axil_studio/core/xbargen.py`: `gen_xbar_vhdl` ve `gen_xbar_pk_vhdl`; interconnect sarmalayıcısı ve
+  paketli `_pk` bloğu VHDL-93 olarak üretilir. Adres haritası generic: `SLAVE<j>_ADDR` / `SLAVE<j>_MASK`
+  (`std_logic_vector(31 downto 0)`) birleştirilip `axilxbar`'ın `SLAVE_ADDR` / `SLAVE_MASK` generic'lerine
+  verilir. Yalnızca kablolama.
+- Dil seçimi: `write_xbar(..., hdl="vhdl")`, `hdlspec.generate(..., hdl="vhdl")` ve
+  `axilgen --xbar ... --hdl vhdl`; varsayılan Verilog, mevcut projeler ve Verilog çıktısı değişmedi.
+  Arayüzde henüz seçenek yok (ekranlar önce sahibine gösterilecek).
+- Denklik (`scripts/xbargen_vhdl_eq.py`): örnek projelerin adres haritaları ve bir 2x2 harita için VHDL
+  sarmalayıcı + VHDL crossbar, Verilog sarmalayıcı + Verilog crossbar ile reset bırakıldıktan sonra her
+  clock'ta eşit (sınırlı, 12 clock): 9 / 9 (3'ü `_pk`), adres hatası enjeksiyonu yakalandı.
+  Test: `tests/test_xbargen_vhdl.py` (V4 kuralları, GHDL, Yosys sentezi, SBY).
+
 ## early-alpha 0.1.119 — VHDL adımları tek dalda: UART 1.3 / 1.4, GPIO 2.2 / 2.3 / 2.5, interconnect 3.1
 
 - `feature/vhdl-integration` (yeni dal): ayrı dallarda yapılan VHDL adımları 3.3'ün üstünde birleştirildi

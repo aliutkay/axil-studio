@@ -426,7 +426,290 @@ def gen_xbar_pk(spec: XbarSpec, opt_lowpower=1, opt_linger=4, lgmaxburst=5):
     return "\n".join(L)
 
 
-def gen_xbar_markdown(spec: XbarSpec):
+def gen_xbar_vhdl(spec: XbarSpec, opt_lowpower=1, opt_linger=4, lgmaxburst=5):
+    """<module>.vhd: VHDL-93 wrapper around work.axilxbar with separate AXI4-Lite ports."""
+    errs = spec.validate()
+    if errs:
+        raise ValueError("\n".join(errs))
+    nm, ns, mod = spec.nm, spec.ns, spec.module
+    lp_lit = "true" if opt_lowpower else "false"
+    L = _header_vhdl(spec, mod, [
+        f"AXI4-Lite crossbar, {nm} master port(s) x {ns} slave port(s): ZipCPU axilxbar,",
+        "configured only through its generics. This wrapper adds no logic; it gives",
+        "every port its own named AXI4-Lite signals:",
+        "  MASTER<i>_AXI_*  connect to master i (its M_AXI_*)",
+        "  SLAVE<j>_AXI_*   connect to slave j  (its S_AXI_*)",
+        "Slave j is selected when (address and SLAVE<j>_MASK) = SLAVE<j>_ADDR; any other",
+        "address is answered with DECERR by axilxbar."])
+    L += ["--",
+          "-- Requires hdl/vhdl/interconnect/axilxbar.vhd, addrdecode.vhd and",
+          "-- ips/uart/vhdl/skidbuffer.vhd (wb2axip VHDL-93, Apache 2.0).",
+          "-- Strict VHDL-93, no signal initial values.",
+          "--------------------------------------------------------------------------------",
+          "",
+          "library ieee;",
+          "use ieee.std_logic_1164.all;",
+          "",
+          f"entity {mod} is",
+          "    generic (",
+          "        C_AXI_ADDR_WIDTH : positive range 1 to 32   := 32;",
+          "        C_AXI_DATA_WIDTH : positive range 8 to 1024 := 32;"]
+    L += _slave_generics_vhdl(spec)
+    L += [f"        OPT_LOWPOWER     : boolean := {lp_lit};",
+          f"        OPT_LINGER       : natural range 0 to 1024 := {opt_linger};",
+          f"        LGMAXBURST       : positive range 2 to 16 := {lgmaxburst}",
+          "    );",
+          "    port (",
+          "        ACLK    : in  std_logic;",
+          "        ARESETN : in  std_logic;"]
+    ports = []
+    for i in range(nm):
+        ports.append(f"        -- Master port {i}")
+        for sig, d, wk in AXIL_SIGNALS:
+            pdir = "in " if d == "in" else "out"
+            ports.append(f"        MASTER{i}_AXI_{sig:<8} : {pdir} {_vhdl_type(wk)};")
+    for j in range(ns):
+        ports.append(f"        -- Slave port {j}")
+        for sig, d, wk in AXIL_SIGNALS:
+            pdir = "out" if d == "in" else "in "
+            ports.append(f"        SLAVE{j}_AXI_{sig:<8}  : {pdir} {_vhdl_type(wk)};")
+    for k in range(len(ports) - 1, -1, -1):
+        if ports[k].endswith(";"):
+            ports[k] = ports[k][:-1]
+            break
+    L += ports
+    L += ["    );",
+          f"end entity {mod};",
+          "",
+          f"architecture rtl of {mod} is",
+          "",
+          "    constant AW : positive := C_AXI_ADDR_WIDTH;",
+          "    constant DW : positive := C_AXI_DATA_WIDTH;",
+          "    constant SW : positive := C_AXI_DATA_WIDTH / 8;",
+          "",
+          "    function pack_slave_vec(v : std_logic_vector) return std_logic_vector is",
+          "        variable res : std_logic_vector(2047 downto 0) := (others => '0');",
+          "    begin",
+          "        res(v'length - 1 downto 0) := v;",
+          "        return res;",
+          "    end function;",
+          ""]
+    rev = list(reversed(range(ns)))
+    addr_cat = " & ".join(f"SLAVE{j}_ADDR(AW - 1 downto 0)" for j in rev)
+    mask_cat = " & ".join(f"SLAVE{j}_MASK(AW - 1 downto 0)" for j in rev)
+    L += [f"    constant C_SLAVE_ADDR : std_logic_vector(2047 downto 0) := pack_slave_vec({addr_cat});",
+          f"    constant C_SLAVE_MASK : std_logic_vector(2047 downto 0) := pack_slave_vec({mask_cat});",
+          "",
+          "    -- axilxbar flattened ports: port k in slice ((k+1)*width-1 downto k*width)"]
+    for sig, _, wk in AXIL_SIGNALS:
+        L.append(f"    signal s_{sig.lower():<8} : std_logic_vector({nm}*{_wn(wk)}-1 downto 0);")
+    for sig, _, wk in AXIL_SIGNALS:
+        L.append(f"    signal m_{sig.lower():<8} : std_logic_vector({ns}*{_wn(wk)}-1 downto 0);")
+    L += ["", "begin", ""]
+
+    for i in range(nm):
+        L.append(f"    -- MASTER{i}")
+        for sig, d, wk in AXIL_SIGNALS:
+            slc = _vhdl_slice(i, wk)
+            if d == "in":
+                L.append(f"    s_{sig.lower()}{slc} <= MASTER{i}_AXI_{sig};")
+            else:
+                L.append(f"    MASTER{i}_AXI_{sig} <= s_{sig.lower()}{slc};")
+        L.append("")
+    for j in range(ns):
+        L.append(f"    -- SLAVE{j}")
+        for sig, d, wk in AXIL_SIGNALS:
+            slc = _vhdl_slice(j, wk)
+            if d == "in":
+                L.append(f"    SLAVE{j}_AXI_{sig} <= m_{sig.lower()}{slc};")
+            else:
+                L.append(f"    m_{sig.lower()}{slc} <= SLAVE{j}_AXI_{sig};")
+        L.append("")
+
+    L += ["    u_axilxbar : entity work.axilxbar",
+          "        generic map (",
+          "            C_AXI_DATA_WIDTH => C_AXI_DATA_WIDTH,",
+          "            C_AXI_ADDR_WIDTH => C_AXI_ADDR_WIDTH,",
+          f"            NM               => {nm},",
+          f"            NS               => {ns},",
+          "            SLAVE_ADDR       => C_SLAVE_ADDR,",
+          "            SLAVE_MASK       => C_SLAVE_MASK,",
+          "            OPT_LOWPOWER     => OPT_LOWPOWER,",
+          "            OPT_LINGER       => OPT_LINGER,",
+          "            LGMAXBURST       => LGMAXBURST",
+          "        )",
+          "        port map (",
+          "            S_AXI_ACLK    => ACLK,",
+          "            S_AXI_ARESETN => ARESETN,"]
+    conns = [f"            S_AXI_{sig:<8} => s_{sig.lower()}," for sig, _, _ in AXIL_SIGNALS]
+    conns += [f"            M_AXI_{sig:<8} => m_{sig.lower()}," for sig, _, _ in AXIL_SIGNALS]
+    conns[-1] = conns[-1].rstrip(",")
+    L += conns
+    L += ["        );", "", "end architecture rtl;", ""]
+    return "\n".join(L)
+
+
+def gen_xbar_pk_vhdl(spec: XbarSpec, opt_lowpower=1, opt_linger=4, lgmaxburst=5):
+    """<module>_pk.vhd: VHDL-93 packed REQ/RSP wrapper around <module>, passing generics through."""
+    errs = spec.validate()
+    if errs:
+        raise ValueError("\n".join(errs))
+    nm, ns, mod = spec.nm, spec.ns, spec.module
+    name = f"{mod}_pk"
+    lp_lit = "true" if opt_lowpower else "false"
+    L = _header_vhdl(spec, name, [
+        f"HDL Designer block around {mod} (AXI4-Lite crossbar on ZipCPU axilxbar). Every",
+        "port is one packed request/response pair; the block only packs and unpacks",
+        "signals:",
+        "  MASTER<i>_AXI_REQ/RSP  connect to a master's MASTER_AXI_REQ/RSP",
+        "  SLAVE<j>_AXI_REQ/RSP   connect to a slave's  SLAVE_AXI_REQ/RSP",
+        "Packed bus: 32-bit address and data."] + [x[3:] for x in PK.layout_lines(prefix="--   ")])
+    L += ["--",
+          f"-- Requires {mod}.vhd, hdl/vhdl/interconnect/axilxbar.vhd, addrdecode.vhd and",
+          "-- ips/uart/vhdl/skidbuffer.vhd. Strict VHDL-93, no signal initial values.",
+          "--",
+          "-- Address generics (SLAVE<j>_ADDR / SLAVE<j>_MASK) are passed through to the",
+          f"-- {mod} instance as 32-bit std_logic_vector generics.",
+          "--------------------------------------------------------------------------------",
+          "",
+          "library ieee;",
+          "use ieee.std_logic_1164.all;",
+          "",
+          f"entity {name} is",
+          "    generic ("]
+    L += _slave_generics_vhdl(spec)
+    L += [f"        OPT_LOWPOWER     : boolean := {lp_lit};",
+          f"        OPT_LINGER       : natural range 0 to 1024 := {opt_linger};",
+          f"        LGMAXBURST       : positive range 2 to 16 := {lgmaxburst}",
+          "    );",
+          "    port (",
+          "        ACLK    : in  std_logic;",
+          "        ARESETN : in  std_logic;"]
+    ports = []
+    for i in range(nm):
+        ports.append(f"        -- Master port {i}")
+        ports.append(f"        MASTER{i}_AXI_REQ : in  std_logic_vector({PK.REQ_W - 1} downto 0);")
+        ports.append(f"        MASTER{i}_AXI_RSP : out std_logic_vector({PK.RSP_W - 1} downto 0);")
+    for j in range(ns):
+        ports.append(f"        -- Slave port {j}")
+        ports.append(f"        SLAVE{j}_AXI_REQ  : out std_logic_vector({PK.REQ_W - 1} downto 0);")
+        ports.append(f"        SLAVE{j}_AXI_RSP  : in  std_logic_vector({PK.RSP_W - 1} downto 0);")
+    for k in range(len(ports) - 1, -1, -1):
+        if ports[k].endswith(";"):
+            ports[k] = ports[k][:-1]
+            break
+    L += ports + ["    );", f"end entity {name};", "", f"architecture rtl of {name} is", ""]
+
+    width = dict(PK.REQ_FIELDS + PK.RSP_FIELDS)
+    req_slices = _pk_slices(PK.REQ_FIELDS, PK.REQ_W)
+    rsp_slices = _pk_slices(PK.RSP_FIELDS, PK.RSP_W)
+    pnames = [f"MASTER{i}" for i in range(nm)] + [f"SLAVE{j}" for j in range(ns)]
+    for p in pnames:
+        for sig, _, _ in AXIL_SIGNALS:
+            L.append(f"    signal {p.lower()}_axi_{sig.lower():<8} : {_vhdl_type(width[sig])};")
+    L += ["", "begin", ""]
+    for p in pnames:
+        L.append(f"    -- {p}: packed <-> signals")
+        pre = f"{p.lower()}_axi_"
+        if p.startswith("MASTER"):
+            for sig, _, slc in req_slices:
+                L.append(f"    {pre}{sig.lower()} <= {p}_AXI_REQ{slc};")
+            rsp_expr = " & ".join(f"{pre}{sig.lower()}" for sig, _ in PK.RSP_FIELDS)
+            L.append(f"    {p}_AXI_RSP <= {rsp_expr};")
+        else:
+            req_expr = " & ".join(f"{pre}{sig.lower()}" for sig, _ in PK.REQ_FIELDS)
+            L.append(f"    {p}_AXI_REQ <= {req_expr};")
+            for sig, _, slc in rsp_slices:
+                L.append(f"    {pre}{sig.lower()} <= {p}_AXI_RSP{slc};")
+        L.append("")
+
+    L += [f"    u_xbar : entity work.{mod}",
+          "        generic map (",
+          "            C_AXI_ADDR_WIDTH => 32,",
+          "            C_AXI_DATA_WIDTH => 32,"]
+    for j in range(ns):
+        L.append(f"            SLAVE{j}_ADDR      => SLAVE{j}_ADDR,")
+        L.append(f"            SLAVE{j}_MASK      => SLAVE{j}_MASK,")
+    L += ["            OPT_LOWPOWER     => OPT_LOWPOWER,",
+          "            OPT_LINGER       => OPT_LINGER,",
+          "            LGMAXBURST       => LGMAXBURST",
+          "        )",
+          "        port map (",
+          "            ACLK    => ACLK,",
+          "            ARESETN => ARESETN,"]
+    conns = [f"            {p}_AXI_{sig:<8} => {p.lower()}_axi_{sig.lower()},"
+             for p in pnames for sig, _, _ in AXIL_SIGNALS]
+    conns[-1] = conns[-1].rstrip(",")
+    L += conns + ["        );", "", "end architecture rtl;", ""]
+    return "\n".join(L)
+
+
+# ============================================================================ HDL helpers
+HDL_LANGS = ("verilog", "vhdl")
+
+
+def _check_hdl(hdl):
+    if hdl not in HDL_LANGS:
+        raise ValueError(f"Unsupported HDL language: {hdl}")
+    return hdl
+
+
+def _vhdl_h32(v):
+    return f'x"{v & 0xFFFFFFFF:08X}"'
+
+
+def _vhdl_type(wk):
+    if wk == 1:
+        return "std_logic"
+    if isinstance(wk, int):
+        return f"std_logic_vector({wk - 1} downto 0)"
+    return f"std_logic_vector({WIDTH_EXPR[wk]}-1 downto 0)"
+
+
+def _vhdl_slice(idx, wk):
+    w = _wn(wk)
+    if w == "1":
+        return f"({idx})"
+    if w.isdigit():
+        wn = int(w)
+        return f"({(idx + 1) * wn - 1} downto {idx * wn})"
+    if idx == 0:
+        return f"({w}-1 downto 0)"
+    return f"({idx + 1}*{w}-1 downto {idx}*{w})"
+
+
+def _header_vhdl(spec, title, lines):
+    L = ["--------------------------------------------------------------------------------",
+         f"-- Entity: {title}", "--"] + [f"-- {x}" if x else "--" for x in lines]
+    L += ["--", f"-- {spec.nm} master port(s), {spec.ns} slave port(s). Address map",
+          "-- (SLAVE<j>_ADDR / SLAVE<j>_MASK defaults):",
+          "--   Port     Base        Mask        Window"]
+    for j, s in enumerate(spec.slaves):
+        L.append(f"--   {'SLAVE' + str(j):<9}{hex32(s.base)}  {hex32(s.mask)}  {s.window:#9x}")
+    return L
+
+
+def _slave_generics_vhdl(spec):
+    out = []
+    for j, s in enumerate(spec.slaves):
+        out.append(f"        SLAVE{j}_ADDR       : std_logic_vector(31 downto 0) := {_vhdl_h32(s.base)};")
+        out.append(f"        SLAVE{j}_MASK       : std_logic_vector(31 downto 0) := {_vhdl_h32(s.mask)};")
+    return out
+
+
+def _pk_slices(fields, total):
+    """[(name, width, vhdl_slice)] MSB-first for unpacking REQ/RSP vectors."""
+    pos, out = total, []
+    for n, w in fields:
+        msb, lsb = pos - 1, pos - w
+        out.append((n, w, f"({msb} downto {lsb})" if w > 1 else f"({msb})"))
+        pos -= w
+    return out
+
+
+def gen_xbar_markdown(spec: XbarSpec, hdl="verilog"):
+    _check_hdl(hdl)
+    ext = "vhd" if hdl == "vhdl" else "v"
     L = [f"# {spec.module}", "",
          f"AXI4-Lite crossbar (ZipCPU axilxbar), {spec.nm} master port(s) x {spec.ns} slave port(s).", "",
          "| Port | Name | Base | Mask | Window | Used |", "|---|---|---|---|---|---|"]
@@ -435,29 +718,36 @@ def gen_xbar_markdown(spec: XbarSpec):
     for j, s in enumerate(spec.slaves):
         L.append(f"| SLAVE{j} | {s.name} | {hex32(s.base)} | {hex32(s.mask)} | {s.window:#x} | "
                  f"{f'0x{s.span:X}' if s.span else ''} |")
-    L += ["", f"`{spec.module}.v`: master i connects to `MASTER<i>_AXI_*`, slave j to `SLAVE<j>_AXI_*`."]
+    L += ["", f"`{spec.module}.{ext}`: master i connects to `MASTER<i>_AXI_*`, slave j to `SLAVE<j>_AXI_*`."]
     if spec.packed:
-        L.append(f"`{spec.module}_pk.v` (HDL Designer): `MASTER<i>_AXI_REQ/RSP`, `SLAVE<j>_AXI_REQ/RSP`; no "
-                 "parameters, the address map is fixed in it (generate again after a change).")
-    L += [f"Move a slave by changing `SLAVE<j>_ADDR` / `SLAVE<j>_MASK` of `{spec.module}.v`; unmapped addresses return DECERR.",
+        if hdl == "vhdl":
+            L.append(f"`{spec.module}_pk.vhd` (HDL Designer): `MASTER<i>_AXI_REQ/RSP`, `SLAVE<j>_AXI_REQ/RSP`; "
+                     "address generics (`SLAVE<j>_ADDR` / `SLAVE<j>_MASK`) are passed through.")
+        else:
+            L.append(f"`{spec.module}_pk.v` (HDL Designer): `MASTER<i>_AXI_REQ/RSP`, `SLAVE<j>_AXI_REQ/RSP`; no "
+                     "parameters, the address map is fixed in it (generate again after a change).")
+    L += [f"Move a slave by changing `SLAVE<j>_ADDR` / `SLAVE<j>_MASK` of `{spec.module}.{ext}`; unmapped addresses return DECERR.",
           "Keep the project's address map (System Builder) in sync.", ""]
     return "\n".join(L)
 
 
-def output_names(spec: XbarSpec):
+def output_names(spec: XbarSpec, hdl="verilog"):
     """Names of the files write_xbar() writes, in order."""
+    _check_hdl(hdl)
+    ext = "vhd" if hdl == "vhdl" else "v"
     m = spec.module
-    return [f"{m}.v"] + ([f"{m}_pk.v"] if spec.packed else []) + [f"{m}.md", f"{m}.hdlspec.json"]
+    return [f"{m}.{ext}"] + ([f"{m}_pk.{ext}"] if spec.packed else []) + [f"{m}.md", f"{m}.hdlspec.json"]
 
 
-def write_xbar(spec: XbarSpec, outdir):
-    """<module>.v and <module>_pk.v (packed style), made from the HDL spec alone (hdlspec.py:
-    port counts, slave addresses and masks); <module>.md (with the port names) and
+def write_xbar(spec: XbarSpec, outdir, hdl="verilog"):
+    """<module>.v/.vhd and <module>_pk.v/.vhd (packed style), made from the HDL spec alone
+    (hdlspec.py: port counts, slave addresses and masks); <module>.md (with the port names) and
     <module>.hdlspec.json, the HDL spec itself."""
+    _check_hdl(hdl)
     from . import hdlspec as H
     d = H.xbar_hdlspec(spec)
-    files = dict(H.verilog(d))
-    files[f"{spec.module}.md"] = gen_xbar_markdown(spec)
+    files = dict(H.vhdl(d) if hdl == "vhdl" else H.verilog(d))
+    files[f"{spec.module}.md"] = gen_xbar_markdown(spec, hdl=hdl)
     os.makedirs(outdir, exist_ok=True)
     paths = []
     for name, text in files.items():
