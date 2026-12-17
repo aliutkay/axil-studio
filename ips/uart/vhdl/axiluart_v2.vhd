@@ -6,7 +6,7 @@
 --               Not translated: the FORMAL section and the USE_LITE_UART variant
 --               (rxuartlite / txuartlite) of the Verilog original.
 -- Reset       : docs/RESET_STANDARD.md (roadmap step 1.2), checked equal to ref/
---               after reset (bounded V3, vhdl/reset_v3.py). S_AXI_ARESETN comes
+--               after reset (bounded V3, vhdl/verif/reset_v3.py). S_AXI_ARESETN comes
 --               from a reset bridge (RST-01) and is the asynchronous reset of
 --               every control register here and the rst_n of every sub-module
 --               (RST-09); RTS, a pin, resets to its idle level (RST-19). The RX and

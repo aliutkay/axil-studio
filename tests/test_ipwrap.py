@@ -14,6 +14,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 GPIO_DIR = os.path.join(ROOT, "ips", "axilgpio", "core")
 sys.path.insert(0, GPIO_DIR)
+sys.path.insert(0, os.path.join(GPIO_DIR, "verif"))
 
 from axil_studio.core import axilgen as G       # noqa: E402
 from axil_studio.core import ipwrap as W        # noqa: E402
@@ -204,7 +205,7 @@ TOP_MUTATIONS = [("changed_from_raw_pin", "i_changed_tgl => core_o_pins", "i_cha
 @pytest.mark.parametrize("mid,old,new", TOP_MUTATIONS, ids=[m[0] for m in TOP_MUTATIONS])
 def test_gpio_wrapper_mutation_caught(mid, old, new):
     import top_eq as E
-    inst = W.build(E.definition(), {"NOUT": 30, "NIN": 5, "DEFAULT_OUTPUT": 0x1234}, "gpio_ip", E.HERE)
+    inst = W.build(E.definition(), {"NOUT": 30, "NIN": 5, "DEFAULT_OUTPUT": 0x1234}, "gpio_ip", E.CORE)
     assert inst.top_vhdl.count(old) == 1
     r = E.check(30, 5, 0x1234, 1, 0, top_text=inst.top_vhdl.replace(old, new))
     assert r["status"] == "FAIL", f"{mid}: {r['status']}"

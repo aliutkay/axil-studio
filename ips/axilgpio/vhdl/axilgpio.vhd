@@ -6,7 +6,7 @@
 --               ref/axilgpio.vhd.
 --               The formal section of the Verilog original is not translated.
 -- Reset       : docs/RESET_STANDARD.md (roadmap step 2.2), checked equal to
---               ref/ after reset (ips/axilgpio/vhdl/gpio_reset_v3.py).
+--               ref/ after reset (ips/axilgpio/vhdl/verif/gpio_reset_v3.py).
 --               S_AXI_ARESETN comes from a reset bridge (RST-01) and is the
 --               asynchronous active-low reset of all control-path and
 --               pin-driving registers, and the rst_n of skidbuffer instances

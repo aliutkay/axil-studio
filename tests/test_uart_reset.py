@@ -1,7 +1,7 @@
 """uart IP, reset refactor (roadmap step 1.2, docs/RESET_STANDARD.md): ips/uart/vhdl against ref/.
 
 1. V3: every module, every parameter set, is equal to its 1:1 translation (ref/) after reset and
-   around every later reset (ips/uart/vhdl/reset_v3.py). Full proof where it closes, a bounded proof
+   around every later reset (ips/uart/vhdl/verif/reset_v3.py). Full proof where it closes, a bounded proof
    from reset where it does not (marked BOUNDED there, roadmap principle 6).
 2. A forgotten reset is caught: skidbuffer with r_valid's asynchronous reset removed fails V3.
 3. Resources: no blow-up from the reset change, on PolarFire (the primary count, Yosys
@@ -18,7 +18,8 @@ import pytest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 VHDL = os.path.join(ROOT, "ips", "uart", "vhdl")
-sys.path.insert(0, VHDL)
+COMMON = os.path.join(ROOT, "hdl", "vhdl", "common")
+sys.path.insert(0, os.path.join(VHDL, "verif"))
 import reset_v3  # noqa: E402
 from reset_v3 import equiv, hdlproof  # noqa: E402
 from tests.test_uart_vhdl import needs_plugin  # noqa: E402
@@ -52,7 +53,7 @@ def test_reset_refactor_is_equal_after_reset(top, i):
 
 @needs_plugin
 def test_forgotten_reset_is_caught():
-    src = open(os.path.join(VHDL, "skidbuffer.vhd"), encoding="utf-8").read().replace("\r\n", "\n")
+    src = open(os.path.join(COMMON, "skidbuffer.vhd"), encoding="utf-8").read().replace("\r\n", "\n")
     old = ("        buf_valid : process (i_clk, rst_n)\n        begin\n            if rst_n = '0' then\n"
            "                r_valid <= '0';\n            elsif rising_edge(i_clk) then")
     new = "        buf_valid : process (i_clk)\n        begin\n            if rising_edge(i_clk) then"

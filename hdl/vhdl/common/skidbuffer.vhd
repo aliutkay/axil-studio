@@ -2,11 +2,13 @@
 -- Entity      : skidbuffer
 -- Standard    : VHDL-93
 -- Translated  : from hdl/v2005/common/skidbuffer.v. The 1:1 translation (proven
---               equal to the Verilog, tests/test_uart_vhdl.py) is ref/skidbuffer.vhd.
+--               equal to the Verilog, tests/test_uart_vhdl.py) is
+--               ips/uart/vhdl/ref/skidbuffer.vhd.
 --               The formal section and the OPT_INITIAL generic of the Verilog
 --               original are not translated.
--- Reset       : docs/RESET_STANDARD.md (roadmap step 1.2), proven equal to ref/
---               after reset (V3, vhdl/reset_v3.py). rst_n (added port)
+-- Reset       : docs/RESET_STANDARD.md (roadmap step 1.2), proven equal to
+--               ips/uart/vhdl/ref/skidbuffer.vhd after reset (V3,
+--               ips/uart/vhdl/verif/reset_v3.py). rst_n (added port)
 --               replaces the synchronous i_reset of the original, which every user
 --               drove from its bus reset: it resets r_valid and ro_valid
 --               asynchronously (RST-09). r_data is only read while r_valid is set

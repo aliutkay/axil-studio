@@ -5,7 +5,7 @@
 --               equal to the Verilog, tests/test_uart_vhdl.py) is
 --               ref/uart_phy_adapter.vhd.
 -- Reset       : docs/RESET_STANDARD.md (roadmap step 1.2), checked equal to ref/
---               after reset (bounded V3, vhdl/reset_v3.py). rst_n replaces the
+--               after reset (bounded V3, vhdl/verif/reset_v3.py). rst_n replaces the
 --               synchronous i_reset of the original (which axiluart_phy drove
 --               from the bus reset): it resets the configuration and the
 --               driver-enable sequencer asynchronously to their i_reset values

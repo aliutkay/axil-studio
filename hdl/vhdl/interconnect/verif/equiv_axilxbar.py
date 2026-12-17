@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
 """Prove that the 1:1 VHDL-93 translation of axilxbar behaves exactly like the Verilog original.
 
-    python3 hdl/vhdl/interconnect/equiv_axilxbar.py
-    python3 hdl/vhdl/interconnect/equiv_axilxbar.py --sweep hdl/vhdl/interconnect/sweep_axilxbar.log [--resume] [--jobs N]
+    python3 hdl/vhdl/interconnect/verif/equiv_axilxbar.py
+    python3 hdl/vhdl/interconnect/verif/equiv_axilxbar.py --sweep hdl/vhdl/interconnect/reports/sweep_axilxbar.log [--resume] [--jobs N]
 
 Thin wrapper over `scripts/hdlproof.py` (V1 equivalence + V2 sweep). V1 / V2 prove the 1:1
-translations in `ref/` (with `ips/uart/vhdl/ref/skidbuffer.vhd`, synchronous reset, initial
-values as in the Verilog); the reset-refactored files next to this script are proven equal to
-`ref/` after reset by V3 (`tests/test_interconnect_reset.py`).
+translations in `../ref/` (with `ips/uart/vhdl/ref/skidbuffer.vhd`, synchronous reset, initial
+values as in the Verilog); the reset-refactored files in `hdl/vhdl/interconnect/` are proven equal
+to `../ref/` after reset by V3 (`tests/test_interconnect_reset.py`).
 Needs Yosys with the GHDL plugin (`yosys -m ghdl`). Exit code 0 = every proof passed.
 """
 import argparse
@@ -21,7 +21,8 @@ import sys
 import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-ROOT = os.path.dirname(os.path.dirname(os.path.dirname(HERE)))
+BLOCK = os.path.dirname(HERE)
+ROOT = os.path.dirname(os.path.dirname(os.path.dirname(BLOCK)))
 SCRIPTS = os.path.join(ROOT, "scripts")
 if SCRIPTS not in sys.path:
     sys.path.insert(0, SCRIPTS)
@@ -38,16 +39,16 @@ def skidbuffer_vhdl():
     """Return the 1:1 VHDL skidbuffer path.
 
     Step 1.2 moves the 1:1 VHDL skidbuffer to ips/uart/vhdl/ref/skidbuffer.vhd
-    and makes ips/uart/vhdl/skidbuffer.vhd the reset-refactored version, so
+    and makes hdl/vhdl/common/skidbuffer.vhd the reset-refactored version, so
     prefer ref/ when present.
     """
     ref = os.path.join(ROOT, "ips", "uart", "vhdl", "ref", "skidbuffer.vhd")
     if os.path.exists(ref):
         return ref
-    return os.path.join(ROOT, "ips", "uart", "vhdl", "skidbuffer.vhd")
+    return os.path.join(ROOT, "hdl", "vhdl", "common", "skidbuffer.vhd")
 
 
-REF = os.path.join(HERE, "ref")
+REF = os.path.join(BLOCK, "ref")
 VERILOG = [
     os.path.join(ROOT, "hdl", "v2005", "common", "skidbuffer.v"),
     os.path.join(ROOT, "hdl", "v2005", "interconnect", "addrdecode.v"),

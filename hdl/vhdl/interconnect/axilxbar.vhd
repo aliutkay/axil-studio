@@ -6,7 +6,7 @@
 --               ref/axilxbar.vhd.
 --               The formal section of the Verilog original is not translated.
 -- Reset       : docs/RESET_STANDARD.md (roadmap step 3.1), checked equal to
---               ref/ after reset (hdl/vhdl/interconnect/reset_v3.py).
+--               ref/ after reset (hdl/vhdl/interconnect/verif/xbar_reset_v3.py).
 --               S_AXI_ARESETN comes from a reset bridge (RST-01) and is the
 --               asynchronous active-low reset of all control-path registers
 --               (grants, linger counters, index pointers, valid/ready flags,

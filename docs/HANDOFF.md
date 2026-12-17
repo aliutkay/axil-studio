@@ -6,7 +6,7 @@ Son güncelleme: 2026-12-17. Bu dosya, işi devralan asistanın kaldığı yerde
 
 ## Depo ve çalışma ağaçları
 
-- Ana çalışma ağacı: `C:\Users\aliutkay\axil-wt\integ`, dal `feature/vhdl-integration` (uygulama, sürüm 0.1.135).
+- Ana çalışma ağacı: `C:\Users\aliutkay\axil-wt\integ`, dal `feature/vhdl-integration` (uygulama, sürüm 0.1.136).
 - Her yol haritası adımının kendi worktree'si ve dalı var: `C:\Users\aliutkay\axil-wt\step-<adım>`
   (`feature/vhdl-step-...`). Bitmiş adımlar `feature/vhdl-integration`'a birleştirilir.
 - Python: `C:\Users\aliutkay\AppData\Local\Programs\Python\Python314\python.exe`.
@@ -56,20 +56,11 @@ Son güncelleme: 2026-12-17. Bu dosya, işi devralan asistanın kaldığı yerde
 
 ## Açık işler (öncelik sırasıyla)
 
-0. **Klasör düzeni, 1. kısım (sürüyor):** worktree `C:\Users\aliutkay\axil-wt\tidy-folders`, dal
-   `feature/tidy-folders`.
-   - VHDL blok klasörlerinde kanıt betikleri `verif/`, kayıtlar `reports/` altına taşınıyor.
-   - Çift `ips/uart/vhdl/skidbuffer.vhd` kaldırılıyor.
-   - hexbus, `hdl/v2005` ve `hdl/cmd_seq` bu kısma dahil değil.
-   - Alt ajan brifi `par-scratch\brief_tidy.txt`, log `par-scratch\agy_tidy.log`.
-   - Bitince testleri kendin çalıştır, CHANGELOG'u yaz, commit'le, pushla ve integ'e birleştir.
-   - Libero kıyas betikleri: 3.4b için `par-scratch\libero34b_*.log`, 3.5b için `par-scratch\libero35b.sh`.
-     Libero'yu yalnız ana oturum çalıştırır, aynı anda tek iş.
-0b. **cmd_seq dışa aktarımını VHDL'ye çevir:** 3.4b birleşti ama `CMD_SEQ_SOURCES` hâlâ Verilog.
+0. **cmd_seq dışa aktarımını VHDL'ye çevir:** 3.4b birleşti ama `CMD_SEQ_SOURCES` hâlâ Verilog.
    cmd_seq sarmalayıcıları (`cmd_seq_pk`, Debug Bridge üreteci) VHDL entity'leriyle uyumlu hale
    getirilmeli ve testlerle doğrulanmalı.
 
-1. **3.4b cmd_seq reset dönüşümü: birleştirildi (0.1.134).** Libero sonucu `hdl/vhdl/cmd_seq/libero.log`.
+1. **3.4b cmd_seq reset dönüşümü: birleştirildi (0.1.134).** Libero sonucu `hdl/vhdl/cmd_seq/reports/libero.log`.
 2. **3.5b hexbus reset dönüşümü:** worktree `step-3.5b`, dal `feature/vhdl-step-3.5b-hexbus-reset`,
    son commit `43211d1`. Sahibin birleştirme kararı bekleniyor.
    - 1:1 dosyalar `hdl/vhdl/hexbus/ref/` altında (V3 altını). Yeni stil `hdl/vhdl/hexbus/*.vhd`;
@@ -91,21 +82,18 @@ Son güncelleme: 2026-12-17. Bu dosya, işi devralan asistanın kaldığı yerde
    `.vm` netlistlerinde ARI1 zincirlerini ref / yeni karşılaştır (`par-scratch\ffdiff.py` benzeri; projeler
    `v8-libero-scratch\c34b_ref`, `c34b_new`). Gerçek bir tasarım farkıysa kurallara göre elle düzelt;
    Synplify eşleme farkıysa belgele.
-4. **Klasör düzeni, 2. kısım:** 3.5b kararından sonra yapılacak
-   (önce yapılırsa o dallarla çakışır). Plan:
-   - Her VHDL blok klasöründe (`ips/uart/vhdl`, `ips/axilgpio/vhdl`, `hdl/vhdl/{interconnect,cmd_seq,hexbus}`)
-     kökte yalnız dağıtılan `.vhd` kalsın. `ref/` (1:1 altın) yerinde kalır. Kanıt betikleri (`equiv*.py`,
-     `*_reset_v3.py`, `pk_equiv.py`, `v5_*.py`) `verif/` altına, kayıtlar (`sweep*.log`, `libero*.log`,
-     `v3_run.log`) `reports/` altına taşınır.
-   - `ips/uart/vhdl/skidbuffer.vhd`, `hdl/vhdl/common/skidbuffer.vhd` ile birebir aynı; tek kopya
-     (`hdl/vhdl/common`) kalır.
-   - Verilog tarafı: `hdl/v2005` → `hdl/verilog`, `hdl/cmd_seq` → `hdl/verilog/cmd_seq`.
-   - Bütün yol başvuruları (testler, `axil-ip.json` / `*.axlib.json`, üreteçler, `xbargen` başlık yorumları)
-     güncellenir. Tam test paketi ve WSL GHDL kanıt testleri geçmeli.
+4. **Klasör düzeni (sahip istedi), 1. kısım birleştirildi (0.1.136):** `ips/uart/vhdl`, `ips/axilgpio/{vhdl,core}`, `hdl/vhdl/{interconnect,cmd_seq}`
+   klasörleri düzenlendi (`feature/tidy-folders`): kökte yalnız dağıtılan `.vhd` (ve `core/` altında uygulama
+   dosyaları), 1:1 altın `ref/` yerinde, kanıt betikleri `verif/`, kayıtlar `reports/` altında;
+   `ips/uart/vhdl/skidbuffer.vhd` kopyası kaldırıldı (`hdl/vhdl/common/skidbuffer.vhd` tek kopya).
+   - Kalanlar (3.5b birleştirilince): `hdl/vhdl/hexbus` düzenlemesi ve Verilog tarafı
+     (`hdl/v2005` → `hdl/verilog`, `hdl/cmd_seq` → `hdl/verilog/cmd_seq`).
 5. **Bekleyen yol haritası:** sıradaki adımlar için `docs/ROADMAP_VHDL.md` Faz 3 tablosuna bak.
 
 ## Yardımcılar
 
+- Libero kıyas betikleri: 3.4b `par-scratch\libero34b_*.log`, 3.5b `par-scratch\libero35b.sh`. Libero'yu yalnız
+  ana oturum çalıştırır, aynı anda tek iş; tek blok sentezinde "I/O modules exceeds" yerleşim hatası beklenir, sayılar geçerli.
 - `C:\Users\aliutkay\axil-wt\par-scratch\`: alt ajan brifleri (`brief_*.txt`), loglar, `agy_wt.sh` /
   `agy_chain.sh`. `agy -p` (Antigravity CLI) uygulamalı işler için alt ajan olarak kullanılabilir;
   commit / push her zaman ana oturumda yapılır.

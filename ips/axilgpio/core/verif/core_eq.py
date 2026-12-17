@@ -7,7 +7,7 @@ the outputs are compared on every clock where reset is released now and was one 
 core's state is its last two inputs and the last irq, so k-induction proves it.
 
 SymbiYosys with the GHDL plugin (oss-cad-suite). Run in WSL:
-    tabbypy3 ips/axilgpio/core/core_eq.py [NIN ...]
+    tabbypy3 ips/axilgpio/core/verif/core_eq.py [NIN ...]
 """
 
 import os
@@ -18,8 +18,9 @@ import sys
 import tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-CORE_V = os.path.join(HERE, "axilgpio_core.v")
-CORE_VHD = os.path.join(HERE, "axilgpio_core.vhd")
+CORE = os.path.dirname(HERE)
+CORE_V = os.path.join(CORE, "axilgpio_core.v")
+CORE_VHD = os.path.join(CORE, "axilgpio_core.vhd")
 NINS = (1, 5, 32)
 
 MITER = """`default_nettype none

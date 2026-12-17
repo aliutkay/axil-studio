@@ -80,7 +80,7 @@ def _repo(*parts):
 BLOCKS = {
     "uart": {
         "top": "axiluart_phy",
-        "log": _repo("ips", "uart", "vhdl", "libero.log"),
+        "log": _repo("ips", "uart", "vhdl", "reports", "libero.log"),
         "verilog": [
             _repo("hdl", "v2005", "common", "skidbuffer.v"),
             _repo("hdl", "v2005", "wbuart32", "ufifo.v"),
@@ -91,7 +91,7 @@ BLOCKS = {
             _repo("ips", "uart", "hdl", "axiluart_phy.v"),
         ],
         "vhdl": [
-            _repo("ips", "uart", "vhdl", "skidbuffer.vhd"),
+            _repo("hdl", "vhdl", "common", "skidbuffer.vhd"),
             _repo("ips", "uart", "vhdl", "ufifo.vhd"),
             _repo("ips", "uart", "vhdl", "rxuart.vhd"),
             _repo("ips", "uart", "vhdl", "txuart_v2.vhd"),
@@ -136,7 +136,7 @@ BLOCKS = {
     },
     "gpio": {
         "top": "axilgpio",
-        "log": _repo("ips", "axilgpio", "vhdl", "libero.log"),
+        "log": _repo("ips", "axilgpio", "vhdl", "reports", "libero.log"),
         "note": (
             "NOUT=32, NIN=32 probed separately: Verilog axilgpio.v:467 fails Synplify "
             "(@E: CS101 Index 32 is out of range for variable wstrb_mask on wstrb_mask[31:NIN]); "
@@ -147,7 +147,7 @@ BLOCKS = {
             _repo("ips", "axilgpio", "hdl", "axilgpio.v"),
         ],
         "vhdl": [
-            _repo("ips", "uart", "vhdl", "skidbuffer.vhd"),
+            _repo("hdl", "vhdl", "common", "skidbuffer.vhd"),
             _repo("ips", "axilgpio", "vhdl", "axilgpio.vhd"),
         ],
         "sets": [
@@ -184,7 +184,7 @@ BLOCKS = {
     },
     "addrdecode": {
         "top": "addrdecode",
-        "log": _repo("hdl", "vhdl", "interconnect", "libero_addrdecode.log"),
+        "log": _repo("hdl", "vhdl", "interconnect", "reports", "libero_addrdecode.log"),
         "verilog": [
             _repo("hdl", "v2005", "interconnect", "addrdecode.v"),
         ],
@@ -235,12 +235,12 @@ BLOCKS = {
     },
     "skidbuffer": {
         "top": "skidbuffer",
-        "log": _repo("ips", "uart", "vhdl", "libero_skidbuffer.log"),
+        "log": _repo("ips", "uart", "vhdl", "reports", "libero_skidbuffer.log"),
         "verilog": [
             _repo("hdl", "v2005", "common", "skidbuffer.v"),
         ],
         "vhdl": [
-            _repo("ips", "uart", "vhdl", "skidbuffer.vhd"),
+            _repo("hdl", "vhdl", "common", "skidbuffer.vhd"),
         ],
         "sets": [
             ("defaults", {}),

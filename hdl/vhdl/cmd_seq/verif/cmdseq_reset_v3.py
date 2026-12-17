@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""V3: prove the reset-refactored cmd_seq VHDL equal to the 1:1 translation (ref/).
+"""V3: prove the reset-refactored cmd_seq VHDL equal to the 1:1 translation (../ref/).
 
-    python3 hdl/vhdl/cmd_seq/cmdseq_reset_v3.py
-    python3 hdl/vhdl/cmd_seq/cmdseq_reset_v3.py core_min_tmo1 --mode prove
-    python3 hdl/vhdl/cmd_seq/cmdseq_reset_v3.py --mutations
+    python3 hdl/vhdl/cmd_seq/verif/cmdseq_reset_v3.py
+    python3 hdl/vhdl/cmd_seq/verif/cmdseq_reset_v3.py core_min_tmo1 --mode prove
+    python3 hdl/vhdl/cmd_seq/verif/cmdseq_reset_v3.py --mutations
 
 Roadmap step 3.4 (part 2), docs/RESET_STANDARD.md.
 Uses SymbiYosys (`sby` with `smtbmc yices`) and Yosys + GHDL plugin (`yosys -m ghdl`):
@@ -37,8 +37,9 @@ import tempfile
 import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-REF = os.path.join(HERE, "ref")
-ROOT = os.path.dirname(os.path.dirname(os.path.dirname(HERE)))
+BLOCK = os.path.dirname(HERE)
+REF = os.path.join(BLOCK, "ref")
+ROOT = os.path.dirname(os.path.dirname(os.path.dirname(BLOCK)))
 SCRIPTS = os.path.join(ROOT, "scripts")
 if HERE not in sys.path:
     sys.path.insert(0, HERE)
@@ -261,7 +262,7 @@ def _stage_files(top, work, gate_overrides=None):
             fh.write(_adjust_gold(fname, gsrc))
         gold_list.append(gpath)
 
-        with open(os.path.join(HERE, fname), encoding="utf-8") as fh:
+        with open(os.path.join(BLOCK, fname), encoding="utf-8") as fh:
             hsrc = fh.read().replace("\r\n", "\n")
         hpath = os.path.join(hdir, fname)
         with open(hpath, "w", encoding="utf-8", newline="\n") as fh:
@@ -389,7 +390,7 @@ def _synth_both(top, params, work, tries=4):
     res = {}
     read_gold = hdlproof._read_vhdl_cmd(top, equiv_cmdseq._vhdl_files(top), params, work, "synth_gold")
     read_gate = hdlproof._read_vhdl_cmd(
-        top, [os.path.join(HERE, f) for f in equiv_cmdseq.FILE_LISTS[top][1]], params, work, "synth_gate"
+        top, [os.path.join(BLOCK, f) for f in equiv_cmdseq.FILE_LISTS[top][1]], params, work, "synth_gate"
     )
     for i, t in enumerate(hdlproof.DEFAULT_TARGETS):
         g = _synth_stats(top, read_gold, work, "gold", tries, t)
@@ -527,7 +528,7 @@ def format_status(r):
 def run_mutations(timeout=600, engine="smtbmc yices"):
     bad = 0
     for mid, top, params, fname, old, new, depth in MUTATIONS:
-        with open(os.path.join(HERE, fname), encoding="utf-8") as fh:
+        with open(os.path.join(BLOCK, fname), encoding="utf-8") as fh:
             orig = fh.read().replace("\r\n", "\n")
         mutated = _replace_exact(orig, old, new, mid)
         r = check(

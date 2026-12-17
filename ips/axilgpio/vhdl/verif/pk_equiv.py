@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Prove that the VHDL-93 packed wrapper `axilgpio_pk` equals `axilgpio` directly.
 
-    python3 ips/axilgpio/vhdl/pk_equiv.py          # every parameter set + synth FF check
-    python3 ips/axilgpio/vhdl/pk_equiv.py 0 1      # selected parameter sets by index
+    python3 ips/axilgpio/vhdl/verif/pk_equiv.py          # every parameter set + synth FF check
+    python3 ips/axilgpio/vhdl/verif/pk_equiv.py 0 1      # selected parameter sets by index
 
 Roadmap step 2.3:
 - SymbiYosys (`mode prove`, unbounded IC3/PDR via `abc pdr`) + GHDL plugin over a miter
@@ -24,8 +24,8 @@ import tempfile
 import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-ROOT = os.path.dirname(os.path.dirname(os.path.dirname(HERE)))
-UART_VHDL = os.path.join(ROOT, "ips", "uart", "vhdl")
+VHDL_DIR = os.path.dirname(HERE)
+ROOT = os.path.dirname(os.path.dirname(os.path.dirname(VHDL_DIR)))
 SCRIPTS = os.path.join(ROOT, "scripts")
 if SCRIPTS not in sys.path:
     sys.path.insert(0, SCRIPTS)
@@ -33,9 +33,9 @@ if SCRIPTS not in sys.path:
 import hdlproof  # noqa: E402
 from hdlproof import B, N, U  # noqa: E402
 
-SKID = os.path.join(UART_VHDL, "skidbuffer.vhd")
-CORE = os.path.join(HERE, "axilgpio.vhd")
-PK = os.path.join(HERE, "axilgpio_pk.vhd")
+SKID = os.path.join(ROOT, "hdl", "vhdl", "common", "skidbuffer.vhd")
+CORE = os.path.join(VHDL_DIR, "axilgpio.vhd")
+PK = os.path.join(VHDL_DIR, "axilgpio_pk.vhd")
 
 PARAMS = [
     {},

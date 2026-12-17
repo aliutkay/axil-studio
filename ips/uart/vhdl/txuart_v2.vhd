@@ -5,7 +5,7 @@
 --               equal to the Verilog, tests/test_uart_vhdl.py) is ref/txuart_v2.vhd.
 --               The FORMAL section of the Verilog original is not translated.
 -- Reset       : docs/RESET_STANDARD.md (roadmap step 1.2), checked equal to ref/
---               after reset (bounded V3, vhdl/reset_v3.py). rst_n replaces the
+--               after reset (bounded V3, vhdl/verif/reset_v3.py). rst_n replaces the
 --               synchronous i_reset of the original (axiluart_v2, its only user,
 --               leaves it unconnected). It resets asynchronously, to the values the
 --               original's i_reset gives: the CTS synchronizer, the state machine,

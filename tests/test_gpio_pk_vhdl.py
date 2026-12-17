@@ -20,14 +20,14 @@ import pytest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 VHDL = os.path.join(ROOT, "ips", "axilgpio", "vhdl")
-UART_VHDL = os.path.join(ROOT, "ips", "uart", "vhdl")
+COMMON = os.path.join(ROOT, "hdl", "vhdl", "common")
 SCRIPTS = os.path.join(ROOT, "scripts")
 if SCRIPTS not in sys.path:
     sys.path.insert(0, SCRIPTS)
 
 import hdlproof  # noqa: E402
 
-_spec = importlib.util.spec_from_file_location("axilgpio_pk_equiv", os.path.join(VHDL, "pk_equiv.py"))
+_spec = importlib.util.spec_from_file_location("axilgpio_pk_equiv", os.path.join(VHDL, "verif", "pk_equiv.py"))
 pk_equiv = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(pk_equiv)
 
@@ -80,7 +80,7 @@ def test_pk_miter_catches_generic_mutation(tmp_path):
 @needs_ghdl
 def test_pk_strict_vhdl93_and_elaboration(tmp_path):
     files = [
-        os.path.join(UART_VHDL, "skidbuffer.vhd"),
+        os.path.join(COMMON, "skidbuffer.vhd"),
         os.path.join(VHDL, "axilgpio.vhd"),
         os.path.join(VHDL, "axilgpio_pk.vhd"),
     ]

@@ -9,7 +9,7 @@ data, as allowed by RST-11). With NIN = 0 the generated wrapper has no i_gpio / 
 pilot's o_int must then stay 0. Bounded (BMC), like the register block's own VHDL-vs-Verilog proof.
 
 SymbiYosys with the GHDL plugin (oss-cad-suite). Run in WSL:
-    tabbypy3 ips/axilgpio/core/top_eq.py
+    tabbypy3 ips/axilgpio/core/verif/top_eq.py
 """
 
 import json
@@ -22,8 +22,9 @@ import tempfile
 import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-ROOT = os.path.dirname(os.path.dirname(os.path.dirname(HERE)))
-sys.path[:0] = [ROOT, HERE]
+CORE = os.path.dirname(HERE)
+ROOT = os.path.dirname(os.path.dirname(os.path.dirname(CORE)))
+sys.path[:0] = [ROOT, CORE]
 
 from axil_studio.core import axilgen as G       # noqa: E402
 from axil_studio.core import ipwrap as W        # noqa: E402
@@ -31,8 +32,8 @@ import gpio_regspec as GR                       # noqa: E402
 
 SKID_V = os.path.join(ROOT, "hdl", "v2005", "common", "skidbuffer.v")
 SKID_VHD = os.path.join(ROOT, "hdl", "vhdl", "common", "skidbuffer.vhd")
-CORE_V = os.path.join(HERE, "axilgpio_core.v")
-DEFINITION = os.path.join(HERE, "axilgpio_regs.regspec.json")
+CORE_V = os.path.join(CORE, "axilgpio_core.v")
+DEFINITION = os.path.join(CORE, "axilgpio_regs.regspec.json")
 
 # (NOUT, NIN, DEFAULT_OUTPUT, OPT_SKIDBUFFER, OPT_LOWPOWER): the pilot's proof sets, both bus options
 SETS = [(30, 5, 0x1234, 1, 0), (30, 5, 0, 0, 1), (32, 0, 0xA5A5A5A5, 1, 1), (8, 32, 0xA5, 0, 0),
@@ -87,7 +88,7 @@ def miter(nout, nin, lowpower):
 
 def check(nout, nin, dflt, skid, lowpower, depth=DEPTH, top_text=None, timeout=1800):
     """{"ok", "status", "seconds", "log"} for one set; top_text: a mutated wrapper VHDL."""
-    inst = W.build(definition(), {"NOUT": nout, "NIN": nin, "DEFAULT_OUTPUT": dflt}, "gpio_ip", HERE)
+    inst = W.build(definition(), {"NOUT": nout, "NIN": nin, "DEFAULT_OUTPUT": dflt}, "gpio_ip", CORE)
     if not inst.ok:
         return {"ok": False, "status": "ERROR", "seconds": 0, "log": "\n".join(inst.errors)}
     d = tempfile.mkdtemp(prefix="gpio_top_eq_")

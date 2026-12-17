@@ -1,14 +1,14 @@
 #!/usr/bin/env python3
 """Prove that the VHDL-93 translation of the uart IP behaves exactly like the Verilog original.
 
-    python3 ips/uart/vhdl/equiv.py              # every module, every parameter set
-    python3 ips/uart/vhdl/equiv.py txuart_v2    # one module
-    python3 ips/uart/vhdl/equiv.py --sweep      # axiluart_phy with every FIFO depth x pin set (288)
+    python3 ips/uart/vhdl/verif/equiv.py              # every module, every parameter set
+    python3 ips/uart/vhdl/verif/equiv.py txuart_v2    # one module
+    python3 ips/uart/vhdl/verif/equiv.py --sweep ips/uart/vhdl/reports/sweep.log --resume --jobs 2
 
 Thin wrapper over `scripts/hdlproof.py` (V1 equivalence + V2 parallel resumable sweep). V1 / V2
-prove the 1:1 translation in `ref/` (synchronous reset, initial values as in the Verilog); the
-reset-refactored files next to this script are proven equal to `ref/` after reset by V3
-(`tests/test_uart_reset.py`).
+prove the 1:1 translation in `../ref/` (synchronous reset, initial values as in the Verilog); the
+reset-refactored files in `ips/uart/vhdl/` (and `hdl/vhdl/common/skidbuffer.vhd`) are proven equal
+to `../ref/` after reset by V3 (`tests/test_uart_reset.py`).
 Needs Yosys with the GHDL plugin (`yosys -m ghdl`). Exit code 0 = every proof passed.
 """
 import functools
@@ -17,7 +17,8 @@ import random
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-IP = os.path.dirname(HERE)
+VHDL = os.path.dirname(HERE)
+IP = os.path.dirname(VHDL)
 ROOT = os.path.dirname(os.path.dirname(IP))
 V = os.path.join(ROOT, "hdl", "v2005")
 SCRIPTS = os.path.join(ROOT, "scripts")
@@ -37,7 +38,7 @@ def _v(*names):
     return out
 
 
-REF = os.path.join(HERE, "ref")
+REF = os.path.join(VHDL, "ref")
 
 
 def _h(*names):

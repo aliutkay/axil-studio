@@ -8,8 +8,8 @@ generic sets. Also checks strict VHDL-93 elaboration with GHDL and Yosys
 synthesis FF counts (`axiluart_phy_pk` vs `axiluart_phy`).
 
 Usage (WSL with oss-cad-suite on PATH):
-    tabbypy3 ips/uart/vhdl/pk_equiv.py
-    tabbypy3 ips/uart/vhdl/pk_equiv.py defaults max_fifo_flow
+    tabbypy3 ips/uart/vhdl/verif/pk_equiv.py
+    tabbypy3 ips/uart/vhdl/verif/pk_equiv.py defaults max_fifo_flow
 """
 
 import os
@@ -21,8 +21,10 @@ import tempfile
 import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-IP = os.path.dirname(HERE)
+VHDL = os.path.dirname(HERE)
+IP = os.path.dirname(VHDL)
 ROOT = os.path.dirname(os.path.dirname(IP))
+COMMON = os.path.join(ROOT, "hdl", "vhdl", "common")
 SCRIPTS = os.path.join(ROOT, "scripts")
 if SCRIPTS not in sys.path:
     sys.path.insert(0, SCRIPTS)
@@ -40,6 +42,10 @@ ORDER_CORE = [
     "axiluart_phy.vhd",
 ]
 ORDER_PK = ORDER_CORE + ["axiluart_phy_pk.vhd"]
+
+
+def _src_path(name):
+    return os.path.join(COMMON if name == "skidbuffer.vhd" else VHDL, name)
 
 PARAM_SETS = [
     ("defaults", {}),
@@ -443,10 +449,10 @@ def check_sby(params=None, *, mode="prove", depth=12, timeout=600, pk_source=Non
     params = params or {}
     with tempfile.TemporaryDirectory(prefix="uart_pk_sby_") as d:
         for f in ORDER_CORE:
-            shutil.copy2(os.path.join(HERE, f), os.path.join(d, f))
+            shutil.copy2(_src_path(f), os.path.join(d, f))
         pk_dst = os.path.join(d, "axiluart_phy_pk.vhd")
         if pk_source is None:
-            shutil.copy2(os.path.join(HERE, "axiluart_phy_pk.vhd"), pk_dst)
+            shutil.copy2(os.path.join(VHDL, "axiluart_phy_pk.vhd"), pk_dst)
         else:
             with open(pk_dst, "w", encoding="utf-8", newline="\n") as fh:
                 fh.write(pk_source)
@@ -535,7 +541,7 @@ def check_elaborate(params=None, *, timeout=120):
     """Analyze and elaborate axiluart_phy_pk with GHDL (--std=93 -Wall) for `params`."""
     params = params or {}
     with tempfile.TemporaryDirectory(prefix="uart_pk_elab_") as d:
-        files = [os.path.join(HERE, f) for f in ORDER_PK]
+        files = [_src_path(f) for f in ORDER_PK]
         r = subprocess.run(
             ["ghdl", "-a", "--std=93", "-Wall", f"--workdir={d}"] + files,
             capture_output=True,
@@ -596,8 +602,8 @@ def check_synth(params=None, targets=hdlproof.DEFAULT_TARGETS):
     """Synthesize axiluart_phy and axiluart_phy_pk with Yosys + GHDL and compare FF counts."""
     params = params or {}
     with tempfile.TemporaryDirectory(prefix="uart_pk_synth_") as d:
-        core_files = [os.path.join(HERE, f) for f in ORDER_CORE]
-        pk_files = [os.path.join(HERE, f) for f in ORDER_PK]
+        core_files = [_src_path(f) for f in ORDER_CORE]
+        pk_files = [_src_path(f) for f in ORDER_PK]
         read_core = hdlproof._read_vhdl_cmd("axiluart_phy", core_files, params, d, "core")
         read_pk = hdlproof._read_vhdl_cmd("axiluart_phy_pk", pk_files, params, d, "pk")
         res = {"ok": True}

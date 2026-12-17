@@ -1,7 +1,7 @@
 """uart IP, VHDL-93 sources (ips/uart/vhdl): the same hardware as the Verilog ones.
 
 1. Formal equivalence: every module, with several parameter sets, is proven cycle by cycle equal to its
-   Verilog original (Yosys equiv_make / equiv_simple / equiv_induct, see ips/uart/vhdl/equiv.py),
+   Verilog original (Yosys equiv_make / equiv_simple / equiv_induct, see ips/uart/vhdl/verif/equiv.py),
    initial values of the flip-flops included.
 2. Resources (target families only: PolarFire via Yosys synth_microchip, the primary count, and
    Cyclone V via synth_intel_alm): no blow-up of LUT / FF / CARRY / RAM; small differences either
@@ -22,8 +22,9 @@ from tests.conftest import needs_iverilog
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 VHDL = os.path.join(ROOT, "ips", "uart", "vhdl")
+COMMON = os.path.join(ROOT, "hdl", "vhdl", "common")
 TB = os.path.join(ROOT, "ips", "uart", "tests", "tb")
-sys.path.insert(0, VHDL)
+sys.path.insert(0, os.path.join(VHDL, "verif"))
 import equiv  # noqa: E402
 
 ORDER = ["skidbuffer.vhd", "ufifo.vhd", "rxuart.vhd", "txuart_v2.vhd", "axiluart_v2.vhd",
@@ -70,9 +71,14 @@ def test_vhdl_is_equivalent_to_verilog(top, i):
 @pytest.mark.parametrize("folder", ["", "ref"], ids=["reset_refactored", "ref_1to1"])
 def test_sources_are_strict_vhdl93(tmp_path, folder):
     d = os.path.join(VHDL, folder)
-    order = ORDER + (["axiluart_phy_pk.vhd"] if folder == "" else [])
-    files = [os.path.join(d, f) for f in order]
-    assert sorted(order) == sorted(f for f in os.listdir(d) if f.endswith(".vhd"))
+    if folder == "ref":
+        order = ORDER
+        files = [os.path.join(d, f) for f in order]
+        assert sorted(order) == sorted(f for f in os.listdir(d) if f.endswith(".vhd"))
+    else:
+        local_order = [f for f in ORDER if f != "skidbuffer.vhd"] + ["axiluart_phy_pk.vhd"]
+        files = [os.path.join(COMMON, "skidbuffer.vhd")] + [os.path.join(d, f) for f in local_order]
+        assert sorted(local_order) == sorted(f for f in os.listdir(d) if f.endswith(".vhd"))
     r = subprocess.run(["ghdl", "-a", "--std=93", "-Wall", f"--workdir={tmp_path}"] + files,
                        capture_output=True, text=True)
     assert r.returncode == 0 and not r.stderr.strip(), r.stderr
@@ -106,7 +112,8 @@ def test_vhdl_netlist_passes_the_testbenches(tmp_path, tb, generics, ok):
     # The GHDL plugin does not accept quoted paths: copy the sources next to the run (the repo
     # path may contain spaces) and pass plain file names.
     for f in ORDER:
-        shutil.copy(os.path.join(VHDL, f), tmp_path / f)
+        src_dir = COMMON if f == "skidbuffer.vhd" else VHDL
+        shutil.copy(os.path.join(src_dir, f), tmp_path / f)
     subprocess.run(["yosys", "-m", "ghdl", "-q", "-p",
                     f"ghdl --std=93c {g} {' '.join(ORDER)} -e axiluart_phy; prep -flatten -top axiluart_phy; "
                     f"rename -top axiluart_phy; write_verilog -noattr axiluart_phy.v"],

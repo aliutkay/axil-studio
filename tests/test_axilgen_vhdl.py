@@ -1,7 +1,7 @@
 """Tests for axil_studio.core.axilgen_vhdl (roadmap step 3.3).
 
 Verifies:
-1. Shared hdl/vhdl/common/skidbuffer.vhd matches ips/uart/vhdl/skidbuffer.vhd.
+1. Shared hdl/vhdl/common/skidbuffer.vhd is the single canonical copy (no duplicate in ips/uart/vhdl/).
 2. Static V4 VHDL-93 rules (ASCII, no signal :=, reset-only async branch, no VHDL-2008)
    plus entity/generic/port parity with gen_verilog on every V5 map and IP .hdlspec.json.
 3. Invalid specs still raise SpecError.
@@ -32,7 +32,6 @@ from axil_studio.core.axilgen import FieldSpec as F, ModuleSpec, RegSpec as R, S
 
 
 SKID_COMMON = ROOT / "hdl" / "vhdl" / "common" / "skidbuffer.vhd"
-SKID_UART = ROOT / "ips" / "uart" / "vhdl" / "skidbuffer.vhd"
 
 def _err_rw_spec():
     return ModuleSpec(
@@ -69,7 +68,7 @@ needs_ghdl_plugin = pytest.mark.skipif(
 
 def test_shared_skidbuffer_matches_uart():
     assert SKID_COMMON.is_file()
-    assert SKID_COMMON.read_bytes() == SKID_UART.read_bytes()
+    assert not (ROOT / "ips" / "uart" / "vhdl" / "skidbuffer.vhd").exists()
 
 
 def _parse_vhdl_ports(vhdl_text):

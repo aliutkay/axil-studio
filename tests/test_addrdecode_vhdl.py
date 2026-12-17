@@ -2,7 +2,7 @@
 hardware as hdl/v2005/interconnect/addrdecode.v (roadmap step 3.1).
 
 1. Formal equivalence (V1): proven cycle by cycle equal to the Verilog original
-   for several parameter sets (hdl/vhdl/interconnect/equiv_addrdecode.py over
+   for several parameter sets (hdl/vhdl/interconnect/verif/equiv_addrdecode.py over
    scripts/hdlproof.py), initial values included.
 2. Resources (PolarFire via synth_microchip, Cyclone V via synth_intel_alm):
    the LUT / FF / CARRY / RAM counts are reported; the test only stops a gross
@@ -24,7 +24,7 @@ VHDL = os.path.join(ROOT, "hdl", "vhdl", "interconnect")
 sys.path.insert(0, os.path.join(ROOT, "scripts"))
 import hdlproof  # noqa: E402
 
-_spec = importlib.util.spec_from_file_location("addrdecode_equiv", os.path.join(VHDL, "equiv_addrdecode.py"))
+_spec = importlib.util.spec_from_file_location("addrdecode_equiv", os.path.join(VHDL, "verif", "equiv_addrdecode.py"))
 equiv = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(equiv)
 

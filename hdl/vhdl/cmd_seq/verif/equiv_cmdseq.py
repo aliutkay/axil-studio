@@ -1,14 +1,14 @@
 #!/usr/bin/env python3
 """Prove that the 1:1 VHDL-93 translation of cmd_seq behaves like the Verilog original.
 
-    python3 hdl/vhdl/cmd_seq/equiv_cmdseq.py
-    python3 hdl/vhdl/cmd_seq/equiv_cmdseq.py cmd_seq_core
-    python3 hdl/vhdl/cmd_seq/equiv_cmdseq.py --sweep hdl/vhdl/cmd_seq/sweep.log [--resume] [--jobs 2]
+    python3 hdl/vhdl/cmd_seq/verif/equiv_cmdseq.py
+    python3 hdl/vhdl/cmd_seq/verif/equiv_cmdseq.py cmd_seq_core
+    python3 hdl/vhdl/cmd_seq/verif/equiv_cmdseq.py --sweep hdl/vhdl/cmd_seq/reports/sweep.log [--resume] [--jobs 2]
 
 Thin wrapper over `scripts/hdlproof.py` (V1 equivalence + V2 parallel resumable sweep).
-V1 / V2 prove the 1:1 translation in `ref/` (synchronous reset and initial values as in the
-Verilog); the reset-refactored files in `hdl/vhdl/cmd_seq/` are proven equal to `ref/` after
-reset by V3 (`hdl/vhdl/cmd_seq/cmdseq_reset_v3.py`).
+V1 / V2 prove the 1:1 translation in `../ref/` (synchronous reset and initial values as in the
+Verilog); the reset-refactored files in `hdl/vhdl/cmd_seq/` are proven equal to `../ref/` after
+reset by V3 (`hdl/vhdl/cmd_seq/verif/cmdseq_reset_v3.py`).
 `cmd_seq_core` is proven directly via `hdlproof.check_v1`. `cmd_seq` and `cmd_seq_axi4`
 are proven compositionally (100% unbounded) on a single Yosys elaboration per side by
 cutting submodule boundaries (`u_core`, `u_cmd_seq`) into explicit cut-point ports:
@@ -26,8 +26,9 @@ import sys
 import tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-REF = os.path.join(HERE, "ref")
-ROOT = os.path.dirname(os.path.dirname(os.path.dirname(HERE)))
+BLOCK = os.path.dirname(HERE)
+REF = os.path.join(BLOCK, "ref")
+ROOT = os.path.dirname(os.path.dirname(os.path.dirname(BLOCK)))
 RTL = os.path.join(ROOT, "hdl", "cmd_seq", "rtl")
 SCRIPTS = os.path.join(ROOT, "scripts")
 if SCRIPTS not in sys.path:

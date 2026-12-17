@@ -18,6 +18,15 @@ Geliştirme aşamaları: **early-alpha → alpha → beta → release**. AXIL St
 
 
 
+## early-alpha 0.1.136 — klasör düzeni (VHDL blok klasörleri)
+
+- `ips/uart/vhdl`, `ips/axilgpio/vhdl`, `ips/axilgpio/core`, `hdl/vhdl/interconnect`, `hdl/vhdl/cmd_seq`:
+  kökte yalnız dağıtılan dosyalar; kanıt betikleri `verif/`, kayıtlar (`sweep`, `libero`, `v3_run`) `reports/`
+  altında. `ref/` (1:1 altın) yerinde.
+- Çift `ips/uart/vhdl/skidbuffer.vhd` kaldırıldı; her yer `hdl/vhdl/common/skidbuffer.vhd` kullanıyor.
+- Yol başvuruları (testler, betikler, belgeler, VHDL başlık yorumları) güncellendi; VHDL mantığı değişmedi.
+  hexbus, `hdl/v2005` ve `hdl/cmd_seq` sonraki kısımda.
+
 ## early-alpha 0.1.135 — yalnız VHDL dışa aktarım
 
 - Uygulama artık bitmiş araçların VHDL sürümlerini dağıtıyor: UART (`ips/uart/vhdl`), GPIO, interconnect

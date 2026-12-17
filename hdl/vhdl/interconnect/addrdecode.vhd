@@ -6,7 +6,7 @@
 --               is ref/addrdecode.vhd.
 --               The formal section of the Verilog original is not translated.
 -- Reset       : docs/RESET_STANDARD.md (roadmap step 3.1), proven equal to ref/
---               after reset (V3, hdl/vhdl/interconnect/reset_v3.py). rst_n
+--               after reset (V3, hdl/vhdl/interconnect/verif/xbar_reset_v3.py). rst_n
 --               replaces the synchronous i_reset of the original: it resets
 --               r_valid and r_decode asynchronously (RST-09, RST-21). r_addr
 --               and r_data are datapath and are not reset when OPT_LOWPOWER is

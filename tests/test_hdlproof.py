@@ -15,8 +15,8 @@ EXAMPLES = os.path.join(os.path.dirname(os.path.abspath(__file__)), "hdlproof_ex
 
 if SCRIPTS not in sys.path:
     sys.path.insert(0, SCRIPTS)
-if UART_VHDL not in sys.path:
-    sys.path.insert(0, UART_VHDL)
+if os.path.join(UART_VHDL, "verif") not in sys.path:
+    sys.path.insert(0, os.path.join(UART_VHDL, "verif"))
 
 import equiv  # noqa: E402
 import hdlproof  # noqa: E402
@@ -152,7 +152,7 @@ def test_v2_sweep_resume_and_crash_retry(tmp_path):
 
 
 def test_uart_sweep_log_compatibility():
-    log_path = os.path.join(UART_VHDL, "sweep.log")
+    log_path = os.path.join(UART_VHDL, "reports", "sweep.log")
     done = hdlproof.done_labels(log_path)
     all_sets = equiv.sweep_sets()
     remaining = [p for p in all_sets if equiv._label(p) not in done]

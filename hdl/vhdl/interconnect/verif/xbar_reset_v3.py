@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
-"""V3: prove the reset-refactored interconnect VHDL equal to the 1:1 translation (ref/).
+"""V3: prove the reset-refactored interconnect VHDL equal to the 1:1 translation (../ref/).
 
-    python3 hdl/vhdl/interconnect/xbar_reset_v3.py                  # every module, every parameter set
-    python3 hdl/vhdl/interconnect/xbar_reset_v3.py addrdecode       # one module
-    python3 hdl/vhdl/interconnect/xbar_reset_v3.py axilxbar:1       # one parameter set
+    python3 hdl/vhdl/interconnect/verif/xbar_reset_v3.py                  # every module, every parameter set
+    python3 hdl/vhdl/interconnect/verif/xbar_reset_v3.py addrdecode       # one module
+    python3 hdl/vhdl/interconnect/verif/xbar_reset_v3.py axilxbar:1       # one parameter set
 
 Roadmap step 3.1, docs/RESET_STANDARD.md. Thin wrapper over `scripts/hdlproof.py` check_v3:
 after a hard reset of at least two clocks (RST-03), and around any later reset, every output of
-the refactored module equals the 1:1 module in `ref/` on every clock. Datapath outputs from
+the refactored module equals the 1:1 module in `../ref/` on every clock. Datapath outputs from
 registers that are not reset when OPT_LOWPOWER is false (RST-11) are compared while their valid
 output is high.
 
@@ -18,9 +18,11 @@ import sys
 import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-ROOT = os.path.dirname(os.path.dirname(os.path.dirname(HERE)))
-REF = os.path.join(HERE, "ref")
+BLOCK = os.path.dirname(HERE)
+ROOT = os.path.dirname(os.path.dirname(os.path.dirname(BLOCK)))
+REF = os.path.join(BLOCK, "ref")
 UART_VHDL = os.path.join(ROOT, "ips", "uart", "vhdl")
+COMMON = os.path.join(ROOT, "hdl", "vhdl", "common")
 SCRIPTS = os.path.join(ROOT, "scripts")
 for _p in (HERE, SCRIPTS):
     if _p not in sys.path:
@@ -77,12 +79,12 @@ def gold_files(top):
 
 def gate_files(top):
     if top == "addrdecode":
-        return [os.path.join(HERE, "addrdecode.vhd")]
+        return [os.path.join(BLOCK, "addrdecode.vhd")]
     if top == "axilxbar":
         return [
-            os.path.join(UART_VHDL, "skidbuffer.vhd"),
-            os.path.join(HERE, "addrdecode.vhd"),
-            os.path.join(HERE, "axilxbar.vhd"),
+            os.path.join(COMMON, "skidbuffer.vhd"),
+            os.path.join(BLOCK, "addrdecode.vhd"),
+            os.path.join(BLOCK, "axilxbar.vhd"),
         ]
     raise KeyError(top)
 

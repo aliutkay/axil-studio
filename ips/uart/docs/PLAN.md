@@ -10,7 +10,7 @@ dönüşüm kodu yazılmaz.
 
 ## 1. Verilog → VHDL-93 — yapıldı (0.1.88)
 
-Durum: bütün modüller `ips/uart/vhdl/` altında; ispat `vhdl/equiv.py` ve `tests/test_uart_vhdl.py`.
+Durum: bütün modüller `ips/uart/vhdl/` altında; ispat `vhdl/verif/equiv.py` ve `tests/test_uart_vhdl.py`.
 Kalan: aşağıdaki **Sonra** maddesi.
 
 **Hedef:** uart IP'sinin bütün Verilog dosyaları okunabilir VHDL-93'e çevrilir.

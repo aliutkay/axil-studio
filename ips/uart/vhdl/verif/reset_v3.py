@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""V3: prove the reset-refactored UART VHDL (this folder) equal to the 1:1 translation (ref/).
+"""V3: prove the reset-refactored UART VHDL equal to the 1:1 translation (../ref/).
 
-    python3 ips/uart/vhdl/reset_v3.py              # every module, every parameter set
-    python3 ips/uart/vhdl/reset_v3.py rxuart       # one module
+    python3 ips/uart/vhdl/verif/reset_v3.py              # every module, every parameter set
+    python3 ips/uart/vhdl/verif/reset_v3.py rxuart       # one module
 
 Roadmap step 1.2, docs/RESET_STANDARD.md. Thin wrapper over `scripts/hdlproof.py` check_v3:
 after a hard reset of at least two clocks (RST-03), and around any later hard or soft reset, every
@@ -30,12 +30,15 @@ import tempfile
 import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-REF = os.path.join(HERE, "ref")
+VHDL = os.path.dirname(HERE)
+REF = os.path.join(VHDL, "ref")
 if HERE not in sys.path:
     sys.path.insert(0, HERE)
 
 import equiv  # noqa: E402
 from equiv import hdlproof  # noqa: E402
+
+COMMON = os.path.join(equiv.ROOT, "hdl", "vhdl", "common")
 
 SUB = ("skidbuffer", "ufifo", "rxuart", "txuart_v2", "uart_phy_adapter")
 
@@ -155,7 +158,10 @@ def gold_files(top, work):
 
 
 def gate_files(top):
-    return [os.path.join(HERE, os.path.basename(f)) for f in equiv.MODULES[top]["vhdl"]]
+    return [
+        os.path.join(COMMON if os.path.basename(f) == "skidbuffer.vhd" else VHDL, os.path.basename(f))
+        for f in equiv.MODULES[top]["vhdl"]
+    ]
 
 
 def depth(top, p):

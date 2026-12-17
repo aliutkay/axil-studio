@@ -7,18 +7,21 @@ VHDL-93 RTL translations and shared infrastructure blocks for AXIL Studio (`docs
 | `common/reset_bridge.vhd` | Reset bridge (T2, async assert / sync deassert) | Step 0.2 done |
 | `interconnect/addrdecode.vhd` | Reset-refactored VHDL-93 `addrdecode` (`rst_n` async reset, no initial values) | Step 3.1 done |
 | `interconnect/ref/addrdecode.vhd` | 1:1 VHDL-93 translation of `hdl/v2005/interconnect/addrdecode.v` (V3 gold, not exported) | Step 3.1 done |
-| `interconnect/equiv_addrdecode.py` | V1 equivalence sets and V2 sweep for `ref/addrdecode.vhd` | Step 3.1 done |
-| `interconnect/sweep_addrdecode.log` | V2 sweep proof log (48 / 48 proven) | Step 3.1 done |
+| `interconnect/verif/equiv_addrdecode.py` | V1 equivalence sets and V2 sweep for `ref/addrdecode.vhd` | Step 3.1 done |
+| `interconnect/reports/sweep_addrdecode.log` | V2 sweep proof log (48 / 48 proven) | Step 3.1 done |
 | `interconnect/axilxbar.vhd` | Reset-refactored VHDL-93 `axilxbar` (`S_AXI_ARESETN` async reset, no initial values) | Step 3.1 done |
 | `interconnect/ref/axilxbar.vhd` | 1:1 VHDL-93 translation of `hdl/v2005/interconnect/axilxbar.v` (V3 gold, not exported) | Step 3.1 done |
-| `interconnect/equiv_axilxbar.py` | V1 equivalence sets and V2 sweep for `ref/axilxbar.vhd` | Step 3.1 done |
-| `interconnect/sweep_axilxbar.log` | V2 sweep proof log (36 / 36 proven) | Step 3.1 done |
-| `interconnect/xbar_reset_v3.py` | V3 equivalence proof runner (`ref/` vs reset-refactored) | Step 3.1 done |
-| `cmd_seq/cmd_seq_core.vhd` | 1:1 VHDL-93 translation of `hdl/cmd_seq/rtl/cmd_seq_core.v` | Step 3.4 (1:1) done |
-| `cmd_seq/cmd_seq.vhd` | 1:1 VHDL-93 translation of `hdl/cmd_seq/rtl/cmd_seq.v` | Step 3.4 (1:1) done |
-| `cmd_seq/cmd_seq_axi4.vhd` | 1:1 VHDL-93 translation of `hdl/cmd_seq/rtl/cmd_seq_axi4.v` | Step 3.4 (1:1) done |
-| `cmd_seq/equiv_cmdseq.py` | V1 compositional equivalence and V2 sweep for `cmd_seq*` | Step 3.4 (1:1) done |
-| `cmd_seq/sweep.log` | V2 sweep proof log (48 / 48 proven) | Step 3.4 (1:1) done |
+| `interconnect/verif/equiv_axilxbar.py` | V1 equivalence sets and V2 sweep for `ref/axilxbar.vhd` | Step 3.1 done |
+| `interconnect/reports/sweep_axilxbar.log` | V2 sweep proof log (36 / 36 proven) | Step 3.1 done |
+| `interconnect/verif/xbar_reset_v3.py` | V3 equivalence proof runner (`ref/` vs reset-refactored) | Step 3.1 done |
+| `cmd_seq/cmd_seq_core.vhd` | Reset-refactored VHDL-93 `cmd_seq_core` (`ref/` holds 1:1 gold) | Step 3.4b done |
+| `cmd_seq/cmd_seq.vhd` | Reset-refactored VHDL-93 `cmd_seq` (`ref/` holds 1:1 gold) | Step 3.4b done |
+| `cmd_seq/cmd_seq_axi4.vhd` | Reset-refactored VHDL-93 `cmd_seq_axi4` (`ref/` holds 1:1 gold) | Step 3.4b done |
+| `cmd_seq/verif/equiv_cmdseq.py` | V1 compositional equivalence and V2 sweep for `cmd_seq*` | Step 3.4 (1:1) done |
+| `cmd_seq/reports/sweep.log` | V2 sweep proof log (48 / 48 proven) | Step 3.4 (1:1) done |
+| `cmd_seq/verif/cmdseq_reset_v3.py` | V3 reset-refactor equivalence proof runner (`ref/` vs reset-refactored) | Step 3.4b done |
+| `cmd_seq/reports/v3_run.log` | V3 run log | Step 3.4b done |
+| `cmd_seq/reports/libero.log` | Libero V8 synthesis report | Step 3.4b done |
 | `hexbus/*.vhd` | 1:1 VHDL-93 translations of `hexbus_axil_top` + `_pk` + 11 leaves (V3 gold, not exported) | Step 3.5 part 1 done |
 | `hexbus/equiv_hexbus.py` | V1 / V2 SBY equivalence, compositional top proofs, and synth resource report | Step 3.5 part 1 done |
 | `hexbus/sweep.log` | V2 sweep log (67 / 67 passed: 43 proven, 24 bounded, 0 failed) | Step 3.5 part 1 done |
@@ -35,9 +38,9 @@ VHDL-93 RTL translations and shared infrastructure blocks for AXIL Studio (`docs
 
 Requires Yosys with the GHDL plugin (`yosys -m ghdl`):
 
-- **V1:** `interconnect/equiv_addrdecode.py` proves `ref/addrdecode.vhd` equivalent to the Verilog cycle by cycle (`equiv_make` / `equiv_simple` / `equiv_induct`, initial values included) for 8 parameter sets covering `NS` = 1, 4, 8, 16, `AW` = 12, 16, 32, `OPT_REGISTERED` x `OPT_LOWPOWER`, `OPT_NONESEL = 0` (`SINGLE_SLAVE` and `GENERAL_CASE` default slave 0), partial `ACCESS_ALLOWED`, overlapping slave windows, and 32-bit MSB-set masks.
-- **V2:** `interconnect/sweep_addrdecode.log`, 48 seeded sets across `NS` in `(1, 2, 3, 4, 6, 8, 12, 16)`, `AW` in `(8, 12, 16, 20, 24, 32)`, `DW` in `(1, 3, 8, 16, 32, 38)`, all `(OPT_REGISTERED, OPT_LOWPOWER)` pairs, catch-all default slave 0, disabled slave 0, partial `ACCESS_ALLOWED`, overlapping regions, and MSB-set masks. **48 / 48 proven**.
-- **V3:** `interconnect/xbar_reset_v3.py` proves refactored `addrdecode.vhd` equal to `ref/addrdecode.vhd` after reset (and around any later reset of >= 2 clocks) by full temporal induction across all **8 / 8** parameter sets (`o_addr` / `o_data` qualified by `o_valid` when `OPT_REGISTERED and not OPT_LOWPOWER`).
+- **V1:** `interconnect/verif/equiv_addrdecode.py` proves `ref/addrdecode.vhd` equivalent to the Verilog cycle by cycle (`equiv_make` / `equiv_simple` / `equiv_induct`, initial values included) for 8 parameter sets covering `NS` = 1, 4, 8, 16, `AW` = 12, 16, 32, `OPT_REGISTERED` x `OPT_LOWPOWER`, `OPT_NONESEL = 0` (`SINGLE_SLAVE` and `GENERAL_CASE` default slave 0), partial `ACCESS_ALLOWED`, overlapping slave windows, and 32-bit MSB-set masks.
+- **V2:** `interconnect/reports/sweep_addrdecode.log`, 48 seeded sets across `NS` in `(1, 2, 3, 4, 6, 8, 12, 16)`, `AW` in `(8, 12, 16, 20, 24, 32)`, `DW` in `(1, 3, 8, 16, 32, 38)`, all `(OPT_REGISTERED, OPT_LOWPOWER)` pairs, catch-all default slave 0, disabled slave 0, partial `ACCESS_ALLOWED`, overlapping regions, and MSB-set masks. **48 / 48 proven**.
+- **V3:** `interconnect/verif/xbar_reset_v3.py` proves refactored `addrdecode.vhd` equal to `ref/addrdecode.vhd` after reset (and around any later reset of >= 2 clocks) by full temporal induction across all **8 / 8** parameter sets (`o_addr` / `o_data` qualified by `o_valid` when `OPT_REGISTERED and not OPT_LOWPOWER`).
 - **Strict VHDL-93 / V4:** `tests/test_vhdl_rules.py` passes all static rules (no `:=`, reset branch tests only `rst_n`, 7-bit ASCII, VHDL-93 only) and GHDL analyses both `addrdecode.vhd` and `ref/addrdecode.vhd` with `--std=93 -Wall` and elaborates (`ghdl --synth --std=93`) across multiple generic combinations.
 
 ### Resources — addrdecode
@@ -71,14 +74,14 @@ Target families only: Microchip PolarFire (`synth_microchip`) and Intel Cyclone 
 | `wide_16s_32b_reg_lp` (NS 16, AW 32, DW 3, REG+LP) | PROVEN | 70 -> 88 | 0 -> 0 | 52 -> 52 | 0 -> 0 | 68 -> 64 | 0 -> 0 | 52 -> 52 | 0 -> 0 |
 
 ```bash
-python3 hdl/vhdl/interconnect/equiv_addrdecode.py
-python3 hdl/vhdl/interconnect/equiv_addrdecode.py --sweep hdl/vhdl/interconnect/sweep_addrdecode.log --jobs 4
-python3 hdl/vhdl/interconnect/xbar_reset_v3.py addrdecode
+python3 hdl/vhdl/interconnect/verif/equiv_addrdecode.py
+python3 hdl/vhdl/interconnect/verif/equiv_addrdecode.py --sweep hdl/vhdl/interconnect/reports/sweep_addrdecode.log --jobs 4
+python3 hdl/vhdl/interconnect/verif/xbar_reset_v3.py addrdecode
 ```
 
 ### Libero (V8)
 
-Microchip Libero SoC 2026.1 / Synplify Pro `Y-2026.03M` (`PolarFire MPF100T FCG484 STD`, `VHDL_93`), from `hdl/vhdl/interconnect/libero_addrdecode.log` (0 errors on all runs):
+Microchip Libero SoC 2026.1 / Synplify Pro `Y-2026.03M` (`PolarFire MPF100T FCG484 STD`, `VHDL_93`), from `hdl/vhdl/interconnect/reports/libero_addrdecode.log` (0 errors on all runs):
 
 | Set | LUT4 (Verilog -> VHDL) | DFF (Verilog -> VHDL) | ARI1 | RAM | MACC |
 |---|---|---|---|---|---|
@@ -98,7 +101,7 @@ python scripts/libero_report.py --block addrdecode
 
 `interconnect/ref/axilxbar.vhd` is the 1:1 hand translation of `hdl/v2005/interconnect/axilxbar.v` (V3 gold, not exported). `interconnect/axilxbar.vhd` is the reset-refactored version following `docs/RESET_STANDARD.md` (roadmap step 3.1):
 
-- **Dependencies:** refactored `axilxbar.vhd` instantiates refactored `interconnect/addrdecode.vhd` and refactored `ips/uart/vhdl/skidbuffer.vhd` (step 1.2), driving `rst_n => S_AXI_ARESETN` directly (no inverted `i_reset` signal, RST-04, RST-21). `ref/axilxbar.vhd` keeps `ref/addrdecode.vhd` and `ips/uart/vhdl/ref/skidbuffer.vhd`.
+- **Dependencies:** refactored `axilxbar.vhd` instantiates refactored `interconnect/addrdecode.vhd` and refactored `hdl/vhdl/common/skidbuffer.vhd` (step 1.2), driving `rst_n => S_AXI_ARESETN` directly (no inverted `i_reset` signal, RST-04, RST-21). `ref/axilxbar.vhd` keeps `ref/addrdecode.vhd` and `ips/uart/vhdl/ref/skidbuffer.vhd`.
 - **Reset (`S_AXI_ARESETN`):**
   - Control-path registers (`wgrant`, `swgrant`, `rgrant`, `srgrant`, `r_linger`/`linger_counter`, `r_swindex`, `r_srindex`, `r_mwindex`, `r_mrindex`, `axi_awvalid`, `axi_wvalid`, `axi_bready`, `axi_arvalid`, `axi_rready`, `r_bvalid`, `axi_bvalid`, `r_rvalid`, `axi_rvalid`, `awpending`/`swempty`/`swfull`, `missing_wdata`, `r_wdata_expected`, `rpending`/`srempty`/`srfull`) reset asynchronously on `S_AXI_ARESETN = '0'` (RST-09, RST-12, RST-21).
   - Dynamic clear conditions (`wgrant(N)(NS) = '1'` in `WRITE_LINGER`, `rgrant(N)(NS) = '1'` in `READ_LINGER`, `mwgrant(M) = '0'` / `mrgrant(M) = '0'` in slave outputs) stay synchronous inside `elsif rising_edge(S_AXI_ACLK)` (RST-13, RST-14).
@@ -112,9 +115,9 @@ python scripts/libero_report.py --block addrdecode
 
 Requires Yosys with the GHDL plugin (`yosys -m ghdl`):
 
-- **V1:** `interconnect/equiv_axilxbar.py` proves `ref/axilxbar.vhd` equivalent to the Verilog cycle by cycle (`equiv_make` / `equiv_simple` / `equiv_induct`, initial values included) for 9 parameter sets covering `defaults` (`NM=4, NS=8, AW=32, DW=32`, gated under `AXIL_LONG_PROOFS=1`, 265.1s), `NM` in `(1, 2, 3, 4)`, `NS` in `(1, 2, 3, 4, 8)`, `C_AXI_ADDR_WIDTH` / `C_AXI_DATA_WIDTH` in `(8, 12, 16, 32)`, `OPT_LOWPOWER` in `(0, 1)`, `OPT_LINGER` in `(0, 1, 2, 3, 4)`, `LGMAXBURST` in `(2, 3, 4, 5)`, catch-all slave 0, and unmapped addresses. **9 / 9 proven**.
-- **V2:** `interconnect/sweep_axilxbar.log`, 36 seeded sets across `NM=1..4 x NS=1..4`, `C_AXI_ADDR_WIDTH` in `(8, 12, 16)`, `C_AXI_DATA_WIDTH` in `(8, 16, 32)`, `OPT_LOWPOWER` in `(0, 1)`, `OPT_LINGER` in `(0, 1, 2, 4, 8)`, `LGMAXBURST` in `(2, 3, 4, 5)`, disjoint, default-slave-0, and overlapping address maps. **36 / 36 proven** (worst PolarFire LUT difference `+4.2%`, `FF` counts identical on every set, `CARRY` differs in 26 sets due to counter carry-chain mapping).
-- **V3:** `interconnect/xbar_reset_v3.py` proves refactored `axilxbar.vhd` equal to `ref/axilxbar.vhd` after reset and around any later reset (>= 2 clocks). Full induction does not converge (length >= 20, ~960k SAT variables), so every set is a bounded proof from reset (roadmap principle 6): 10 clocks (`m1_s1_default_map`, `m1_s2_unmapped_lp`, `m2_s1_masked_linger`), 8 (`m2_s2_default_s0_nolp`), 7 (`m2_s3_unmapped_lp`, `m3_s2_nonpow2_m`), 6 (`m2_s4_wide_32b`, `m4_s4_nolp`) and 5 (`defaults`, `AXIL_LONG_PROOFS=1`, ~560 s; 6 clocks exceed the 900 s limit). **9 / 9 bounded, 0 failed.** With `OPT_LOWPOWER = 0` the unreset payload outputs (`M_AXI_AWADDR/AWPROT`, `M_AXI_WDATA/WSTRB`, `M_AXI_ARADDR/ARPROT`, `S_AXI_BRESP`, `S_AXI_RDATA/RRESP`) are compared per lane while their valid bit is 1 (`hdlproof.check_v3(qualify=...)`, valid vectors split into lanes).
+- **V1:** `interconnect/verif/equiv_axilxbar.py` proves `ref/axilxbar.vhd` equivalent to the Verilog cycle by cycle (`equiv_make` / `equiv_simple` / `equiv_induct`, initial values included) for 9 parameter sets covering `defaults` (`NM=4, NS=8, AW=32, DW=32`, gated under `AXIL_LONG_PROOFS=1`, 265.1s), `NM` in `(1, 2, 3, 4)`, `NS` in `(1, 2, 3, 4, 8)`, `C_AXI_ADDR_WIDTH` / `C_AXI_DATA_WIDTH` in `(8, 12, 16, 32)`, `OPT_LOWPOWER` in `(0, 1)`, `OPT_LINGER` in `(0, 1, 2, 3, 4)`, `LGMAXBURST` in `(2, 3, 4, 5)`, catch-all slave 0, and unmapped addresses. **9 / 9 proven**.
+- **V2:** `interconnect/reports/sweep_axilxbar.log`, 36 seeded sets across `NM=1..4 x NS=1..4`, `C_AXI_ADDR_WIDTH` in `(8, 12, 16)`, `C_AXI_DATA_WIDTH` in `(8, 16, 32)`, `OPT_LOWPOWER` in `(0, 1)`, `OPT_LINGER` in `(0, 1, 2, 4, 8)`, `LGMAXBURST` in `(2, 3, 4, 5)`, disjoint, default-slave-0, and overlapping address maps. **36 / 36 proven** (worst PolarFire LUT difference `+4.2%`, `FF` counts identical on every set, `CARRY` differs in 26 sets due to counter carry-chain mapping).
+- **V3:** `interconnect/verif/xbar_reset_v3.py` proves refactored `axilxbar.vhd` equal to `ref/axilxbar.vhd` after reset and around any later reset (>= 2 clocks). Full induction does not converge (length >= 20, ~960k SAT variables), so every set is a bounded proof from reset (roadmap principle 6): 10 clocks (`m1_s1_default_map`, `m1_s2_unmapped_lp`, `m2_s1_masked_linger`), 8 (`m2_s2_default_s0_nolp`), 7 (`m2_s3_unmapped_lp`, `m3_s2_nonpow2_m`), 6 (`m2_s4_wide_32b`, `m4_s4_nolp`) and 5 (`defaults`, `AXIL_LONG_PROOFS=1`, ~560 s; 6 clocks exceed the 900 s limit). **9 / 9 bounded, 0 failed.** With `OPT_LOWPOWER = 0` the unreset payload outputs (`M_AXI_AWADDR/AWPROT`, `M_AXI_WDATA/WSTRB`, `M_AXI_ARADDR/ARPROT`, `S_AXI_BRESP`, `S_AXI_RDATA/RRESP`) are compared per lane while their valid bit is 1 (`hdlproof.check_v3(qualify=...)`, valid vectors split into lanes).
 - **Mutation:** removing the asynchronous reset of the `S_AXI_BVALID` register (`s_bvalid_proc`) fails V3 (`test_forgotten_reset_is_caught_axilxbar`).
 - **Strict VHDL-93 / V4:** `tests/test_vhdl_rules.py` passes all static rules on refactored `axilxbar.vhd`; GHDL analyses `skidbuffer.vhd`, `addrdecode.vhd`, `axilxbar.vhd` and their `ref/` versions with `--std=93 -Wall` (no warnings) and elaborates (`ghdl --synth --std=93`) across multiple generic combinations.
 
@@ -149,9 +152,9 @@ Target families only: Microchip PolarFire (`synth_microchip`) and Intel Cyclone 
 | `m4_s4_nolp` | BOUNDED(6) | 1526 -> 1484 | 56 -> 56 | 696 -> 696 | 0 -> 0 | 1125 -> 1070 | 100 -> 100 | 696 -> 696 | 0 -> 0 |
 
 ```bash
-python3 hdl/vhdl/interconnect/equiv_axilxbar.py
-python3 hdl/vhdl/interconnect/equiv_axilxbar.py --sweep hdl/vhdl/interconnect/sweep_axilxbar.log --jobs 1
-python3 hdl/vhdl/interconnect/xbar_reset_v3.py axilxbar
+python3 hdl/vhdl/interconnect/verif/equiv_axilxbar.py
+python3 hdl/vhdl/interconnect/verif/equiv_axilxbar.py --sweep hdl/vhdl/interconnect/reports/sweep_axilxbar.log --jobs 1
+python3 hdl/vhdl/interconnect/verif/xbar_reset_v3.py axilxbar
 
 ## VHDL-93 — cmd_seq
 
@@ -164,8 +167,8 @@ python3 hdl/vhdl/interconnect/xbar_reset_v3.py axilxbar
 
 Requires Yosys with the GHDL plugin (`yosys -m ghdl`):
 
-- **V1:** `cmd_seq/equiv_cmdseq.py` proves 10 / 10 parameter sets unbounded (`0` unproven, identical FF initial values): `cmd_seq_core` directly via `hdlproof.check_v1`, and `cmd_seq` / `cmd_seq_axi4` compositionally across explicit cut-point boundaries (`u_core`, `u_cmd_seq`) on a single elaboration per side so generic propagation and all RAM contents are checked.
-- **V2:** `cmd_seq/sweep.log`, 48 seeded sets across `cmd_seq_core` (16 sets, `IMEM_AW` 1..16, `DMEM_AW` 1..13, `BUS_TIMEOUT` 0..65535), `cmd_seq` (24 sets, `IMEM_AW` 1..10, `DMEM_AW` 1..9, `ADDR_CHECK` 0/1, `PT_TIMEOUT` 1..65535, `BUS_TIMEOUT` 0..1024, MSB-set 32-bit `FWD_*` masks and empty-subsystem `FWD_BASE=1, FWD_MASK=0`), and `cmd_seq_axi4` (8 sets, `S_ID_WIDTH`/`M_ID_WIDTH` 1..16, including defaults). **48 / 48 proven**.
+- **V1:** `cmd_seq/verif/equiv_cmdseq.py` proves 10 / 10 parameter sets unbounded (`0` unproven, identical FF initial values): `cmd_seq_core` directly via `hdlproof.check_v1`, and `cmd_seq` / `cmd_seq_axi4` compositionally across explicit cut-point boundaries (`u_core`, `u_cmd_seq`) on a single elaboration per side so generic propagation and all RAM contents are checked.
+- **V2:** `cmd_seq/reports/sweep.log`, 48 seeded sets across `cmd_seq_core` (16 sets, `IMEM_AW` 1..16, `DMEM_AW` 1..13, `BUS_TIMEOUT` 0..65535), `cmd_seq` (24 sets, `IMEM_AW` 1..10, `DMEM_AW` 1..9, `ADDR_CHECK` 0/1, `PT_TIMEOUT` 1..65535, `BUS_TIMEOUT` 0..1024, MSB-set 32-bit `FWD_*` masks and empty-subsystem `FWD_BASE=1, FWD_MASK=0`), and `cmd_seq_axi4` (8 sets, `S_ID_WIDTH`/`M_ID_WIDTH` 1..16, including defaults). **48 / 48 proven**.
 - **Mutations & Strict VHDL-93:** `tests/test_cmdseq_vhdl.py` catches 3 / 3 injected mutations (core ALU error, hardcoded `u_core` `SELF_ID` generic, swapped `dmem_proc` priority) and passes `ghdl -a --std=93 -Wall`, `ghdl -e --std=93`, and `ghdl --synth --std=93` across defaults and non-default generics.
 
 ### Resources, Verilog -> VHDL (Yosys)
@@ -182,8 +185,8 @@ On PolarFire (`synth_microchip`), `init` attributes are cleared after `map_ffram
 | `axi4_ids_addr_check` (`cmd_seq_axi4`, 3/2) | 2345 -> 3528 | 1414 -> 1414 | 8 -> 8 | 3180 -> 3335 | 2244 -> 2244 | 0 -> 0 |
 
 ```bash
-python3 hdl/vhdl/cmd_seq/equiv_cmdseq.py
-python3 hdl/vhdl/cmd_seq/equiv_cmdseq.py --sweep hdl/vhdl/cmd_seq/sweep.log --jobs 2
+python3 hdl/vhdl/cmd_seq/verif/equiv_cmdseq.py
+python3 hdl/vhdl/cmd_seq/verif/equiv_cmdseq.py --sweep hdl/vhdl/cmd_seq/reports/sweep.log --jobs 2
 ```
 
 ## VHDL-93 — hexbus (1:1)

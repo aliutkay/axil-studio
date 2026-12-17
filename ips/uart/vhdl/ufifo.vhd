@@ -5,7 +5,7 @@
 --               equal to the Verilog, tests/test_uart_vhdl.py) is ref/ufifo.vhd.
 --               The FORMAL section of the Verilog original is not translated.
 -- Reset       : docs/RESET_STANDARD.md (roadmap step 1.2), checked equal to ref/
---               after reset (bounded V3, vhdl/reset_v3.py). rst_n (added port)
+--               after reset (bounded V3, vhdl/verif/reset_v3.py). rst_n (added port)
 --               resets the pointers, the overflow / underflow flags, the output
 --               source select and the fill asynchronously to their i_reset values
 --               (RST-09); i_flush (renamed from i_reset) stays the synchronous

@@ -13,7 +13,7 @@ A formal miter (SymbiYosys, bounded model check):
 - asserted: every read returns the same data in both, with the same response; while both are idle
   (from the second idle clock on) the output pins and the interrupt pin are equal.
 
-Run in WSL (oss-cad-suite):  tabbypy3 ips/axilgpio/core/teq_gpio.py [--depth N]
+Run in WSL (oss-cad-suite):  tabbypy3 ips/axilgpio/core/verif/teq_gpio.py [--depth N]
 """
 
 import argparse
@@ -26,8 +26,9 @@ import tempfile
 import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-ROOT = os.path.abspath(os.path.join(HERE, "..", "..", ".."))
-sys.path.insert(0, HERE)
+CORE = os.path.dirname(HERE)
+ROOT = os.path.abspath(os.path.join(CORE, "..", "..", ".."))
+sys.path.insert(0, CORE)
 import gpio_regspec as GR          # noqa: E402
 
 ORIG = os.path.join(ROOT, "ips", "axilgpio", "hdl", "axilgpio.v")

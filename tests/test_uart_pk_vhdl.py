@@ -15,8 +15,9 @@ import pytest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 VHDL = os.path.join(ROOT, "ips", "uart", "vhdl")
-if VHDL not in sys.path:
-    sys.path.insert(0, VHDL)
+VERIF = os.path.join(VHDL, "verif")
+if VERIF not in sys.path:
+    sys.path.insert(0, VERIF)
 
 import pk_equiv  # noqa: E402
 from pk_equiv import N, hdlproof  # noqa: E402

@@ -5,7 +5,7 @@
 --               equal to the Verilog, tests/test_uart_vhdl.py) is ref/rxuart.vhd.
 --               The FORMAL section of the Verilog original is not translated.
 -- Reset       : docs/RESET_STANDARD.md (roadmap step 1.2), checked equal to ref/
---               after reset (bounded V3, vhdl/reset_v3.py). rst_n (added port)
+--               after reset (bounded V3, vhdl/verif/reset_v3.py). rst_n (added port)
 --               resets asynchronously every register that i_reset resets, to the
 --               same value (RST-09); zero_baud_counter, which the original only
 --               initialises, resets to '0'. i_rx_reset (renamed from i_reset)

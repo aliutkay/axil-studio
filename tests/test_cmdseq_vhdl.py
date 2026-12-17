@@ -25,7 +25,7 @@ VHDL = os.path.join(ROOT, "hdl", "vhdl", "cmd_seq")
 sys.path.insert(0, os.path.join(ROOT, "scripts"))
 import hdlproof  # noqa: E402
 
-_spec = importlib.util.spec_from_file_location("cmdseq_equiv", os.path.join(VHDL, "equiv_cmdseq.py"))
+_spec = importlib.util.spec_from_file_location("cmdseq_equiv", os.path.join(VHDL, "verif", "equiv_cmdseq.py"))
 equiv = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(equiv)
 

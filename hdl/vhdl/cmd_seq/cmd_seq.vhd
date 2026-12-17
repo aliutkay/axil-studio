@@ -6,7 +6,7 @@
 --               ref/cmd_seq.vhd. The `ifdef FORMAL section of the Verilog
 --               original is not translated.
 -- Reset       : docs/RESET_STANDARD.md (roadmap step 3.4, part 2), checked
---               equal to ref/ after reset (V3, cmdseq_reset_v3.py).
+--               equal to ref/ after reset (V3, verif/cmdseq_reset_v3.py).
 --               S_AXI_ARESETN comes from a reset bridge (RST-01, RST-21) and
 --               drives all control processes directly (no inverted rst net,
 --               RST-04, RST-13) and u_core.rst_n. Every control process resets
