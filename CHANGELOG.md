@@ -18,6 +18,19 @@ Geliştirme aşamaları: **early-alpha → alpha → beta → release**. AXIL St
 
 
 
+## early-alpha 0.1.119 — axilgen VHDL çıktısı, 2. parti: tüm özellikler (3.3)
+
+- `axil_studio/core/axilgen_vhdl.py`: 2. partinin özellikleri de VHDL üretiyor: sayaçlar (artırma /
+  azaltma değerleri, doyum, eşikler, taşma), geniş register'lar (64 / 128 bit) ve yazma / okuma
+  tamponları, tampon tetikleri, dış register'lar, bellek pencereleri. Artık her axilgen özelliğinin VHDL
+  çıktısı var.
+- Denklik (`scripts/axilgen_vhdl_eq.py`): 15 harita x 4 ayar = 60 / 60, VHDL çıktısı V5 ile kanıtlı Verilog
+  çıktısına reset bırakıldıktan sonra clock clock eşit (sınırlı: 16 clock; skid buffer'lı `sparse` 12,
+  `wide` / `trig` 8, çünkü 16 clock 30 dakikayı aşıyor); 10 / 10 hata enjeksiyonu yakalandı. Miter,
+  senkronlayıcı girişlerinin reset çevresinde boşta olduğunu varsayar (VHDL senkronlayıcıları resette 0'lanır,
+  Verilog'unkiler resetlenmez) ve OPT_LOWPOWER kapalıyken okuma verisini yalnızca RVALID varken karşılaştırır.
+- Testler: `tests/test_axilgen_vhdl.py`, `tests/test_axilgen_vhdl_eq.py` genişletildi.
+
 ## early-alpha 0.1.118 — axilgen VHDL çıktısı, 1. parti: düz register'lar (3.3)
 
 - `axil_studio/core/axilgen_vhdl.py` (yeni): `gen_vhdl(spec)` aynı register haritasından VHDL-93 sarmalayıcı

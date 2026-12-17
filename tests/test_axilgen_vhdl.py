@@ -1,12 +1,12 @@
-"""Tests for axil_studio.core.axilgen_vhdl (roadmap step 3.3 batch 1).
+"""Tests for axil_studio.core.axilgen_vhdl (roadmap step 3.3).
 
 Verifies:
 1. Shared hdl/vhdl/common/skidbuffer.vhd matches ips/uart/vhdl/skidbuffer.vhd.
 2. Static V4 VHDL-93 rules (ASCII, no signal :=, reset-only async branch, no VHDL-2008)
-   plus entity/generic/port parity with gen_verilog on every batch-1 map and .hdlspec.json.
-3. Unsupported batch-2 features (counters, wide/buffered registers, external, mem) raise SpecError.
+   plus entity/generic/port parity with gen_verilog on every V5 map and IP .hdlspec.json.
+3. Invalid specs still raise SpecError.
 4. GHDL strict VHDL-93 analysis (-Wall) and elaboration across all 4 (OPT_SKIDBUFFER, OPT_LOWPOWER) pairs.
-5. Yosys + GHDL plugin synthesis for every batch-1 map.
+5. Yosys + GHDL plugin synthesis for every map.
 6. Self-checking GHDL simulation sanity check for allkinds and err_rw.
 """
 
@@ -34,29 +34,6 @@ from axil_studio.core.axilgen import FieldSpec as F, ModuleSpec, RegSpec as R, S
 SKID_COMMON = ROOT / "hdl" / "vhdl" / "common" / "skidbuffer.vhd"
 SKID_UART = ROOT / "ips" / "uart" / "vhdl" / "skidbuffer.vhd"
 
-BATCH1_V5_NAMES = ("allkinds", "single", "readonly", "sparse", "rdl", "hwb", "swe", "err")
-BATCH2_V5_NAMES = ("wide", "cnt", "trig", "ext", "ext2", "mem", "memonly")
-
-BATCH1_HDLSPEC_NAMES = (
-    "example_ip_axil",
-    "example_nopk",
-    "far",
-    "hwb_props",
-    "only_const",
-    "only_ro",
-    "rdl_kinds",
-    "swe_fields",
-    "w1c32",
-)
-BATCH2_HDLSPEC_NAMES = (
-    "cnt_fields",
-    "ext_regs",
-    "mem_win",
-    "trig_bufs",
-    "wide_regs",
-)
-
-
 def _err_rw_spec():
     return ModuleSpec(
         "v5_err_rw",
@@ -71,16 +48,17 @@ def _err_rw_spec():
     )
 
 
-def _batch1_specs():
-    specs = [(f"v5:{name}", V5.SPECS[name]) for name in BATCH1_V5_NAMES]
+def _all_specs():
+    specs = [(f"v5:{name}", spec) for name, spec in V5.SPECS.items()]
     specs.append(("synthetic:err_rw", _err_rw_spec()))
-    for name in BATCH1_HDLSPEC_NAMES:
-        d = hdlspec.load(str(ROOT / "tests" / "data" / "hdl" / f"{name}.hdlspec.json"))
-        specs.append((f"hdlspec:{name}", hdlspec._ip_spec(d)))
+    for path in sorted((ROOT / "tests" / "data" / "hdl").glob("*.hdlspec.json")):
+        d = hdlspec.load(str(path))
+        if d.get("format") == hdlspec.IP_FORMAT:
+            specs.append((f"hdlspec:{path.name.removesuffix('.hdlspec.json')}", hdlspec._ip_spec(d)))
     return specs
 
 
-BATCH1_SPECS = _batch1_specs()
+ALL_SPECS = _all_specs()
 
 needs_ghdl = pytest.mark.skipif(not shutil.which("ghdl"), reason="ghdl not installed")
 needs_ghdl_plugin = pytest.mark.skipif(
@@ -154,7 +132,7 @@ def _parse_verilog_ports(verilog_text):
     return ports
 
 
-@pytest.mark.parametrize("label,spec", BATCH1_SPECS, ids=[s[0] for s in BATCH1_SPECS])
+@pytest.mark.parametrize("label,spec", ALL_SPECS, ids=[s[0] for s in ALL_SPECS])
 def test_v4_static_rules_and_interface_parity(label, spec, tmp_path):
     vhdl = GV.gen_vhdl(spec)
     vlog = G.gen_verilog(spec)
@@ -184,34 +162,19 @@ def test_v4_static_rules_and_interface_parity(label, spec, tmp_path):
     assert _parse_vhdl_ports(vhdl) == _parse_verilog_ports(vlog)
 
 
-@pytest.mark.parametrize("name", BATCH2_V5_NAMES)
-def test_batch2_v5_specs_raise_spec_error(name):
-    with pytest.raises(SpecError, match="not yet in the VHDL output \\(roadmap 3\\.3 batch 2\\)"):
-        GV.gen_vhdl(V5.SPECS[name])
-
-
-@pytest.mark.parametrize("name", BATCH2_HDLSPEC_NAMES)
-def test_batch2_hdlspecs_raise_spec_error(name):
-    d = hdlspec.load(str(ROOT / "tests" / "data" / "hdl" / f"{name}.hdlspec.json"))
-    spec = hdlspec._ip_spec(d)
-    with pytest.raises(SpecError, match="not yet in the VHDL output \\(roadmap 3\\.3 batch 2\\)"):
-        GV.gen_vhdl(spec)
-
-
 @pytest.mark.parametrize(
     "spec",
     [
-        ModuleSpec("u_cnt", "", [R("C", 0x00, fields=[F("C", 0, 8, "RW", counter=True)])]),
-        ModuleSpec("u_wide", "", [R("W", 0x00, regwidth=64, fields=[F("W", 0, 64, "RW")])]),
-        ModuleSpec("u_bw", "", [R("W", 0x00, buffer_writes=True, wbuffer_trigger="true", fields=[F("W", 0, 32, "RW")])]),
-        ModuleSpec("u_br", "", [R("W", 0x00, buffer_reads=True, rbuffer_trigger="true", fields=[F("W", 0, 32, "RO")])]),
-        ModuleSpec("u_ext", "", [R("E", 0x00, external=True, fields=[F("D", 0, 32, "RW")])]),
-        ModuleSpec("u_mem", "", [R("M", 0x00, external=True, mementries=4, fields=[F("D", 0, 32, "RW")])]),
+        ModuleSpec("u_empty", "", []),
+        ModuleSpec("u_ovl", "", [R("A", 0x00, fields=[F("X", 0, 4, "RW"), F("Y", 3, 2, "RW")])]),
+        ModuleSpec("u_cnt_ro", "", [R("C", 0x00, fields=[F("C", 0, 8, "RO", counter=True)])]),
+        ModuleSpec("u_ext_bw", "", [R("E", 0x00, external=True, buffer_writes=True, fields=[F("D", 0, 32, "RW")])]),
+        ModuleSpec("u_mem_np2", "", [R("M", 0x00, external=True, mementries=3, fields=[F("D", 0, 32, "RW")])]),
     ],
-    ids=["counter", "regwidth64", "buffer_writes", "buffer_reads", "external", "mementries"],
+    ids=["empty", "overlap", "counter_on_ro", "external_buffer_writes", "mementries_not_pow2"],
 )
-def test_unsupported_batch2_features_raise_spec_error(spec):
-    with pytest.raises(SpecError, match="not yet in the VHDL output \\(roadmap 3\\.3 batch 2\\)"):
+def test_invalid_spec_raises_spec_error(spec):
+    with pytest.raises(SpecError):
         GV.gen_vhdl(spec)
 
 
@@ -228,7 +191,7 @@ def _ghdl_analyze(workdir, vhd_path):
 
 
 @needs_ghdl
-@pytest.mark.parametrize("label,spec", BATCH1_SPECS, ids=[s[0] for s in BATCH1_SPECS])
+@pytest.mark.parametrize("label,spec", ALL_SPECS, ids=[s[0] for s in ALL_SPECS])
 def test_ghdl_strict_93_and_elaboration(label, spec, tmp_path):
     _ghdl_analyze(tmp_path, SKID_COMMON)
     vhd_file = tmp_path / f"{spec.module}.vhd"
@@ -273,13 +236,13 @@ def test_ghdl_strict_93_and_elaboration(label, spec, tmp_path):
 
 
 @needs_ghdl_plugin
-@pytest.mark.parametrize("label,spec", BATCH1_SPECS, ids=[s[0] for s in BATCH1_SPECS])
+@pytest.mark.parametrize("label,spec", ALL_SPECS, ids=[s[0] for s in ALL_SPECS])
 def test_yosys_ghdl_synth(label, spec, tmp_path):
     vhd_file = tmp_path / f"{spec.module}.vhd"
     vhd_file.write_text(GV.gen_vhdl(spec), encoding="ascii")
 
     for generics in ("", "-gOPT_SKIDBUFFER=true -gOPT_LOWPOWER=true "):
-        if generics and label not in ("v5:allkinds", "v5:rdl", "v5:hwb", "v5:swe", "v5:err", "synthetic:err_rw"):
+        if generics and not (label.startswith("v5:") or label == "synthetic:err_rw"):
             continue
         cmd = f"ghdl --std=93c {generics}{SKID_COMMON.as_posix()} {vhd_file.as_posix()} -e {spec.module}; synth"
         r = subprocess.run(
