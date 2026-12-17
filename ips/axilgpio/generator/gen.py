@@ -22,7 +22,7 @@ def compute(s):
     if dflt >> n:
         r.errors.append({"en": f"outputs after reset: 0x{dflt:X} has bits above o_gpio[{n - 1}]",
                          "tr": f"reset sonrası çıkışlar: 0x{dflt:X}, o_gpio[{n - 1}] üstünde bit içeriyor"})
-    r.params = {"NOUT": n, "NIN": s["inputs"], "DEFAULT_OUTPUT": f"{n}'h{dflt:X}",
+    r.params = {"NOUT": n, "NIN": s["inputs"], "DEFAULT_OUTPUT": f"32'h{dflt:08X}",
                 "OPT_SKIDBUFFER": f"1'b{int(s['skid'])}", "C_AXI_ADDR_WIDTH": 5}
     r.summary = {"en": f"{n} outputs, {s['inputs']} inputs", "tr": f"{n} çıkış, {s['inputs']} giriş"}
     r.info = [("o_gpio", f"[{n - 1}:0]"),

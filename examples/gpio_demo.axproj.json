@@ -7,8 +7,9 @@
       "name": "GPIO",
       "desc": "ZipCPU axilgpio",
       "sources": [
-        "@studio/hdl/v2005/common/skidbuffer.v",
-        "@studio/ips/axilgpio/hdl/axilgpio.v"
+        "@studio/hdl/vhdl/common/skidbuffer.vhd",
+        "@studio/ips/axilgpio/vhdl/axilgpio.vhd",
+        "@studio/ips/axilgpio/vhdl/axilgpio_pk.vhd"
       ],
       "registers": [
         {

@@ -31,7 +31,10 @@ from . import axilgen as G
 from . import cmdseq
 from . import generators as GN
 from . import hdlspec as H
+from . import ipwrap as W
+from . import regtemplate as T
 from . import sources as SRC
+from . import vhdlparse as VP
 from axil_studio.i18n import tr
 
 FORMAT = "axil-hdl-export"
@@ -40,7 +43,8 @@ FILELIST = "files.f"
 COMMON = "common"
 XBAR_GROUP = "interconnect"
 CMD_SEQ_GROUP = "cmd_seq"
-SKIP_SUFFIXES = ("_inst.v", "_tb.v")          # templates and testbenches: not part of a design
+SKIP_SUFFIXES = ("_inst.v", "_tb.v", "_inst.vhd", "_tb.vhd")          # templates and testbenches: not part of a design
+HDL_EXTS = {".v", ".sv", ".vhd", ".vhdl"}
 
 
 class ExportError(ValueError):
@@ -135,12 +139,27 @@ def plan(project, gens=None, project_dir=""):
             if errs:
                 raise G.SpecError("; ".join(errs))
             hd = H.ip_hdlspec(spec)
-            for name in H.verilog_names(hd):
+            for name in H.vhdl_names(hd):
                 if not name.endswith(SKIP_SUFFIXES):
-                    add_text(grp, "slave", owner, name, lambda hd=hd, name=name: H.verilog(hd, name))
+                    add_text(grp, "slave", owner, name, lambda hd=hd, name=name: H.vhdl(hd, name))
             add_sources(grp, owner, SRC.SLAVE_SOURCES, "")
         except (G.SpecError, H.HdlSpecError, ValueError) as exc:
             p.errors.append(tr("{0}: the register map has errors: {1}").format(owner, exc))
+
+    def add_ipwrap(grp, owner, defn, values, base_dir):
+        w = W.build(defn, values, owner.lower(), base_dir)
+        if w.errors:
+            for err in w.errors:
+                p.errors.append(f"{owner}: {err}")
+            return
+        add_sources(grp, owner, SRC.SLAVE_SOURCES, "")
+        if w.core_sources:
+            add_sources(grp, owner, w.core_sources, "")
+        add_text(grp, "slave", owner, f"{w.name}_regs.vhd", lambda t=w.regs_vhdl: t)
+        add_text(grp, "block", owner, f"{w.top_name}.vhd", lambda t=w.top_vhdl: t)
+        if w.mode == "wrapper" and defn.get("packed", True):
+            pk_text = VP.gen_vhdl_pack_wrapper(VP.parse_entity(w.top_vhdl), f"{w.name}_pk")
+            add_text(grp, "block", owner, f"{w.name}_pk.vhd", lambda t=pk_text: t)
 
     # ---- IPs placed in the address map
     used: Dict[str, list] = {}
@@ -150,9 +169,19 @@ def plan(project, gens=None, project_dir=""):
     p.rows = GN.rows(project, gens)
     rows = {n: (g, k) for n, g, k in p.rows}
     stored = (project.hdl_gen or {}).get("blocks", {})
+    ipwrap_owners = set()
     for ipname, insts in used.items():
         ip = project.get_ip(ipname)
         grp = group(ip.name)
+        if W.is_ip_definition(ip.regspec):
+            param_names = {pm["name"] for pm in T.parameters(ip.regspec)}
+            for i in insts:
+                e = stored.get(i.name, {})
+                raw_vals = e.get("params") or e.get("settings") or {}
+                vals = {k: v for k, v in raw_vals.items() if k in param_names}
+                add_ipwrap(grp, i.name, ip.regspec, vals, project_dir)
+                ipwrap_owners.add(i.name)
+            continue
         gen = gens.get(ip.hdl_gen) if ip.hdl_gen else None
         # instances with a register map of their own (made by their generator from their settings):
         # their own slave and HDL files; the IP's sources they all drop are left out
@@ -163,7 +192,8 @@ def plan(project, gens=None, project_dir=""):
         if ip.sources:
             add_sources(grp, ip.name, ip.sources, project_dir, drop)
         elif gen is not None:
-            add_sources(grp, ip.name, gen.sources, gen.folder, drop)
+            gsrcs = gen.vhdl_sources if gen.is_vhdl and gen.vhdl_sources else gen.sources
+            add_sources(grp, ip.name, gsrcs, gen.folder, drop)
         if _has_slave(ip):
             if len(own) < len(insts):
                 add_slave(grp, ip.name, ip)
@@ -176,6 +206,8 @@ def plan(project, gens=None, project_dir=""):
 
     # ---- HDL Generator blocks (instances of IPs with a generator, blocks added by hand)
     for name, (gid, kind) in rows.items():
+        if name in ipwrap_owners:
+            continue
         gen = gens.get(gid)
         if kind == "instance":
             inst = project.get_instance(name)
@@ -186,15 +218,17 @@ def plan(project, gens=None, project_dir=""):
             p.errors.append(tr("{0}: generator '{1}' not found").format(name, gid))
             continue
         if kind in ("block", "master"):
-            add_sources(grp, name, gen.sources, gen.folder)
+            gsrcs = gen.vhdl_sources if gen.is_vhdl and gen.vhdl_sources else gen.sources
+            add_sources(grp, name, gsrcs, gen.folder)
         e = stored.get(name, {})
         if not e.get("params") and not e.get("regspec"):
             p.warnings.append(tr("{0}: not configured yet, the generator's defaults are used").format(name))
         if not gen.wrap:            # the generator writes the instance's HDL (its files, above)
             continue
-        add_text(grp, "block", name, GN.module_name(name) + ".v",
+        ext = GN.block_ext(gen)
+        add_text(grp, "block", name, GN.module_name(name) + ext,
                  lambda gen=gen, name=name, e=e: GN.block_text(gen, name, e.get("params") or {}, e.get("summary", "")))
-        add_text(grp, "block", name, GN.axi_module_name(name) + ".v",
+        add_text(grp, "block", name, GN.axi_module_name(name) + ext,
                  lambda gen=gen, name=name, e=e: GN.axi_block_text(gen, name, e.get("params") or {},
                                                                     e.get("summary", "")))
 
@@ -209,8 +243,8 @@ def plan(project, gens=None, project_dir=""):
                 p.errors.append(tr("{0}: {1}").format(s.module, "; ".join(errs)))
                 continue
             xd = H.xbar_hdlspec(s)
-            for name in H.verilog_names(xd):
-                add_text(grp, "xbar", s.module, name, lambda xd=xd, name=name: H.verilog(xd, name))
+            for name in H.vhdl_names(xd):
+                add_text(grp, "xbar", s.module, name, lambda xd=xd, name=name: H.vhdl(xd, name))
 
     # ---- command sequencer subsystems
     seqs = [b for b in project.bridges() if b.sequencer]
@@ -219,6 +253,12 @@ def plan(project, gens=None, project_dir=""):
         add_sources(grp, CMD_SEQ_GROUP, SRC.CMD_SEQ_SOURCES, "")
         for b in seqs:
             add_text(grp, "cmd_seq", b.name, cmdseq.pk_name(b) + ".v", lambda b=b: cmdseq.pk_wrapper(b, project))
+
+    # ---- common reset_bridge.vhd whenever any VHDL is exported
+    has_vhdl = any(os.path.splitext(it.src)[1].lower() in (".vhd", ".vhdl") for it in statics.values()) or \
+        any(os.path.splitext(it.name)[1].lower() in (".vhd", ".vhdl") for it in generated)
+    if has_vhdl:
+        add_sources(COMMON, COMMON, [SRC.RESET_BRIDGE_SOURCE], "")
 
     # ---- one copy per file: shared ones to ip/common/, then check names
     for it in statics.values():
@@ -246,6 +286,18 @@ def plan(project, gens=None, project_dir=""):
             continue
         p.errors.append(tr("Two different files named {0}: {1} ({2}) and {3} ({4})").format(
             it.name, other.entry or other.rel, other.owner, it.entry or it.rel, it.owner))
+    by_stem: Dict[str, Item] = {}
+    for it in keep:
+        stem, ext = os.path.splitext(it.name)
+        if ext.lower() not in HDL_EXTS:
+            continue
+        skey = stem.lower()
+        other = by_stem.get(skey)
+        if other is not None and other.name.lower() != it.name.lower():
+            p.errors.append(tr("Conflicting HDL files for '{0}': {1} ({2}) and {3} ({4})").format(
+                stem, other.entry or other.rel, other.owner, it.entry or it.rel, it.owner))
+        else:
+            by_stem[skey] = it
     groups = ([COMMON] if any(i.group == COMMON for i in keep) else []) + order
     rank = {g: k for k, g in enumerate(groups)}
     # a generated slave needs nothing but common files (an IP's own top may instantiate it, as
@@ -413,12 +465,15 @@ def blocks(project, pl: Plan):
             continue
         insts = [i for i, d in used if d is ip]
         gen_insts = [i for i in insts if rows.get(i.name, ("", ""))[1] == "instance"]
-        if gen_insts:
-            for i in gen_insts:
+        if gen_insts or W.is_ip_definition(ip.regspec):
+            for i in (gen_insts if gen_insts else insts):
                 e = stored.get(i.name, {})
-                owners = {i.name} if project.definition_of(i) is not ip else {ip.name, i.name}
-                out.append(Block(f"instance:{i.name}", "slaves", i.name, "instance", ip.name, rows[i.name][0], i.base,
-                                 bool(e.get("params") or e.get("regspec")), ip.name, of({ip.name}, owners)))
+                owners = {i.name} if (W.is_ip_definition(ip.regspec) or project.definition_of(i) is not ip) else {ip.name, i.name}
+                gid = rows[i.name][0] if i.name in rows else ""
+                conf = bool(e.get("params") or e.get("regspec")) if gid else True
+                bkind = "instance" if gid else "slave"
+                out.append(Block(f"{bkind}:{i.name}", "slaves", i.name, bkind, ip.name, gid,
+                                 i.base, conf, ip.name, of({ip.name}, owners)))
             done.add(ip.name)
             continue
         kind = "slave" if _has_slave(ip) else "source"

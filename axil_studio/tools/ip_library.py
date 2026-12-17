@@ -1148,7 +1148,7 @@ class SourcesDialog(QDialog):
 
     def add_files(self):
         paths, _ = QFileDialog.getOpenFileNames(self, tr("HDL files"), self.base_dir,
-                                                tr("HDL (*.v *.sv *.vh *.svh *.vhd *.vhdl);;All files (*)"))
+                                                tr("VHDL (*.vhd *.vhdl);;HDL (*.vhd *.vhdl *.v *.sv *.vh *.svh);;All files (*)"))
         have = {os.path.normcase(SRC.resolve(s, self.base_dir)) for s in self.sources()}
         for p in paths:
             if os.path.normcase(os.path.normpath(p)) not in have:

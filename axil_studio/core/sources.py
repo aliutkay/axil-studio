@@ -15,10 +15,11 @@ from axil_studio import ROOT
 STUDIO = "@studio/"
 
 # HDL shipped with AXIL Studio that the generated files need (core/export.py)
-XBAR_SOURCES = ["@studio/hdl/v2005/common/skidbuffer.v", "@studio/hdl/v2005/interconnect/addrdecode.v",
-                "@studio/hdl/v2005/interconnect/axilxbar.v"]
+XBAR_SOURCES = ["@studio/hdl/vhdl/common/skidbuffer.vhd", "@studio/hdl/vhdl/interconnect/addrdecode.vhd",
+                "@studio/hdl/vhdl/interconnect/axilxbar.vhd"]
 CMD_SEQ_SOURCES = ["@studio/hdl/cmd_seq/rtl/cmd_seq_core.v", "@studio/hdl/cmd_seq/rtl/cmd_seq.v"]
-SLAVE_SOURCES = ["@studio/hdl/v2005/common/skidbuffer.v"]      # a generated slave with OPT_SKIDBUFFER
+SLAVE_SOURCES = ["@studio/hdl/vhdl/common/skidbuffer.vhd"]      # a generated slave with OPT_SKIDBUFFER
+RESET_BRIDGE_SOURCE = "@studio/hdl/vhdl/common/reset_bridge.vhd"
 
 
 def resolve(path, base_dir=""):

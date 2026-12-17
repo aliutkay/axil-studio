@@ -79,35 +79,44 @@ def test_one_copy_of_every_file_and_compile_order():
     assert len(names) == len(set(names))                     # no file twice
     assert pl.groups == ["common", "axilgpio", "uart", "hexbus", "interconnect", "cmd_seq"]
     shared = {i.name for i in pl.in_group("common")}
-    # skidbuffer: GPIO, UART and axilxbar; rxuartlite / txuartlite: UART and the hexbus master
-    assert shared == {"skidbuffer.v", "rxuartlite.v", "txuartlite.v"}
+    # skidbuffer.vhd: GPIO, UART and axilxbar; reset_bridge.vhd: shared reset sync for VHDL
+    assert shared == {"skidbuffer.vhd", "reset_bridge.vhd"}
     uart = [i.name for i in pl.in_group("uart")]
-    assert uart.index("axiluart_phy.v") < uart.index("uart1_pk.v")     # sources before the blocks
-    assert not any(n.endswith(("_inst.v", "_tb.v", ".md", ".json")) for n in names)
+    assert uart.index("axiluart_phy.vhd") < uart.index("uart1_pk.vhd")   # sources before the blocks
+    assert not any(n.endswith(("_inst.v", "_tb.v", "_inst.vhd", "_tb.vhd", ".md", ".json")) for n in names)
+    # Only cmd_seq and hexbus emit Verilog
+    v_groups = {i.group for i in pl.items if i.name.endswith(".v")}
+    assert v_groups == {"hexbus", "cmd_seq"}
 
 
 def test_conflicting_files_stop_the_export(tmp_path):
     p = Project.load(RS485)
-    other = tmp_path / "skidbuffer.v"
-    other.write_text("module skidbuffer; endmodule\n")
+    other = tmp_path / "skidbuffer.vhd"
+    other.write_text("-- other skidbuffer\n")
     p.get_ip("axilgpio").sources = p.get_ip("axilgpio").sources + [str(other)]
     pl = E.plan(p, _gens(), os.path.dirname(RS485))
-    assert any("skidbuffer.v" in e for e in pl.errors)
+    assert any("skidbuffer.vhd" in e for e in pl.errors)
     with pytest.raises(E.ExportError):
         E.write(pl, str(tmp_path / "out"))
     assert not (tmp_path / "out").exists()
+    # stem clash: Verilog skidbuffer.v alongside VHDL skidbuffer.vhd must also be refused
+    v_skid = tmp_path / "skidbuffer.v"
+    v_skid.write_text("module skidbuffer; endmodule\n")
+    p.get_ip("axilgpio").sources[-1] = str(v_skid)
+    pl_clash = E.plan(p, _gens(), os.path.dirname(RS485))
+    assert any("skidbuffer" in e for e in pl_clash.errors)
     # the same file reached through another path is not a conflict: one copy
-    same = tmp_path / "copy" / "skidbuffer.v"
+    same = tmp_path / "copy" / "skidbuffer.vhd"
     same.parent.mkdir()
-    shutil.copy(os.path.join(ROOT, "hdl", "v2005", "common", "skidbuffer.v"), same)
+    shutil.copy(os.path.join(ROOT, "hdl", "vhdl", "common", "skidbuffer.vhd"), same)
     p.get_ip("axilgpio").sources[-1] = str(same)
     assert not E.plan(p, _gens(), os.path.dirname(RS485)).errors
 
 
 def test_missing_source_is_an_error():
     p = Project.load(RS485)
-    p.get_ip("axilgpio").sources.append("nowhere/gone.v")
-    assert any("gone.v" in e for e in E.plan(p, _gens(), os.path.dirname(RS485)).errors)
+    p.get_ip("axilgpio").sources.append("nowhere/gone.vhd")
+    assert any("gone.vhd" in e for e in E.plan(p, _gens(), os.path.dirname(RS485)).errors)
 
 
 def test_write_keeps_unchanged_files_and_cleans_up_only_its_own(tmp_path):
@@ -119,26 +128,127 @@ def test_write_keeps_unchanged_files_and_cleans_up_only_its_own(tmp_path):
     m = json.loads((tmp_path / "x" / E.MANIFEST).read_text())
     assert [f["path"] for f in m["files"]] == [i.rel for i in pl.items]
     (tmp_path / "x" / "ip" / "notes.txt").write_text("mine")        # a user file: never touched
-    stamp = os.path.getmtime(os.path.join(out, "ip", "axilgpio", "axilgpio.v"))
+    stamp = os.path.getmtime(os.path.join(out, "ip", "axilgpio", "axilgpio.vhd"))
     res = E.write(pl, out)
     assert not res["written"] and len(res["unchanged"]) == len(pl.items)
-    assert os.path.getmtime(os.path.join(out, "ip", "axilgpio", "axilgpio.v")) == stamp
+    assert os.path.getmtime(os.path.join(out, "ip", "axilgpio", "axilgpio.vhd")) == stamp
     # the GPIO goes: its files are removed, one changed by hand stays
-    (tmp_path / "x" / "ip" / "axilgpio" / "gpio_pk.v").write_text("// edited\n")
+    (tmp_path / "x" / "ip" / "axilgpio" / "gpio_pk.vhd").write_text("-- edited\n")
     for inst in [i for i, _ in p.walk() if i.ip == "axilgpio"]:
         inst.ip = ""                                      # an external slave now
     res = E.write(E.plan(p, _gens(), os.path.dirname(RS485)), out)
-    assert "ip/axilgpio/axilgpio.v" in res["removed"] and res["kept"] == ["ip/axilgpio/gpio_pk.v"]
+    assert "ip/axilgpio/axilgpio.vhd" in res["removed"] and res["kept"] == ["ip/axilgpio/gpio_pk.vhd"]
     assert (tmp_path / "x" / "ip" / "notes.txt").read_text() == "mine"
-    assert (tmp_path / "x" / "ip" / "common" / "skidbuffer.v").exists() or \
-        (tmp_path / "x" / "ip" / "uart" / "skidbuffer.v").exists()
+    assert (tmp_path / "x" / "ip" / "common" / "skidbuffer.vhd").exists()
 
 
-@pytest.mark.skipif(not shutil.which("iverilog"), reason="needs iverilog")
-def test_exported_design_compiles(tmp_path):
-    """Everything files.f lists compiles together: nothing missing, no module twice."""
+@pytest.mark.skipif(not shutil.which("ghdl"), reason="needs ghdl")
+def test_exported_design_analyzes_and_elaborates_ghdl(tmp_path):
+    """Exported VHDL files analyze in files.f order and tops elaborate cleanly with GHDL."""
     pl = _plan(RS485)
-    E.write(pl, str(tmp_path))
-    files = [str(tmp_path / f) for f in (tmp_path / E.FILELIST).read_text().split()]
-    res = subprocess.run(["iverilog", "-g2005", "-o", os.devnull] + files, capture_output=True, text=True)
-    assert res.returncode == 0, res.stderr[-3000:]
+    assert not pl.errors
+    rs_dir = tmp_path / "rs485"
+    E.write(pl, str(rs_dir))
+    files = (rs_dir / E.FILELIST).read_text().split()
+    vhds = [str(rs_dir / f) for f in files if f.endswith((".vhd", ".vhdl"))]
+    assert vhds and not any(os.path.basename(f) == "skidbuffer.v" for f in files)
+    work = rs_dir / "work"
+    work.mkdir()
+    res = subprocess.run(["ghdl", "-a", "--std=93", "-Wall", f"--workdir={work}"] + vhds,
+                         capture_output=True, text=True)
+    assert res.returncode == 0 and not res.stderr.strip(), res.stdout + res.stderr
+    for top in ("axil_xbar_SEQ_MAIN", "axil_xbar_SEQ_MAIN_pk",
+                "axil_xbar_SEQ_UART", "axil_xbar_SEQ_UART_pk",
+                "uart1_pk", "uart2_pk", "gpio_pk"):
+        er = subprocess.run(["ghdl", "-e", "--std=93", f"--workdir={work}", top],
+                            cwd=work, capture_output=True, text=True)
+        assert er.returncode == 0 and not er.stderr.strip(), (top, er.stdout + er.stderr)
+
+
+def test_pure_vhdl_project_exports_no_verilog(tmp_path):
+    """A project without cmd_seq/hexbus exports only .vhd files (zero .v, zero skidbuffer.v)."""
+    from axil_studio.core import addrmap as A
+    from axil_studio.core import axilgen as G
+    from tests.helpers import tiny_spec
+
+    p = Project.load(os.path.join(EX, "gpio_demo.axproj.json"))
+    p.interconnect = {"masters": [{"name": "cpu"}]}
+    gpio_lib_dir = os.path.join(ROOT, "ips", "axilgpio")
+    gpio_ip = IPLibrary.load(os.path.join(gpio_lib_dir, "axilgpio.axlib.json")).entries[0].definition()
+    gpio_ip.sources = SRC.rebase(gpio_ip.sources, gpio_lib_dir, str(tmp_path))
+    p.ips[0] = gpio_ip
+    p.instances[0].ip = gpio_ip.name
+    custom = G.to_ipblock(tiny_spec())
+    p.ips.append(custom)
+    A.add_instance(p, custom.name, "REG_0")
+    A.readdress(p)
+
+    pl = E.plan(p, _gens(), str(tmp_path))
+    assert not pl.errors, pl.errors
+    out = tmp_path / "vhdl_out"
+    E.write(pl, str(out))
+    listed = (out / E.FILELIST).read_text().split()
+    assert listed and all(f.endswith((".vhd", ".vhdl")) for f in listed), listed
+    assert not any(f.endswith((".v", ".sv")) for f in listed), listed
+    assert "ip/common/skidbuffer.vhd" in listed
+    assert "ip/common/reset_bridge.vhd" in listed
+    if shutil.which("ghdl"):
+        work = out / "work"
+        work.mkdir()
+        ar = subprocess.run(["ghdl", "-a", "--std=93", "-Wall", f"--workdir={work}"] + [str(out / f) for f in listed],
+                            capture_output=True, text=True)
+        assert ar.returncode == 0 and not ar.stderr.strip(), ar.stdout + ar.stderr
+        for top in ("gpio_0_pk", f"{custom.name}_pk", "axil_xbar", "axil_xbar_pk"):
+            er = subprocess.run(["ghdl", "-e", "--std=93", f"--workdir={work}", top],
+                                cwd=work, capture_output=True, text=True)
+            assert er.returncode == 0 and not er.stderr.strip(), (top, er.stdout + er.stderr)
+
+
+def test_d9_ipwrap_exports_vhdl_and_analyzes_ghdl(tmp_path):
+    """D9/D13 ipwrap IP definition exports only VHDL (core + generated regs + top wrapper)."""
+    from axil_studio.core import addrmap as A
+    from axil_studio.core import axilgen as G
+    from axil_studio.core import regtemplate as RT
+
+    regspec_path = os.path.join(ROOT, "ips", "axilgpio", "core", "axilgpio_regs.regspec.json")
+    with open(regspec_path, encoding="utf-8") as fh:
+        raw_regspec = json.load(fh)
+    # Elaborate register map metadata for Project/addrmap while keeping template regspec for ipwrap export
+    spec, _ = RT.elaborate(raw_regspec)
+    ip = G.to_ipblock(spec)
+    ip.regspec = raw_regspec
+    ip.name = "GPIO_CORE"
+    ip.sources = [
+        "@studio/hdl/vhdl/common/skidbuffer.vhd",
+        "@studio/ips/axilgpio/core/axilgpio_core.vhd",
+    ]
+    p = Project("d9_test", [ip], "", interconnect={"masters": [{"name": "cpu"}]})
+    A.add_instance(p, ip.name, "GPIO_0")
+    A.readdress(p)
+
+    pl = E.plan(p, _gens(), os.path.dirname(regspec_path))
+    assert not pl.errors, pl.errors
+    out = tmp_path / "d9_out"
+    E.write(pl, str(out))
+    listed = (out / E.FILELIST).read_text().split()
+    assert listed and all(f.endswith((".vhd", ".vhdl")) for f in listed), listed
+    assert any(os.path.basename(f) == "axilgpio_core.vhd" for f in listed)
+    assert "ip/common/skidbuffer.vhd" in listed
+    assert "ip/common/reset_bridge.vhd" in listed
+    if shutil.which("ghdl"):
+        work = out / "work"
+        work.mkdir()
+        ar = subprocess.run(["ghdl", "-a", "--std=93", "-Wall", f"--workdir={work}"] + [str(out / f) for f in listed],
+                            capture_output=True, text=True)
+        assert ar.returncode == 0 and not ar.stderr.strip(), ar.stdout + ar.stderr
+        wrapper_mods = []
+        for frel in listed:
+            if frel.startswith(f"ip/{ip.name}/"):
+                txt = (out / frel).read_text(encoding="utf-8")
+                import re
+                wrapper_mods.extend(re.findall(r"\bentity\s+(\w+)\s+is\b", txt))
+        assert wrapper_mods
+        for top in wrapper_mods:
+            er = subprocess.run(["ghdl", "-e", "--std=93", f"--workdir={work}", top],
+                                cwd=work, capture_output=True, text=True)
+            assert er.returncode == 0 and not er.stderr.strip(), (top, er.stdout + er.stderr)

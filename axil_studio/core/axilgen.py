@@ -3091,19 +3091,19 @@ def output_texts_names(spec: ModuleSpec, xlsx=True):
     """Names of every file generate_all() writes, in order (`xlsx`: with the Excel workbook)."""
     from . import regmap_xlsx
     m = spec.module
-    names = verilog_files(spec) + [f"{m}_regs.md", f"{m}.hdlspec.json", f"{m}.regspec.json"]
+    names = vhdl_files(spec) + [f"{m}_regs.md", f"{m}.hdlspec.json", f"{m}.regspec.json"]
     return names + ([f"{m}_regmap.xlsx"] if xlsx and regmap_xlsx.available() else [])
 
 
 def output_texts(spec: ModuleSpec, only=None, base=0):
     """{file name: text} of the generated text files, in output order; `only`: just that file.
-    The Verilog files are made from the HDL spec alone (hdlspec.py: the register map reduced to
+    The VHDL files are made from the HDL spec alone (hdlspec.py: the register map reduced to
     what the code needs); the document also uses the descriptions. `base` is kept for the callers
     (the C header is made from the address map: cheader.py)."""
     from . import hdlspec as H
     m = spec.module
     d = H.ip_hdlspec(spec)
-    files = {n: (lambda n=n: H.verilog(d, n)) for n in H.verilog_names(d)}
+    files = {n: (lambda n=n: H.vhdl(d, n)) for n in H.vhdl_names(d)}
     files[f"{m}_regs.md"] = lambda: gen_markdown(spec)
     try:
         if only is not None:
@@ -3113,8 +3113,14 @@ def output_texts(spec: ModuleSpec, only=None, base=0):
         raise SpecError(str(exc)) from None
 
 
+def vhdl_files(spec: ModuleSpec):
+    """Names of the generated VHDL files (for previews)."""
+    from . import hdlspec as H
+    return H.vhdl_names(H.ip_hdlspec(spec))
+
+
 def verilog_files(spec: ModuleSpec):
-    """Names of the generated Verilog files (for previews)."""
+    """Names of the Verilog reference files (used by V5/equivalence tests)."""
     from . import hdlspec as H
     return H.verilog_names(H.ip_hdlspec(spec))
 
@@ -3159,7 +3165,7 @@ def hdl_designer_files(info, values=None):
 
 def hdl_files(spec: ModuleSpec):
     """Synthesis files of the IP, top first (the HDL Designer wrapper when it is generated)."""
-    return [f"{spec.module}_pk.v", f"{spec.module}.v"] if spec.packed else [f"{spec.module}.v"]
+    return [f"{spec.module}_pk.vhd", f"{spec.module}.vhd"] if spec.packed else [f"{spec.module}.vhd"]
 
 
 def export_xlsx(spec: ModuleSpec, path, base=0):
@@ -3181,16 +3187,16 @@ def main():
                     help="print the HDL spec(s) the Verilog is made from (hdlspec.py), as JSON, and write "
                          "nothing: of a .regspec.json, an .xbar.json or a project .axproj.json (every IP and "
                          "interconnect)")
-    ap.add_argument("--pack", metavar="VFILE", help="write <module>_pk.v (packed REQ/RSP AXI ports) for a Verilog module")
-    ap.add_argument("--module", help="module name for --pack when the file has several")
+    ap.add_argument("--pack", metavar="HDLFILE", help="write <module>_pk.vhd (or .v) packed REQ/RSP AXI wrapper")
+    ap.add_argument("--module", help="module/entity name for --pack when the file has several")
     ap.add_argument("--set", action="append", default=[], metavar="NAME=VALUE",
-                    help="--pack: parameter value fixed in <module>_pk.v (default: the module's default); repeatable")
+                    help="--pack: parameter/generic value fixed in <module>_pk (default: the entity's default); repeatable")
     ap.add_argument("--unpacked", action="store_true", help="--xbar: same as --xbar-style signals")
     ap.add_argument("--xbar-style", choices=("packed", "signals"), default=None,
-                    help="--xbar: signals = <name>.v with separate AXI ports only; "
-                         "packed = also <name>_pk.v (HDL Designer, REQ/RSP per port); "
+                    help="--xbar: signals = <name>.vhd with separate AXI ports only; "
+                         "packed = also <name>_pk.vhd (HDL Designer, REQ/RSP per port); "
                          "default: the project's setting")
-    ap.add_argument("--signals", action="store_true", help="IP: do not write the HDL Designer wrapper <module>_pk.v")
+    ap.add_argument("--signals", action="store_true", help="IP: do not write the HDL Designer wrapper <module>_pk.vhd")
     ap.add_argument("--xbar", metavar="AXPROJ",
                     help="generate the axilxbar wrappers of a project (.axproj.json: every interconnect, the top one "
                          "and the one of each subsystem with more than one slave, with the project's module names and masters, "
@@ -3198,8 +3204,6 @@ def main():
     ap.add_argument("--nm", type=int, default=None, help="--xbar: override the top interconnect's masters with "
                                                          "this many (hexbus, master1, ...)")
     ap.add_argument("--xbar-name", default=None, help="--xbar: override the top interconnect's module name")
-    ap.add_argument("--hdl", choices=("verilog", "vhdl"), default="verilog",
-                    help="--xbar: HDL language to emit (default: verilog)")
     a = ap.parse_args()
     if a.dump_spec:
         from . import hdlspec as H, xbargen
@@ -3214,17 +3218,23 @@ def main():
         print(json.dumps(view, indent=2, ensure_ascii=False))
         return
     if a.pack:
-        from . import axilpack
         values = {}
         for item in a.set:
             k, sep, v = item.partition("=")
             if not sep or not k.strip():
                 ap.error(f"--set {item}: NAME=VALUE expected")
             values[k.strip()] = v.strip()
-        name, text = axilpack.pack_file(a.pack, a.module, values=values)
         os.makedirs(a.outdir, exist_ok=True)
-        out = os.path.join(a.outdir, f"{name}_pk.v")
-        with open(out, "w", encoding="utf-8") as fh:
+        if a.pack.lower().endswith((".vhd", ".vhdl")):
+            from . import vhdlparse as VP
+            ent = VP.parse_entity_file(a.pack, a.module)
+            text = VP.gen_vhdl_pack_wrapper(ent, f"{ent.name}_pk", values or None)
+            out = os.path.join(a.outdir, f"{ent.name}_pk.vhd")
+        else:
+            from . import axilpack
+            name, text = axilpack.pack_file(a.pack, a.module, values=values)
+            out = os.path.join(a.outdir, f"{name}_pk.v")
+        with open(out, "w", encoding="utf-8", newline="\n") as fh:
             fh.write(text)
         print(out)
         return
@@ -3259,11 +3269,9 @@ def main():
         if errs:
             raise SystemExit("\n".join("error: " + e for e in errs))
         for xs in specs:
-            for p in xbargen.write_xbar(xs, a.outdir, hdl=a.hdl):
+            for p in xbargen.write_xbar(xs, a.outdir):
                 print(p)
         return
-    if a.hdl != "verilog":
-        ap.error("--hdl vhdl is currently supported with --xbar only")
     if not a.spec:
         ap.error("a .regspec.json file is required")
     spec = ModuleSpec.load(a.spec)

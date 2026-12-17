@@ -32,10 +32,10 @@ from PySide6.QtWidgets import (QApplication, QButtonGroup, QCheckBox, QDialog, Q
 
 from axil_studio import ROOT, APP_NAME, theme, ui, version_text
 from axil_studio.core import axilgen as G
-from axil_studio.core import axilpack
 from axil_studio.core import export as E
 from axil_studio.core import generators as GN
 from axil_studio.core import hdlspec as H
+from axil_studio.core import vhdlparse as VP
 from axil_studio.core.model import hex32
 from axil_studio.i18n import language, tr
 from axil_studio.tools import gen_config, hdl_editor
@@ -172,7 +172,7 @@ class HdlGeneratorPage(ToolPage):
         card.lay.addLayout(arow)
         self._loading = False
         self.packed_cb = QCheckBox(tr("Packed AXI wrapper for HDL Designer"))
-        self.packed_cb.setToolTip(tr("Besides the IP with S_AXI_* ports, also generates a block with packed\nSLAVE_AXI_REQ / SLAVE_AXI_RSP ports (<module>_pk.v) for HDL Designer."))
+        self.packed_cb.setToolTip(tr("Besides the IP with S_AXI_* ports, also generates a block with packed\nSLAVE_AXI_REQ / SLAVE_AXI_RSP ports (<module>_pk.vhd) for HDL Designer."))
         self.packed_cb.toggled.connect(self._packed_changed)
         self.packed_cb.hide()
         card.lay.addWidget(self.packed_cb)
@@ -192,7 +192,7 @@ class HdlGeneratorPage(ToolPage):
         self.preview.setFont(theme.mono_font())
         self.pv_tabs.addTab(self.preview, tr("File"))
         self.spec_view = ui.SpecView(
-            tr("HDL spec (read-only): the Verilog files of the selected slave or crossbar are made from this alone. Command line: python -m axil_studio.core.hdlspec <file> -o out"),
+            tr("HDL spec (read-only): the VHDL files of the selected slave or crossbar are made from this alone. Command line: python -m axil_studio.core.hdlspec <file> -o out"),
             self.save_hdlspec, tr("Save (.hdlspec.json)…"), tr("Write the HDL spec to a file"))
         self.pv_tabs.addTab(self.spec_view, "Spec")
         self.pv_tabs.currentChanged.connect(lambda *_: self._refresh_spec())
@@ -554,8 +554,8 @@ class HdlGeneratorPage(ToolPage):
         self.tb_btn.setEnabled(self.has_iverilog and ip is not None)
         xbar = b is not None and b.kind == "xbar"
         self.packed_cb.setVisible((ip is not None and b.kind == "slave") or xbar)   # "ip": its generator decides
-        self.packed_cb.setToolTip(tr("For every interconnect: besides the crossbar with separate AXI ports, also a block with packed\nREQ / RSP ports (<module>_pk.v) for HDL Designer.") if xbar else
-                                  tr("Besides the IP with S_AXI_* ports, also generates a block with packed\nSLAVE_AXI_REQ / SLAVE_AXI_RSP ports (<module>_pk.v) for HDL Designer."))
+        self.packed_cb.setToolTip(tr("For every interconnect: besides the crossbar with separate AXI ports, also a block with packed\nREQ / RSP ports (<module>_pk.vhd) for HDL Designer.") if xbar else
+                                  tr("Besides the IP with S_AXI_* ports, also generates a block with packed\nSLAVE_AXI_REQ / SLAVE_AXI_RSP ports (<module>_pk.vhd) for HDL Designer."))
         if xbar:
             self._loading = True
             self.packed_cb.setChecked((self.proj.interconnect or {}).get("style", "packed") == "packed")
@@ -921,9 +921,7 @@ class HdlGeneratorPage(ToolPage):
             lines.append(tr("Removed (no longer produced): {0}").format(", ".join(res["removed"])))
         if res["kept"]:
             lines.append(tr("Kept because they were changed by hand (no longer produced): {0}").format(", ".join(res["kept"])))
-        lines += ["", tr("Add the files listed in {0} to the HDL project, in that order. Each *_pk.v block has no "
-                         "parameters: use it in HDL Designer as it is; *_axi.v has plain AXI ports "
-                         "(Libero, Vivado …).").format(E.FILELIST)]
+        lines += ["", tr("Add the files listed in {0} to the HDL project, in that order. Use *_pk.vhd in HDL Designer or *_axi.vhd with plain AXI ports (Libero, Quartus).").format(E.FILELIST)]
         QMessageBox.information(self, tr("Export complete"), "\n".join(lines))
         return res
 
@@ -939,10 +937,13 @@ class HdlGeneratorPage(ToolPage):
         self.status(tr("Running the testbench…"), 0)
 
         def job():
-            G.generate_all(spec, d, 0, xlsx=False)
             m = spec.module
+            for fname, text in H.verilog(H.ip_hdlspec(spec)).items():
+                with open(os.path.join(d, fname), "w", encoding="utf-8", newline="\n") as fh:
+                    fh.write(text)
             exe = os.path.join(d, f"{m}_tb.vvp")
-            srcs = [os.path.join(d, x) for x in [f"{m}_tb.v"] + G.hdl_files(spec)]
+            v_hdl = [f"{m}_pk.v", f"{m}.v"] if spec.packed else [f"{m}.v"]
+            srcs = [os.path.join(d, x) for x in [f"{m}_tb.v"] + v_hdl]
             subprocess.run(["iverilog", "-g2012", "-o", exe] + srcs, check=True, capture_output=True, text=True)
             return subprocess.run(["vvp", "-n", exe], capture_output=True, text=True, timeout=120).stdout
 
@@ -960,68 +961,58 @@ class HdlGeneratorPage(ToolPage):
 
         self._jobs.run(job, ok, err)
 
-    # ------------------------------------------------------------ HDL Designer block of a ready-made module
+    # ------------------------------------------------------------ HDL Designer block of a ready-made entity
     def pack_existing(self):
-        src, _ = QFileDialog.getOpenFileName(self, tr("AXI4-Lite module to wrap for HDL Designer (.v)"),
-                                             self._project_dir() or ROOT, tr("Verilog (*.v *.sv);;All files (*)"))
+        src, _ = QFileDialog.getOpenFileName(self, tr("AXI4-Lite entity to wrap for HDL Designer (.vhd)"),
+                                             self._project_dir() or ROOT, tr("VHDL (*.vhd *.vhdl);;All files (*)"))
         if not src:
             return
         try:
             with open(src, encoding="utf-8", errors="replace") as fh:
                 text = fh.read()
-            infos = []
-            for n in re.findall(r"^\s*module\s+([A-Za-z_]\w*)", text, re.M):
-                try:
-                    info = axilpack.parse_module(text, n)
-                except axilpack.ParseError:
-                    continue
-                if axilpack.axi_groups(info):
-                    infos.append(info)
-            if not infos:
-                raise axilpack.ParseError(tr("No module with ANSI header and S_AXI_* / M_AXI_* ports found in the file"))
-        except (OSError, axilpack.ParseError) as exc:
+            entities = [ent for ent in VP.parse_entities(text) if VP.axi_groups(ent)]
+            if not entities:
+                raise VP.VhdlParseError(tr("No entity with S_AXI_* / M_AXI_* ports found in the file"))
+        except (OSError, VP.VhdlParseError) as exc:
             return self.error(tr("Could not wrap"), exc)
         d = QFileDialog.getExistingDirectory(self, tr("Output folder"), os.path.dirname(src))
         if not d:
             return
         out = []
-        for info in infos:
-            values = self.ask_pack_values(info)
+        for ent in entities:
+            values = self.ask_pack_values(ent)
             if values is None:
                 return
             try:
-                for name, t in G.hdl_designer_files(info, values).items():
-                    if name.endswith("_inst.v"):
-                        continue
-                    with open(os.path.join(d, name), "w", encoding="utf-8", newline="\n") as fh:
-                        fh.write(t)
-            except (OSError, axilpack.ParseError) as exc:
+                pk_vhd = VP.gen_vhdl_pack_wrapper(ent, f"{ent.name}_pk", values or None)
+                with open(os.path.join(d, f"{ent.name}_pk.vhd"), "w", encoding="utf-8", newline="\n") as fh:
+                    fh.write(pk_vhd)
+            except (OSError, VP.VhdlParseError, VP.VhdlValueError) as exc:
                 return self.error(tr("Could not write"), exc)
-            groups = ", ".join(axilpack.PACKED_NAME[g] + "_REQ/RSP" for g in axilpack.axi_groups(info))
-            out.append(f"{info['name']}_pk.v  →  {groups}")
+            groups = ", ".join(("SLAVE_AXI" if g == "S" else "MASTER_AXI") + "_REQ/RSP" for g in VP.axi_groups(ent))
+            out.append(f"{ent.name}_pk.vhd  →  {groups}")
         QMessageBox.information(self, tr("HDL Designer wrapper generated"),
-                                "\n".join(out) + tr("\n\n{0}\n\nUse the _pk block in HDL Designer. The original module file must be in the project too.").format(d))
+                                "\n".join(out) + tr("\n\n{0}\n\nUse the _pk block in HDL Designer. The original entity file must be in the project too.").format(d))
 
-    def ask_pack_values(self, info):
-        """Parameter values fixed in <module>_pk.v (it has no generics): {name: text} of the changed
-        ones, {} for the defaults, None when cancelled."""
-        params = [(p, d.split("=", 1)[1].strip()) for k, d, p in info["params"] if k == "parameter"]
-        if not params:
+    def ask_pack_values(self, entity):
+        """Generic values for <entity>_pk.vhd: {name: text} of overrides, {} for pass-through, None when cancelled."""
+        generics = [g for g in entity.generics if g.name.upper() != "C_AXI_DATA_WIDTH"]
+        if not generics:
             return {}
         dlg = QDialog(self)
-        dlg.setWindowTitle(tr("{0}_pk parameter values").format(info["name"]))
+        dlg.setWindowTitle(tr("{0}_pk generic values").format(entity.name))
         lay = QVBoxLayout(dlg)
-        note = QLabel(tr("The HDL Designer block has no generics (a VHDL top would turn 32-bit values into "
-                         "overflowing integers). These values are fixed in it; change them here if needed."))
+        note = QLabel(tr("Leave empty to pass generics through, or enter values to fix in the wrapper."))
         note.setWordWrap(True)
         lay.addWidget(note)
         form = QFormLayout()
         edits = {}
-        for p, default in params:
-            e = QLineEdit(default)
-            e.setPlaceholderText(default)
-            edits[p] = (e, default)
-            form.addRow(p, e)
+        for g in generics:
+            dflt = g.default or ""
+            e = QLineEdit("")
+            e.setPlaceholderText(dflt)
+            edits[g.name] = e
+            form.addRow(g.name, e)
         lay.addLayout(form)
         bb = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
         bb.accepted.connect(dlg.accept)
@@ -1030,12 +1021,12 @@ class HdlGeneratorPage(ToolPage):
         while True:
             if dlg.exec() != QDialog.DialogCode.Accepted:
                 return None
-            values = {p: e.text().strip() for p, (e, d) in edits.items() if e.text().strip() and e.text().strip() != d}
+            values = {gname: ed.text().strip() for gname, ed in edits.items() if ed.text().strip()}
             try:
-                axilpack.param_values(info, values)
+                VP.generic_map_entries(entity, values)
                 return values
-            except axilpack.ParseError as exc:
-                QMessageBox.warning(self, tr("Parameter values"), str(exc))
+            except VP.VhdlValueError as exc:
+                QMessageBox.warning(self, tr("Generic values"), str(exc))
 
     def on_theme(self):
         self.preview.setFont(theme.mono_font())
@@ -1072,8 +1063,8 @@ class AddBlockDialog(QDialog):
                     "(with the HDL Designer wrapper if you want it).")),
                 ("generator", tr("Generator block"),
                  tr("hexbus, UART, GPIO …: set up in the generator's own window (clock, baud rate, pins).")),
-                ("wrap", tr("Wrap a ready-made module"),
-                 tr("A .v file with S_AXI_* ports gets a packed REQ/RSP block (_pk) for HDL Designer."))):
+                ("wrap", tr("Wrap a ready-made entity"),
+                 tr("A .vhd file with S_AXI_* ports gets a packed REQ/RSP block (_pk) for HDL Designer."))):
             rb = QRadioButton(title)
             f = rb.font()
             f.setBold(True)
@@ -1223,9 +1214,11 @@ class AddBlockDialog(QDialog):
             stem = gid.split("_")[0].upper()
             self.name.setText(stem)
             g = self.page.gens.get(gid)
-            self.files.setText(tr("Its files go to ip/<name>/: <name>_pk.v (HDL Designer), <name>_axi.v (plain AXI) "
-                                  "and the generator's sources ({0}).").format(
-                ", ".join(os.path.basename(s) for s in (g.sources if g else []))))
+            ext = GN.block_ext(g) if g else ".vhd"
+            srcs = g.vhdl_sources if (g and g.is_vhdl and g.vhdl_sources) else (g.sources if g else [])
+            self.files.setText(tr("Its files go to ip/<name>/: <name>_pk{0} (HDL Designer), <name>_axi{0} (plain AXI) "
+                                  "and the generator's sources ({1}).").format(
+                ext, ", ".join(os.path.basename(s) for s in srcs)))
 
     def block_name(self):
         return self.name.text().strip()

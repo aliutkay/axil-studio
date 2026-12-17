@@ -81,6 +81,10 @@ class Generator:
     vhdl_pk: str = ""           # optional absolute path of the module's VHDL _pk entity file
     vhdl_sources: List[str] = field(default_factory=list)   # optional VHDL sources in compile order
 
+    @property
+    def is_vhdl(self) -> bool:
+        return bool(self.vhdl_source or self.vhdl_pk or self.source.lower().endswith((".vhd", ".vhdl")))
+
     @staticmethod
     def _text(v, lang):
         if isinstance(v, dict):
@@ -121,10 +125,11 @@ def load_manifest(path):
     srcs = [SRC.resolve(x, folder) for x in d.get("sources", []) if str(x).strip()] or ([src] if src else [])
     vhdl_src_raw = str(d.get("vhdl_source", "")).strip()
     vhdl_pk_raw = str(d.get("vhdl_pk", "")).strip()
-    vhdl_src = SRC.resolve(vhdl_src_raw, folder) if vhdl_src_raw else ""
+    vhdl_src = SRC.resolve(vhdl_src_raw, folder) if vhdl_src_raw else (src if src.lower().endswith((".vhd", ".vhdl")) else "")
     vhdl_pk = SRC.resolve(vhdl_pk_raw, folder) if vhdl_pk_raw else ""
-    vhdl_srcs = ([SRC.resolve(x, folder) for x in d.get("vhdl_sources", []) if str(x).strip()]
-                 or ([vhdl_src] if vhdl_src else []))
+    vhdl_srcs = [SRC.resolve(x, folder) for x in d.get("vhdl_sources", []) if str(x).strip()]
+    if not vhdl_srcs:
+        vhdl_srcs = list(srcs) if src.lower().endswith((".vhd", ".vhdl")) else ([vhdl_src] if vhdl_src else [])
     return Generator(gid, d.get("title") or gid, module, src, [str(c) for c in cmd], folder,
                      d.get("desc", ""), str(d.get("version", "")), int(d.get("protocol", PROTOCOL)),
                      sources=srcs, wrap=wrap, vhdl_source=vhdl_src, vhdl_pk=vhdl_pk, vhdl_sources=vhdl_srcs)
@@ -359,8 +364,15 @@ def store(project, name, gen_id, result, free=False):
     return e
 
 
+def block_ext(gen):
+    """File extension of generated wrapper blocks for `gen`."""
+    return ".vhd" if gen.is_vhdl else ".v"
+
+
 def block_text(gen, name, params, summary=""):
-    """<name>_pk.v of the module with the parameter values built in."""
+    """<name>_pk.vhd (or .v for unconverted blocks) with the parameter/generic values built in."""
+    if gen.is_vhdl:
+        return vhdl_block_text(gen, name, params, summary=summary, packed=True)
     from . import axilpack
     with open(gen.source, encoding="utf-8", errors="replace") as fh:
         info = axilpack.parse_module(fh.read(), gen.module)
@@ -375,8 +387,10 @@ def axi_module_name(name):
 
 
 def axi_block_text(gen, name, params, summary=""):
-    """<name>_axi.v: the module with its own AXI ports and the parameter values built in (for
-    Libero, Vivado ...; <name>_pk.v is the HDL Designer block)."""
+    """<name>_axi.vhd (or .v for unconverted blocks): the module with plain AXI ports and the
+    parameter/generic values built in (for Libero, Quartus ...; <name>_pk is the HDL Designer block)."""
+    if gen.is_vhdl:
+        return vhdl_block_text(gen, name, params, summary=summary, packed=False)
     from . import axilpack
     with open(gen.source, encoding="utf-8", errors="replace") as fh:
         info = axilpack.parse_module(fh.read(), gen.module)
@@ -386,7 +400,7 @@ def axi_block_text(gen, name, params, summary=""):
 
 
 def write_block(gen, name, params, outdir, summary=""):
-    path = os.path.join(outdir, module_name(name) + ".v")
+    path = os.path.join(outdir, module_name(name) + block_ext(gen))
     text = block_text(gen, name, params, summary)
     with open(path, "w", encoding="utf-8", newline="\n") as fh:
         fh.write(text)
@@ -434,8 +448,11 @@ def vhdl_block_text(gen, name, params, summary="", packed=True):
     """<name>_pk.vhd (packed=True) or <name>_axi.vhd (packed=False) instantiating the VHDL
     entity with a typed `generic map`."""
     from . import vhdlparse
-    entity = _vhdl_entity(gen, packed=packed)
     wrapper = module_name(name) if packed else axi_module_name(name)
+    if packed and not gen.vhdl_pk:
+        entity = _vhdl_entity(gen, packed=False)
+        return vhdlparse.gen_vhdl_pack_wrapper(entity, wrapper, params=params, summary=summary)
+    entity = _vhdl_entity(gen, packed=packed)
     return vhdlparse.gen_vhdl_wrapper(entity, wrapper, params=params, summary=summary)
 
 
