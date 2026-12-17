@@ -6,11 +6,11 @@ Son güncelleme: 2026-12-17. Bu dosya, işi devralan asistanın kaldığı yerde
 
 ## Depo ve çalışma ağaçları
 
-- Ana çalışma ağacı: `C:\Users\aliutkay\axil-wt\integ`, dal `feature/vhdl-integration` (uygulama, sürüm 0.1.133).
+- Ana çalışma ağacı: `C:\Users\aliutkay\axil-wt\integ`, dal `feature/vhdl-integration` (uygulama, sürüm 0.1.135).
 - Her yol haritası adımının kendi worktree'si ve dalı var: `C:\Users\aliutkay\axil-wt\step-<adım>`
   (`feature/vhdl-step-...`). Bitmiş adımlar `feature/vhdl-integration`'a birleştirilir.
 - Python: `C:\Users\aliutkay\AppData\Local\Programs\Python\Python314\python.exe`.
-- Testler: `python -m pytest -q` (integ'de tamamı ~75 sn; son çalıştırma 863 passed, 0 failed).
+- Testler: `python -m pytest -q` (integ'de tamamı ~75 sn; son çalıştırma 901 passed, 0 failed; bir soket testi ara sıra kararsız, tekrar çalıştır).
   WSL'de GHDL / SymbiYosys gerektiren testler `tabbypy3 -m pytest ...` ile çalışır.
 - Çeviri: `python scripts/i18n_check.py` 0 eksik vermeli; yeni ekran metinleri `axil_studio/i18n/tr.json`'a
   eklenir (json.dump, indent=1, ensure_ascii=False, LF).
@@ -49,16 +49,25 @@ Son güncelleme: 2026-12-17. Bu dosya, işi devralan asistanın kaldığı yerde
   - Prototip, claude.ai artifact'i `4931eada-4e59-4900-9792-4411b7e89a3d` (dc-canvas). Ekran görüntüsü için:
     `QT_QPA_FONTDIR=C:/Windows/Fonts AXIL_SHOTS=<klasör> python -m pytest tests/test_ip_editor.py -k screens`.
   - Memory rolü görünür ama devre dışı (bu sürümde yok).
+- **0.1.134** (`48c2c34`): 3.4b cmd_seq reset dönüşümü birleştirildi (Libero: RAM eşit, DFF farkı Synplify
+  `pc` itmesi; ARI1 +1 / −3 ileride incelenecek).
+- **0.1.135** (`41eedb7`): yalnız VHDL dışa aktarım (dal `feature/vhdl-export`). Dil seçimi yok; cmd_seq ve
+  hexbus dışa aktarımda hâlâ Verilog (`axil_studio/core/sources.py` `CMD_SEQ_SOURCES`, `generators/hexbus_axil_top`).
 
 ## Açık işler (öncelik sırasıyla)
 
-0. **Yalnız VHDL dışa aktarım (sürüyor):** worktree `C:\Users\aliutkay\axil-wt\vhdl-export`, dal `feature/vhdl-export`.
-   - Uygulama araçların son VHDL sürümlerini kullanacak; dil seçimi kalkıyor. cmd_seq ve hexbus,
-     reset adımları bitene kadar Verilog olarak gidiyor.
-   - Alt ajan brifi `par-scratch\brief_export.txt`, log `par-scratch\agy_export.log`.
-   - Bitince sonucu doğrula, CHANGELOG'u yaz, commit'le, pushla ve integ'e birleştir.
-   - Libero kıyasları: 3.4b sonuçları `par-scratch\libero34b_*.log`; 3.5b için betik `par-scratch\libero35b.sh`
-     (çıktılar `libero35b_*.log`). Libero'yu yalnız ana oturum çalıştırır, aynı anda tek iş.
+0. **Klasör düzeni, 1. kısım (sürüyor):** worktree `C:\Users\aliutkay\axil-wt\tidy-folders`, dal
+   `feature/tidy-folders`.
+   - VHDL blok klasörlerinde kanıt betikleri `verif/`, kayıtlar `reports/` altına taşınıyor.
+   - Çift `ips/uart/vhdl/skidbuffer.vhd` kaldırılıyor.
+   - hexbus, `hdl/v2005` ve `hdl/cmd_seq` bu kısma dahil değil.
+   - Alt ajan brifi `par-scratch\brief_tidy.txt`, log `par-scratch\agy_tidy.log`.
+   - Bitince testleri kendin çalıştır, CHANGELOG'u yaz, commit'le, pushla ve integ'e birleştir.
+   - Libero kıyas betikleri: 3.4b için `par-scratch\libero34b_*.log`, 3.5b için `par-scratch\libero35b.sh`.
+     Libero'yu yalnız ana oturum çalıştırır, aynı anda tek iş.
+0b. **cmd_seq dışa aktarımını VHDL'ye çevir:** 3.4b birleşti ama `CMD_SEQ_SOURCES` hâlâ Verilog.
+   cmd_seq sarmalayıcıları (`cmd_seq_pk`, Debug Bridge üreteci) VHDL entity'leriyle uyumlu hale
+   getirilmeli ve testlerle doğrulanmalı.
 
 1. **3.4b cmd_seq reset dönüşümü: birleştirildi (0.1.134).** Libero sonucu `hdl/vhdl/cmd_seq/libero.log`.
 2. **3.5b hexbus reset dönüşümü:** worktree `step-3.5b`, dal `feature/vhdl-step-3.5b-hexbus-reset`,
