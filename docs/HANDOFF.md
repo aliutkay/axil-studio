@@ -60,24 +60,21 @@ Son güncelleme: 2026-12-17. Bu dosya, işi devralan asistanın kaldığı yerde
    - Libero kıyasları: 3.4b sonuçları `par-scratch\libero34b_*.log`; 3.5b için betik `par-scratch\libero35b.sh`
      (çıktılar `libero35b_*.log`). Libero'yu yalnız ana oturum çalıştırır, aynı anda tek iş.
 
-1. **(Birleştirildi, 0.1.134) 3.4b cmd_seq reset dönüşümü:** worktree `step-3.4b`, dal `feature/vhdl-step-3.4b-cmdseq-reset`,
-   son commit `31937e0` (WIP).
-   - V3 betiği ve mutasyonlar güncel; tüm mutasyonlar yakalanıyor.
-   - Kalan: Libero'da FF / RAM'in ref ile eşit olduğunu doğrula, sonra WIP'i bitir ve integ'e birleştir.
+1. **3.4b cmd_seq reset dönüşümü: birleştirildi (0.1.134).** Libero sonucu `hdl/vhdl/cmd_seq/libero.log`.
 2. **3.5b hexbus reset dönüşümü:** worktree `step-3.5b`, dal `feature/vhdl-step-3.5b-hexbus-reset`,
-   son commit `ea34dbe` (WIP).
+   son commit `43211d1`. Sahibin birleştirme kararı bekleniyor.
    - 1:1 dosyalar `hdl/vhdl/hexbus/ref/` altında (V3 altını). Yeni stil `hdl/vhdl/hexbus/*.vhd`;
-     V3 betiği `hexbus_reset_v3.py`.
-   - Windows hızlı testleri: 38 passed, 20 xfailed. Alt ajanın raporuna göre WSL'de 159 passed.
-   - Yosys farkları:
-     - `hbauto` CARRY: PF 160→162, CV 198→170.
-     - `rxuartlite` CV CARRY: 36→35.
-     - `hbidle` LUT: 8→70 PF. Nedeni, async reset eklenince `idl_word_r` için senkron reset FF eşlemesinin
-       kaybolması.
-   - CARRY'nin ref'e eşit olması kuralı gereği Libero'da kontrol edilmeli. Eşit değilse kod Yosys'e göre
-     değil, kurallara göre elle düzeltilir.
-   - Rapordaki "21 önceden var olan hata" (`tests/part2/test_hdl.py` CRLF altın farkı vb.) o worktree'ye
-     özgü olabilir; integ'de tam paket temiz geçiyor. Birleştirmeden önce kontrol et.
+     V3 betiği `hexbus_reset_v3.py`. Windows hızlı testleri: 38 passed, 20 xfailed.
+   - Libero V8 (`hdl/vhdl/hexbus/libero.log`):
+     - hbauto, hbidle, rxuartlite tek başına: FF, ARI1 ve RAM eşit.
+     - `hexbus_axil_top`: RAM eşit, DFF 661→660, ARI1 219→254, LUT 676→718.
+   - ARI1 +35'in kaynağı: üst modülün içinde hbauto'da `period_cnt` için ayrı bir 32 bitlik çıkarıcı
+     (`ctrl_proc.period_cnt_10`). Ref'te Synplify tek çıkarıcıyı (`un5`) paylaşıyor. Reset dönüşümü
+     `period_val`'i ayrı bir süreç (`data_proc`) içine taşıdı; olası neden bu.
+   - hbidle LUT 7→36 (patlama korumasını aşıyor): `idl_word_r` asenkron reset ile IDLE_WORD'e kuruluyor.
+     `i_busy='0'` iken IDLE_WORD'e yeniden yükleme artık SLE'nin senkron girişlerine değil, LUT'lara gidiyor.
+   - İnceleme için Libero projeleri: `v8-libero-scratch\c35b_{ref,new}_<top>`; modül başına sayım betiği
+     `par-scratchrigrp.py`.
 3. **IP editörü:** alt durum satırı pencerenin durum çubuğunda (Ready + doğrulama özeti) zaten var.
    Uygulamayı açıp ekranları prototiple bir kez de gözle karşılaştır.
 3b. **İleride incelenecek — cmd_seq ARI1 (CARRY) farkı:** 3.4b Libero'da ARI1 `cmd_seq` 1520→1521,
