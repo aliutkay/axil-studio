@@ -405,6 +405,7 @@ the generic editor records. Do this after Phase 1, when the generic editor exist
 | 3.3b batch C: counter (incr / decr values, saturate, thresholds, overflow / underflow) | in Verilog output: map `cnt` 4 / 4 proven, 11 / 11 mutations caught by V5, 9 / 11 by Icarus (bus write in the counting clock only by the proof) | `axilgen.py`, `tests/data/hdl/cnt_fields.hdlspec.json` |
 | 3.3b batch B: hwset / hwclr / we, swmod / swacc, hw = rw flags, edge intr, enable / mask | in Verilog output: map `hwb` 4 / 4 proven, 13 / 13 mutations caught by V5, 12 / 13 by Icarus (same-clock bus write + we only by the proof) | `axilgen.py`, `tests/data/hdl/hwb_props.hdlspec.json` |
 | 3.3b batch A: woset / wot / wzc / rclr / rset, alias, pulse + RO | in Verilog output: map `rdl` 4 / 4 proven, 10 / 10 mutations caught (V5 and Icarus); Debug Bridge skips rclr / rset registers in Read all and live watch; register editor offers them after the owner sees the screens | `axilgen.py`, `tests/data/hdl/rdl_kinds.hdlspec.json` |
+| 3.4 cmd_seq 1:1 | done: V1 10 / 10, V2 48 / 48 proven (unbounded compositional: `cmd_seq_core`, `cmd_seq`, `cmd_seq_axi4`); 3 / 3 mutations caught; `ghdl --std=93 -Wall` clean; FF and RAM equal on PolarFire and Cyclone V (PolarFire raw CFG higher because Verilog `R[0..15]` muxes map to `MX4` and VHDL's to `CFG4`; `CFG+2*MX4` +11.8% on core defaults) | `hdl/vhdl/cmd_seq/`, `hdl/vhdl/cmd_seq/equiv_cmdseq.py`, `hdl/vhdl/cmd_seq/sweep.log`, `tests/test_cmdseq_vhdl.py` |
 | 3.x | not started | |
 | 4.x | not started | |
 | a429 | not started | |

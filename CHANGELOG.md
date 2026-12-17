@@ -18,6 +18,20 @@ Geliştirme aşamaları: **early-alpha → alpha → beta → release**. AXIL St
 
 
 
+## early-alpha 0.1.119 — cmd_seq VHDL, 1:1 çeviri (3.4, 1. kısım)
+
+- `hdl/vhdl/cmd_seq/` (yeni): `cmd_seq_core`, `cmd_seq`, `cmd_seq_axi4` VHDL-93'e elle, 1:1 çevrildi
+  (Verilog'un senkron reseti ve ilk değerleri korunarak; bu sürüm reset dönüşümünün altın referansı).
+- Denklik (`hdl/vhdl/cmd_seq/equiv_cmdseq.py`): V1 10 / 10, V2 48 / 48 parametre seti sınırsız kanıtlı
+  (üç entity, bileşimsel); 3 / 3 hata enjeksiyonu yakalandı (ALU, generic map, bellek yazma önceliği);
+  `ghdl --std=93 -Wall` temiz.
+- Kaynak koruması: PolarFire'da Yosys, Verilog register dosyasının okuma mux'larını `MX4`'e, GHDL'den
+  gelen aynı yapıyı CFG LUT'larına eşliyor (Verilog dizisi Yosys'ta bellek olarak, VHDL dizisi ayrı
+  register + `$bmux` olarak geliyor). Sahibin kararı: patlama korumasında her `MX4` 2 LUT sayılır;
+  asıl karşılaştırma Libero raporuyla yapılır. FF ve RAM eşit; Cyclone V LUT farkı %2–5.
+- Test: `tests/test_cmdseq_vhdl.py`; 1:1 dosyalar reset dönüşümüne kadar `tests/test_vhdl_rules.py`'de
+  bekleyen listede.
+
 ## early-alpha 0.1.118 — axilgen VHDL çıktısı, 1. parti: düz register'lar (3.3)
 
 - `axil_studio/core/axilgen_vhdl.py` (yeni): `gen_vhdl(spec)` aynı register haritasından VHDL-93 sarmalayıcı
