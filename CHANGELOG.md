@@ -18,6 +18,24 @@ Geliştirme aşamaları: **early-alpha → alpha → beta → release**. AXIL St
 
 
 
+## early-alpha 0.1.118 — axilgen VHDL çıktısı, 1. parti: düz register'lar (3.3)
+
+- `axil_studio/core/axilgen_vhdl.py` (yeni): `gen_vhdl(spec)` aynı register haritasından VHDL-93 sarmalayıcı
+  üretir; yeni reset biçiminde: asenkron aktif-düşük `S_AXI_ARESETN`, ilk değer yok, okuma verisi yalnızca
+  `OPT_LOWPOWER` açıkken resetlenir. Generic'ler `C_AXI_ADDR_WIDTH`, `OPT_SKIDBUFFER`, `OPT_LOWPOWER`.
+  Bu partide: RW / RO / CONST / W1C / W1S / W1T alanlar, alias'lar, okuma / yazma strobe'ları, 2-FF giriş
+  senkronlayıcıları (Libero ve Quartus koruma öznitelikleriyle), kenar / seviye kesmeleri, `hw = rw`,
+  `swe`, `err_if_bad_addr` / `err_if_bad_rw`. 2. partinin özellikleri (sayaçlar, geniş / tamponlu
+  register'lar, tetikler, dış register'lar, bellek pencereleri) şimdilik açık bir hata verir.
+- `hdl/vhdl/common/skidbuffer.vhd`: ortak skid buffer (UART'takinin kopyası).
+- Denklik (`scripts/axilgen_vhdl_eq.py`, yeni): VHDL çıktısı, V5 ile kanıtlı Verilog çıktısına reset
+  bırakıldıktan sonra clock clock eşit (sınırlı, 16 clock, `sparse` 12): 8 harita x 4 ayar = 32 / 32,
+  5 / 5 hata enjeksiyonu yakalandı. Bilinen ve istenen fark: VHDL senkronlayıcıları resette 0'lanır,
+  Verilog'unkiler resetlenmez; resetten sonraki ilk iki clock'ta kabul edilen bir okuma farklı
+  senkronlayıcı verisi döndürebilir, bu okuma karşılaştırılmaz.
+- Testler: `tests/test_axilgen_vhdl.py` (V4 kuralları, GHDL analiz / elaborasyon, sentez, simülasyon) ve
+  `tests/test_axilgen_vhdl_eq.py`.
+
 ## early-alpha 0.1.117 — GPIO pilotu: çekirdek + üretilen AXI tarafı (3.3b, D9) ilk kısım
 
 - `ips/axilgpio/core/`: GPIO, ilke 8'in istediği gibi ikiye ayrıldı. Register'lar `axilgen`'in register
