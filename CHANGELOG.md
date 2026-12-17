@@ -18,6 +18,17 @@ Geliştirme aşamaları: **early-alpha → alpha → beta → release**. AXIL St
 
 
 
+## early-alpha 0.1.114 — GPIO VHDL için AXI protokol kanıtı, V5 (yol haritası 2.5)
+
+- `ips/axilgpio/vhdl/v5_gpio_vhdl.py` (yeni): VHDL `axilgpio` (GHDL eklentisiyle) wb2axip `faxil_slave`
+  ile denetlenir (`F_OPT_ASYNC_RESET = 1`, `F_OPT_INITIAL = 0`, `async2sync`). Protokolün yanında register
+  davranışı da kanıtlanır: LOAD / SET / CLEAR / TOGGLE (bayt strobe'larıyla) bir sonraki clock'ta
+  `o_gpio`'yu doğru değiştirir; okumalar INDATA (2-FF senkronlayıcı modeli), CHANGED (W1C ve kenar
+  yakalama), MASK, ACTIVE değerlerini döndürür; `o_int` maskeye uyar; OPT_LOWPOWER'da boştaki RDATA 0.
+- Sonuç: 6 / 6 parametre setinde sınırsız kanıt (k-induction), cover'lar ulaşıldı (yazma / okuma
+  yanıtları, eşzamanlı B + R, `o_gpio` değişimi, kesme); 6 / 6 hata enjeksiyonu yakalandı.
+  Test: `tests/test_gpio_v5_vhdl.py`.
+
 ## early-alpha 0.1.113 — GPIO VHDL paketli sarmalayıcı, generic'ler aktarılır (yol haritası 2.3)
 
 - `ips/axilgpio/vhdl/axilgpio.vhd`: yedi generic'in tipi, aralığı ve varsayılanı kontrol edildi; hepsi
