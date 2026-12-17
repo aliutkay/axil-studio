@@ -392,7 +392,8 @@ the generic editor records. Do this after Phase 1, when the generic editor exist
 | 1.3 – 1.6 | not started | |
 | 2.1 | done: V1 6 / 6, V2 88 / 88 proven | `ips/axilgpio/vhdl/`, `tests/test_gpio_vhdl.py` |
 | 2.2 | done: V3 6 / 6 bounded from reset (12 / 8 / 16 / 16 / 10 / 16 clocks), 0 failed; mutation caught; V4 clean; FF equal, no blow-up (1.5x + 4) | `ips/axilgpio/vhdl/gpio_reset_v3.py`, `tests/test_gpio_reset.py`, `ips/axilgpio/docs/README.md` |
-| 2.3 – 2.6 | not started | |
+| 2.3 | done: generics audited (7 / 7 on `axilgpio.vhd`, unchanged); VHDL `_pk` wrapper (`axilgpio_pk.vhd`, 6 generics passed through, `C_AXI_DATA_WIDTH` fixed at 32); SBY (`abc pdr`) + GHDL miter 6 / 6 proven + wiring/generic mutations caught; GHDL `--std=93 -Wall` & elaboration across 6 sets + out-of-range rejected; V4 clean; Yosys FF equal (131) on PolarFire & Cyclone V | `ips/axilgpio/vhdl/axilgpio_pk.vhd`, `ips/axilgpio/vhdl/pk_equiv.py`, `tests/test_gpio_pk_vhdl.py`, `tests/test_vhdl_rules.py`, `ips/axilgpio/docs/README.md` |
+| 2.4 – 2.6 | not started | |
 | 3.1 addrdecode | done: V1 8 / 8, V2 48 / 48 proven | `hdl/vhdl/interconnect/addrdecode.vhd`, `tests/test_addrdecode_vhdl.py` |
 | 3.1 axilxbar | done: V1 9 / 9 (incl. defaults), V2 36 / 36 proven | `hdl/vhdl/interconnect/axilxbar.vhd`, `tests/test_axilxbar_vhdl.py` |
 | 3.1 reset refactor | done: V3 addrdecode 8 / 8 proven; axilxbar 9 / 9 bounded from reset (10 / 8 / 7 / 6 / 5 clocks, defaults 5), 0 failed; mutation caught; V4 clean; FF equal, no blow-up (1.5x + 4) | `hdl/vhdl/interconnect/xbar_reset_v3.py`, `tests/test_interconnect_reset.py`, `hdl/vhdl/README.md` |

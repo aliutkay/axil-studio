@@ -551,6 +551,7 @@ def _param_for_file(rel):
 def test_vhdl_files_discovered():
     assert ALL_VHDL_FILES, "No .vhd files discovered"
     assert "docs/reset_templates/reset_bridge.vhd" in ALL_VHDL_FILES
+    assert "ips/axilgpio/vhdl/axilgpio_pk.vhd" in ALL_VHDL_FILES
     missing_pending = sorted(set(PENDING_CONVERSION) - set(ALL_VHDL_FILES))
     assert not missing_pending, f"PENDING_CONVERSION lists non-existent files: {missing_pending}"
 

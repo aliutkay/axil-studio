@@ -18,6 +18,17 @@ Geliştirme aşamaları: **early-alpha → alpha → beta → release**. AXIL St
 
 
 
+## early-alpha 0.1.113 — GPIO VHDL paketli sarmalayıcı, generic'ler aktarılır (yol haritası 2.3)
+
+- `ips/axilgpio/vhdl/axilgpio.vhd`: yedi generic'in tipi, aralığı ve varsayılanı kontrol edildi; hepsi
+  bölüm 2'ye ve Verilog'a uygundu, değişmedi (`NIN = 32`'yi Libero'da Verilog reddediyor, VHDL kabul ediyor).
+- `ips/axilgpio/vhdl/axilgpio_pk.vhd` (yeni): HDL Designer için paketli blok; REQ / RSP bit düzeni Verilog
+  `axilgpio_pk.v` ile aynı, `NOUT` / `NIN` / `DEFAULT_OUTPUT` / `OPT_SKIDBUFFER` / `OPT_LOWPOWER` ve adres
+  genişliği generic olarak çekirdeğe aktarılır. Yalnızca kablolama, register yok.
+- Kanıt (`ips/axilgpio/vhdl/pk_equiv.py`): çekirdek ile sarmalayıcı her clock'ta eşit, 6 / 6 generic
+  setinde sınırsız kanıtlı (PDR); hata enjeksiyonları yakalandı; GHDL 6 / 6 seti elabore ediyor ve aralık
+  dışı değerleri reddediyor; Yosys FF sayısı çekirdekle aynı (131). Test: `tests/test_gpio_pk_vhdl.py`.
+
 ## early-alpha 0.1.112 — GPIO VHDL: asenkron reset, başlangıç değeri yok (2.2)
 
 - `ips/axilgpio/vhdl/axilgpio.vhd` `docs/RESET_STANDARD.md` ve `docs/VHDL_CODING_RULES.md`'ye göre elle,

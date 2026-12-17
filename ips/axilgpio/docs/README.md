@@ -14,9 +14,11 @@ the RTL in `hdl/` and the HDL generator in `generator/`.
 | `hdl/axilgpio_a32.v` | Wrapper with a 32-bit AXI address (the core uses `[4:0]`) |
 | `hdl/axilgpio_axi4.v` | Full AXI4 slave wrapper (IDs, one transfer at a time in each direction) |
 | `vhdl/axilgpio.vhd` | Reset-refactored VHDL-93 core (`S_AXI_ARESETN` async reset, no initial values; see *Reset*); needs `ips/uart/vhdl/skidbuffer.vhd` |
+| `vhdl/axilgpio_pk.vhd` | VHDL-93 HDL Designer packed wrapper (`SLAVE_AXI_REQ/RSP` + generics passed through to `axilgpio`) |
 | `vhdl/ref/axilgpio.vhd` | 1:1 VHDL-93 translation of `hdl/axilgpio.v` (V3 gold, not exported); needs `ips/uart/vhdl/ref/skidbuffer.vhd` |
 | `vhdl/equiv.py` | Equivalence proof of `vhdl/ref/axilgpio.vhd` against `hdl/axilgpio.v` (V1 sets and V2 sweep) |
 | `vhdl/gpio_reset_v3.py` | V3 equivalence proof (`vhdl/ref/axilgpio.vhd` vs reset-refactored `vhdl/axilgpio.vhd`) |
+| `vhdl/pk_equiv.py` | SymbiYosys + GHDL miter proof and Yosys FF comparison for `vhdl/axilgpio_pk.vhd` |
 | `generator/` | HDL generator: number of outputs and inputs, outputs after reset, skid buffer → `NOUT`, `NIN`, `DEFAULT_OUTPUT`, `OPT_SKIDBUFFER` |
 
 ## Registers
@@ -39,8 +41,8 @@ register structure is fixed (it is the core's), so the Register Map Editor keeps
 exported): same entity, generic and port names, synchronous reset and initial values. `vhdl/axilgpio.vhd`
 is the reset-refactored version (step 2.2, see *Reset*); compile `ips/uart/vhdl/skidbuffer.vhd`, then
 `vhdl/axilgpio.vhd`. `DEFAULT_OUTPUT` is a 32-bit generic (VHDL-93 generics cannot depend on `NOUT`);
-only its low `NOUT` bits are used. Not translated: the ZipCPU `FORMAL` section. The wrappers
-(`_pk`, `_a32`, `_axi4`) are still Verilog (step 2.3).
+only its low `NOUT` bits are used. Not translated: the ZipCPU `FORMAL` section. The `_pk` wrapper
+now has a VHDL-93 version (`vhdl/axilgpio_pk.vhd`, step 2.3); `_a32` and `_axi4` are still Verilog.
 
 How the 1:1 translation is checked (`tests/test_gpio_vhdl.py`; needs Yosys with the GHDL plugin):
 - V1: `vhdl/equiv.py` proves `vhdl/ref/axilgpio.vhd` equal to the Verilog, cycle by cycle (Yosys `equiv_make` /
@@ -127,3 +129,28 @@ inverted `i_reset` signal (RST-04, RST-21). No signal carries a `:=` initial val
 ```bash
 python3 vhdl/gpio_reset_v3.py
 ```
+
+## Generics and packed wrapper (roadmap step 2.3)
+
+`vhdl/axilgpio.vhd` exposes `C_AXI_ADDR_WIDTH` (`positive range 5 to 32 := 5`),
+`C_AXI_DATA_WIDTH` (`positive range 32 to 32 := 32`), `OPT_SKIDBUFFER` (`boolean := true`),
+`OPT_LOWPOWER` (`boolean := false`), `NOUT` (`positive range 1 to 32 := 30`), `NIN`
+(`natural range 0 to 32 := 5`), and `DEFAULT_OUTPUT` (`std_logic_vector(31 downto 0) := (others => '0')`).
+`vhdl/axilgpio_pk.vhd` is a pure-wiring VHDL-93 wrapper with the same packed `SLAVE_AXI_REQ`
+(111-bit) and `SLAVE_AXI_RSP` (41-bit) layout as `hdl/axilgpio_pk.v`, passing `C_AXI_ADDR_WIDTH`,
+`OPT_SKIDBUFFER`, `OPT_LOWPOWER`, `NOUT`, `NIN`, and `DEFAULT_OUTPUT` through to `entity work.axilgpio`
+with `C_AXI_DATA_WIDTH => 32` fixed by the 32-bit packed bus, and sizing `o_gpio`/`i_gpio` from
+`NOUT`/`NIN`.
+
+- **Proof (`vhdl/pk_equiv.py`, `tests/test_gpio_pk_vhdl.py`):** SymbiYosys (`mode prove`, `abc pdr`)
+  + GHDL plugin proves a miter between `axilgpio` directly and `axilgpio_pk` (packing/unpacking
+  `SLAVE_AXI_REQ`/`RSP` in the miter) across **6 / 6** parameter sets (defaults, `NOUT=32/NIN=32`,
+  `NOUT=8/NIN=0`, `NOUT=1/NIN=1/OPT_SKIDBUFFER=0`, `NOUT=12/NIN=9/OPT_LOWPOWER=1`, and
+  `NOUT=17/NIN=20/OPT_SKIDBUFFER=0/OPT_LOWPOWER=1/C_AXI_ADDR_WIDTH=8`, with non-zero
+  `DEFAULT_OUTPUT`), and catches both response-bit wiring and `DEFAULT_OUTPUT` generic mutations.
+- **V4 / elaboration / resources:** `tests/test_vhdl_rules.py` passes all static rules on
+  `vhdl/axilgpio_pk.vhd`, GHDL analyses with `--std=93 -Wall` (0 warnings) and elaborates all 6
+  generic sets while rejecting out-of-range overrides, and Yosys synthesis for defaults preserves
+  the exact FF count of `axilgpio` (`131` FFs on both PolarFire and Cyclone V; LUTs `190 -> 193`
+  and `146 -> 149`, `CARRY = 0`, `RAM = 0`).
+
