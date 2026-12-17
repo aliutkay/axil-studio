@@ -18,6 +18,15 @@ Geliştirme aşamaları: **early-alpha → alpha → beta → release**. AXIL St
 
 
 
+## early-alpha 0.1.122 — GPIO çekirdeği VHDL (3.3b pilotu)
+
+- `ips/axilgpio/core/axilgpio_core.vhd` (yeni): GPIO çekirdeği VHDL-93'te, yeni reset biçiminde (asenkron
+  aktif-düşük `i_reset_n`, ilk değer yok): iki clock'luk giriş senkronlayıcısı (Libero / Quartus koruma
+  öznitelikleriyle), ACTIVE = MASK and CHANGED, bir clock gecikmeli kesme pini.
+- Kanıt (`ips/axilgpio/core/core_eq.py`): reset bırakıldıktan sonra Verilog çekirdekle (pilotun işlem
+  düzeyi kanıtında kullanılan) her clock'ta eşit, NIN = 1 / 5 / 32 için k-induction ile kanıtlı; 4 / 4
+  hata enjeksiyonu yakalandı; GHDL `-Wall` temiz, V4 kuralları temiz. Test: `tests/test_gpio_core_vhdl.py`.
+
 ## early-alpha 0.1.121 — register haritası şablonları, örnek başına çözme (D13)
 
 - Sahibin kararı (D13): yalnızca VHDL, uygulamada dil seçimi yok; HDL Generator her IP örneği için register
