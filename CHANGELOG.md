@@ -18,6 +18,22 @@ Geliştirme aşamaları: **early-alpha → alpha → beta → release**. AXIL St
 
 
 
+## early-alpha 0.1.117 — GPIO pilotu: çekirdek + üretilen AXI tarafı (3.3b, D9) ilk kısım
+
+- `ips/axilgpio/core/`: GPIO, ilke 8'in istediği gibi ikiye ayrıldı. Register'lar `axilgen`'in register
+  haritasından (`gpio_regspec.py`) ürettiği AXI4-Lite sarmalayıcıda; çekirdek (`axilgpio_core.v`) yalnızca
+  register olmayanları tutar: iki clock'luk giriş senkronlayıcısı, ACTIVE = MASK & CHANGED ve bir clock
+  gecikmeli kesme pini. Harita `axilgpio.v` ile aynı: LOAD ve SET / CLEAR / TOGGLE alias'ları (W1S / W1C /
+  W1T), INDATA, CHANGED (`intr bothedge`, `hw = rw`, `enable = MASK.EN`), MASK, ACTIVE; NIN = 0'da 0x10-0x1C
+  LOAD'un dört alias'ı daha.
+- İşlem düzeyinde denklik (`teq_gpio.py`, yeni kontrol): aynı AXI işlemleri iki IP'ye, her birine kendi
+  serbest handshake zamanlamasıyla ve kendi OPT_SKIDBUFFER / OPT_LOWPOWER ayarıyla verilir; her okuma aynı
+  veri ve yanıtı, boştayken çıkış ve kesme pinleri aynı. Sınırlı (24 clock) 5 / 5 parametre seti geçti,
+  cover ulaşıldı, 5 / 5 mutasyon yakalandı. Daha derin koşular (28 clock ≈ 1 saat / set) ertelendi.
+- V5 üretilen sarmalayıcılarda (`v5_gpio.py`): 4 parametre seti x 4 matris = 16 / 16 kanıtlandı.
+- Henüz yapılmadı: IP paket biçimi ve HDL dışa aktarımı (sarmalayıcı + çekirdek); Studio'nun GPIO IP'si
+  şimdilik eski `axilgpio.v`'yi üretmeye devam ediyor.
+
 ## early-alpha 0.1.116 — axilgen: harici register'lar, bellek pencereleri ve hata yanıtları (3.3b, F grubu tamamlandı)
 
 - SystemRDL `external`: register'ı IP tutar. Erişim bir clock `o_<reg>_req` verir (`o_<reg>_req_is_wr`,
