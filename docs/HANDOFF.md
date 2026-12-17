@@ -80,7 +80,18 @@ Son güncelleme: 2026-12-17. Bu dosya, işi devralan asistanın kaldığı yerde
      özgü olabilir; integ'de tam paket temiz geçiyor. Birleştirmeden önce kontrol et.
 3. **IP editörü:** alt durum satırı pencerenin durum çubuğunda (Ready + doğrulama özeti) zaten var.
    Uygulamayı açıp ekranları prototiple bir kez de gözle karşılaştır.
-4. **Bekleyen yol haritası:** sıradaki adımlar için `docs/ROADMAP_VHDL.md` Faz 3 tablosuna bak.
+4. **Klasör düzeni (sahip istedi):** dışa aktarım ile 3.4b / 3.5b birleştirildikten sonra yapılacak
+   (önce yapılırsa o dallarla çakışır). Plan:
+   - Her VHDL blok klasöründe (`ips/uart/vhdl`, `ips/axilgpio/vhdl`, `hdl/vhdl/{interconnect,cmd_seq,hexbus}`)
+     kökte yalnız dağıtılan `.vhd` kalsın. `ref/` (1:1 altın) yerinde kalır. Kanıt betikleri (`equiv*.py`,
+     `*_reset_v3.py`, `pk_equiv.py`, `v5_*.py`) `verif/` altına, kayıtlar (`sweep*.log`, `libero*.log`,
+     `v3_run.log`) `reports/` altına taşınır.
+   - `ips/uart/vhdl/skidbuffer.vhd`, `hdl/vhdl/common/skidbuffer.vhd` ile birebir aynı; tek kopya
+     (`hdl/vhdl/common`) kalır.
+   - Verilog tarafı: `hdl/v2005` → `hdl/verilog`, `hdl/cmd_seq` → `hdl/verilog/cmd_seq`.
+   - Bütün yol başvuruları (testler, `axil-ip.json` / `*.axlib.json`, üreteçler, `xbargen` başlık yorumları)
+     güncellenir. Tam test paketi ve WSL GHDL kanıt testleri geçmeli.
+5. **Bekleyen yol haritası:** sıradaki adımlar için `docs/ROADMAP_VHDL.md` Faz 3 tablosuna bak.
 
 ## Yardımcılar
 
