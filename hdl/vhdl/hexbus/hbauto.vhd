@@ -84,6 +84,8 @@ architecture rtl of hbauto is
     signal scan_addr_loaded : std_logic;
     signal period_val       : unsigned(31 downto 0);
     signal period_cnt       : unsigned(31 downto 0);
+    signal period_src       : unsigned(31 downto 0);
+    signal period_dec       : unsigned(31 downto 0);
     signal rd_rem           : unsigned(23 downto 0);
     signal rd_first         : std_logic;
     signal pend_stb         : std_logic;
@@ -101,6 +103,13 @@ begin
     cmd_is_s0       <= '1' when unsigned(i_cmd_word(31 downto 0)) = 0 else '0';
     cmd_is_s1       <= '1' when unsigned(i_cmd_word(31 downto 0)) = 1 else '0';
     cmd_is_gt1      <= '1' when unsigned(i_cmd_word(31 downto 0)) > 1 else '0';
+    -- One decrementer for the period counter. Its three loads never come together:
+    -- a command load needs i_cmd_stb = '1', the reload and the count need i_cmd_stb = '0'
+    -- and period_cnt = 0 / /= 0.
+    period_src      <= unsigned(i_cmd_word(31 downto 0)) when i_cmd_stb = '1' else
+                       period_val when period_cnt = 0 else
+                       period_cnt;
+    period_dec      <= period_src - 1;
     cmd_is_burst_rd <= '1' when in_op = CMD_RD and unsigned(i_cmd_word(23 downto 0)) > 1 else '0';
     next_idx        <= ('0' & scan_idx) + 1;
     rd_ready        <= (not cmd_stb_r) and (not i_exec_busy) and (not i_rsp_stb) and (not i_int_busy);
@@ -167,9 +176,9 @@ begin
 
                 if scan_active = '1' and i_cmd_stb = '0' and rsp_err = '0' then
                     if period_cnt /= 0 then
-                        period_cnt <= period_cnt - 1;
+                        period_cnt <= period_dec;
                     elsif scan_in_sweep = '0' then
-                        period_cnt    <= period_val - 1;
+                        period_cnt    <= period_dec;
                         scan_in_sweep <= '1';
                         scan_idx      <= (others => '0');
                         scan_need_rd  <= '0';
@@ -195,7 +204,7 @@ begin
                             if scan_len = 0 then
                                 scan_len <= to_unsigned(1, SCAN_AW + 1);
                             end if;
-                            period_cnt    <= unsigned(i_cmd_word(31 downto 0)) - 1;
+                            period_cnt    <= period_dec;
                             scan_active   <= '1';
                             scan_in_sweep <= '1';
                             scan_idx      <= (others => '0');

@@ -100,9 +100,12 @@ begin
                 idle_stb     <= '0';
                 idle_counter <= (others => '0');
             else
+                -- the strobe takes the carry of the 31-bit sum; the counter has its own
+                -- 30-bit increment so Synplify keeps the clear on the SLE synchronous
+                -- inputs next to the asynchronous reset (Libero V8: LUT 8, as the 1:1 7)
                 v_next_cnt   := ('0' & idle_counter) + 1;
                 idle_stb     <= v_next_cnt(30);
-                idle_counter <= v_next_cnt(29 downto 0);
+                idle_counter <= idle_counter + 1;
             end if;
         end if;
     end process cnt_proc;
