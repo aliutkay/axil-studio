@@ -1,9 +1,22 @@
 --------------------------------------------------------------------------------
 -- Entity      : hbgenhex
 -- Standard    : VHDL-93
--- Translated  : 1:1 from hdl/v2005/hexbus/hbgenhex.v (synchronous reset and
---               initial values kept for later V3 reset-refactor reference).
+-- Translated  : from hdl/v2005/hexbus/hbgenhex.v. The 1:1 translation (proven
+--               equal to the Verilog, tests/test_hexbus_vhdl.py) is
+--               ref/hbgenhex.vhd.
 --               The FORMAL section of the Verilog original is not translated.
+-- Reset       : docs/RESET_STANDARD.md (roadmap step 3.5), checked equal to
+--               ref/ after reset (hdl/vhdl/hexbus/hexbus_reset_v3.py).
+--               rst_n comes from the system reset bridge (RST-01, RST-21);
+--               i_reset is the synchronous protocol soft reset from hexbus 'T'
+--               (RST-14):
+--                 gx_stb_r  : output valid strobe, async reset to '0' on
+--                             rst_n = '0' and sync cleared on i_reset = '1'
+--                             (RST-09, RST-12, RST-13, RST-14).
+--                 gx_char_r : pure 7-bit output datapath (loaded whenever
+--                             gx_busy_w = '0'), unreset clock-only process
+--                             (RST-11, RST-12).
+--               No := initial values on any signal (RST-07).
 --
 -- Original    : hbgenhex.v (ZipCPU dbgbus)
 -- Purpose     : Convert 5-bit response tokens into printable 7-bit ASCII
@@ -38,6 +51,7 @@ use ieee.std_logic_1164.all;
 entity hbgenhex is
     port (
         i_clk     : in  std_logic;
+        rst_n     : in  std_logic;
         i_reset   : in  std_logic;
         i_stb     : in  std_logic;
         i_bits    : in  std_logic_vector(4 downto 0);
@@ -51,8 +65,8 @@ end entity hbgenhex;
 architecture rtl of hbgenhex is
 
     signal w_gx_char : std_logic_vector(6 downto 0);
-    signal gx_stb_r  : std_logic := '0';
-    signal gx_char_r : std_logic_vector(6 downto 0) := (others => '0');
+    signal gx_stb_r  : std_logic;
+    signal gx_char_r : std_logic_vector(6 downto 0);
     signal gx_busy_w : std_logic;
 
 begin
@@ -62,9 +76,12 @@ begin
     o_gx_stb  <= gx_stb_r;
     o_gx_char <= gx_char_r;
 
-    stb_proc : process (i_clk)
+    -- Control register: async reset on rst_n = '0', sync soft reset on i_reset (RST-01, RST-09, RST-12, RST-13, RST-14)
+    stb_proc : process (i_clk, rst_n)
     begin
-        if rising_edge(i_clk) then
+        if rst_n = '0' then
+            gx_stb_r <= '0';
+        elsif rising_edge(i_clk) then
             if i_reset = '1' then
                 gx_stb_r <= '0';
             elsif gx_busy_w = '0' then
@@ -104,6 +121,7 @@ begin
         end case;
     end process lut_proc;
 
+    -- Pure datapath: unreset clock-only process (RST-11, RST-12)
     char_proc : process (i_clk)
     begin
         if rising_edge(i_clk) then

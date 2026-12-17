@@ -1,18 +1,19 @@
-"""VHDL-93 1:1 translation tests for the hexbus Debug Bridge master (step 3.5 part 1).
+"""VHDL-93 1:1 (ref/) and reset-refactor (V3) tests for the hexbus Debug Bridge master.
 
 Covers:
-  1. Quick V1 / V2 formal equivalence (SymbiYosys + Yosys GHDL plugin):
+  1. Quick V1 / V2 formal equivalence of `ref/` against Verilog (SymbiYosys + GHDL):
      - All 7 parameterless leaf modules directly against Verilog (`abc pdr`).
      - Representative parameterized sets of `hbauto`, `hbexecaxi`, `rxuartlite`, `txuartlite`.
      - Compositional proofs of `hexbus_axil_top` (vs Verilog) and `hexbus_axil_top_pk`
-       (vs Verilog at defaults, and vs direct `hexbus_axil_top.vhd` at narrow AW).
-  2. Mutation tests (at least 3, here 6) that the formal proofs must reject.
-  3. Resource blow-up guard (`<= 1.5x + 4`) on PolarFire (`eff_LUT = LUT + 2 * MX4`)
-     and Cyclone V (`synth_intel_alm`), including full flattened `hexbus_axil_top`
-     and `hexbus_axil_top_pk`.
-  4. Strict VHDL-93 analysis (`ghdl -a --std=93 -Wall`), elaboration (`ghdl -e`),
+       (vs Verilog at defaults, and vs direct `ref/hexbus_axil_top.vhd` at narrow AW).
+  2. V1 mutation tests (6) against `ref/` and V3 mutation tests (5) against refactored VHDL.
+  3. Quick V3 reset-refactor equivalence (`ref/` vs `hdl/vhdl/hexbus/*.vhd`), leaf
+     modules directly and `hexbus_axil_top` / `hexbus_axil_top_pk` compositionally.
+  4. Resource blow-up guard (`<= 1.5x + 4`) on PolarFire (`eff_LUT = LUT + 2 * MX4`)
+     and Cyclone V (`synth_intel_alm`), plus FF/RAM equality for V3.
+  5. Strict VHDL-93 analysis (`ghdl -a --std=93 -Wall`), elaboration (`ghdl -e`),
      synthesis elaboration (`ghdl --synth --std=93`) across non-default generics, and
-     out-of-range generic rejection.
+     out-of-range generic rejection on the refactored VHDL.
 """
 
 import importlib.util
@@ -35,6 +36,10 @@ from hdlproof import B, N  # noqa: E402
 _spec = importlib.util.spec_from_file_location("equiv_hexbus", os.path.join(VHDL, "equiv_hexbus.py"))
 equiv = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(equiv)
+
+_v3_spec = importlib.util.spec_from_file_location("hexbus_reset_v3", os.path.join(VHDL, "hexbus_reset_v3.py"))
+v3 = importlib.util.module_from_spec(_v3_spec)
+_v3_spec.loader.exec_module(v3)
 
 needs_sby_ghdl = pytest.mark.skipif(
     not equiv.have_sby_ghdl(),
@@ -221,7 +226,7 @@ def test_resources_no_blowup(mod):
 
 @needs_ghdl
 def test_strict_vhdl93_analyze_and_elaborate(tmp_path):
-    files = [equiv._vhd_path(m) for m in equiv.ALL_MODULES]
+    files = [v3._gate_path(m) for m in equiv.ALL_MODULES]
     r = subprocess.run(
         ["ghdl", "-a", "--std=93", "-Wall", f"--workdir={tmp_path}"] + files,
         capture_output=True,
@@ -251,7 +256,7 @@ def test_strict_vhdl93_analyze_and_elaborate(tmp_path):
     ],
 )
 def test_ghdl_synth_generics(tmp_path, top, generics):
-    files = [equiv._vhd_path(m) for m in equiv.ALL_MODULES]
+    files = [v3._gate_path(m) for m in equiv.ALL_MODULES]
     subprocess.run(
         ["ghdl", "-a", "--std=93", f"--workdir={tmp_path}"] + files,
         check=True,
@@ -277,7 +282,7 @@ def test_ghdl_synth_generics(tmp_path, top, generics):
     ],
 )
 def test_ghdl_rejects_out_of_range_generics(tmp_path, top, generics):
-    files = [equiv._vhd_path(m) for m in equiv.ALL_MODULES]
+    files = [v3._gate_path(m) for m in equiv.ALL_MODULES]
     subprocess.run(
         ["ghdl", "-a", "--std=93", f"--workdir={tmp_path}"] + files,
         check=True,
@@ -290,3 +295,62 @@ def test_ghdl_rejects_out_of_range_generics(tmp_path, top, generics):
         text=True,
     )
     assert r.returncode != 0, f"Expected failure for {top} {generics}"
+
+
+# ---------------------------------------------------------------------------
+# V3 reset-refactor equivalence (quick sets, mutations, and resources)
+# ---------------------------------------------------------------------------
+
+@needs_sby_ghdl
+@pytest.mark.parametrize(
+    "name, mod, params, p_tmo, bmc_depths, quick_d",
+    v3.QUICK_SETS,
+    ids=[s[0] for s in v3.QUICK_SETS],
+)
+def test_v3_reset_equivalence_quick(name, mod, params, p_tmo, bmc_depths, quick_d):
+    r = v3.check_v3_case(
+        mod,
+        params,
+        prove_timeout=5 if quick_d is not None else p_tmo,
+        bmc_depths=(quick_d,) if quick_d is not None else bmc_depths,
+        force_bmc_depth=quick_d,
+    )
+    assert r["ok"], f"{name}: {r['status']} ({r['engine']})\n{r['log'][-2000:]}"
+
+
+@needs_sby_ghdl
+@pytest.mark.parametrize(
+    "mid, mod, params, fname, old, new, depth",
+    v3.MUTATIONS,
+    ids=[m[0] for m in v3.MUTATIONS],
+)
+def test_v3_mutations_caught(tmp_path, mid, mod, params, fname, old, new, depth):
+    orig = open(os.path.join(VHDL, fname), encoding="utf-8").read().replace("\r\n", "\n")
+    mutant = tmp_path / fname
+    mutant.write_text(v3._replace_exact(orig, old, new, mid), encoding="utf-8")
+    r = v3.check_v3_case(
+        mod,
+        params,
+        prove_timeout=60,
+        bmc_timeout=60,
+        vhdl_override=str(mutant),
+        force_bmc_depth=depth if mod in v3.ALL_LEAVES else None,
+    )
+    assert (not r["ok"]) and (r["status"] == "FAILED"), (mid, r["status"], r["log"][-1000:])
+
+
+@needs_plugin
+@pytest.mark.parametrize(
+    "mod",
+    ["hbgenhex", "hbauto", "hbexecaxi", "rxuartlite", "txuartlite", "hexbus_axil_top", "hexbus_axil_top_pk"],
+)
+def test_v3_resources_no_blowup(mod):
+    r = v3.check_synth_v3(mod)
+    errs = equiv.check_blowup(r)
+    for t in hdlproof.DEFAULT_TARGETS:
+        v = r.get(f"gold_{t}", {})
+        h = r.get(f"gate_{t}", {})
+        for k in ("FF", "RAM"):
+            if v.get(k, 0) != h.get(k, 0):
+                errs.append(f"{t} {k}: {v.get(k, 0)} -> {h.get(k, 0)}")
+    assert not errs, f"{mod} V3 resource error: {errs}\n{r}"

@@ -18,6 +18,12 @@ Geliştirme aşamaları: **early-alpha → alpha → beta → release**. AXIL St
 
 
 
+## (dal feature/vhdl-step-3.5b-hexbus-reset) — hexbus reset dönüşümü (V3), birleştirilmedi
+
+- 1:1 dosyalar `hdl/vhdl/hexbus/ref/` altında V3 altını; `hdl/vhdl/hexbus/*.vhd` elle yeni reset stiline
+  çevrildi (RST-01), `hexbus_reset_v3.py` ile V3 denkliği. Durum: yapılıyor; Libero FF / CARRY / RAM
+  karşılaştırması bekliyor (Yosys'te `hbauto` CARRY 160→162, `hbidle` LUT artışı).
+
 ## (dal feature/vhdl-step-3.5-hexbus) — hexbus VHDL, 1:1 çeviri (3.5)
 
 - `hdl/vhdl/hexbus/`: hexbus_axil_top ve hexbus_axil_top_pk için gereken 13 modül elle VHDL-93'e çevrildi

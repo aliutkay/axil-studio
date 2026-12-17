@@ -30,8 +30,8 @@ EXTRA_FILES = (ROOT / "docs" / "reset_templates" / "reset_bridge.vhd",)
 _UART_REF_REASON = "1:1 UART VHDL (V3 gold, not exported) keeps synchronous reset and initial values"
 _GPIO_REF_REASON = "1:1 GPIO VHDL (V3 gold, not exported) keeps synchronous reset and initial values"
 _INTERCONNECT_REF_REASON = "1:1 interconnect VHDL (V3 gold, not exported) keeps synchronous reset and initial values"
-_HEXBUS_1TO1_REASON = "1:1 hexbus VHDL (V3 gold, not exported) keeps synchronous reset and initial values"
-# Note: hdl/vhdl/interconnect/ref/axilxbar.vhd and hdl/vhdl/hexbus/hexbus_axil_top*.vhd have
+_HEXBUS_REF_REASON = "1:1 hexbus VHDL (V3 gold, not exported) keeps synchronous reset and initial values"
+# Note: hdl/vhdl/interconnect/ref/axilxbar.vhd and hdl/vhdl/hexbus/ref/hexbus_axil_top*.vhd have
 # no signal initial values or async reset branches, so they already pass the static rules
 # (listing them here would XPASS).
 PENDING_CONVERSION = {
@@ -39,7 +39,7 @@ PENDING_CONVERSION = {
        for n in ("axiluart_phy", "axiluart_v2", "rxuart", "skidbuffer", "txuart_v2", "uart_phy_adapter", "ufifo")},
     "ips/axilgpio/vhdl/ref/axilgpio.vhd": _GPIO_REF_REASON,
     "hdl/vhdl/interconnect/ref/addrdecode.vhd": _INTERCONNECT_REF_REASON,
-    **{f"hdl/vhdl/hexbus/{n}.vhd": _HEXBUS_1TO1_REASON
+    **{f"hdl/vhdl/hexbus/ref/{n}.vhd": _HEXBUS_REF_REASON
        for n in (
            "hbdechex", "hbpack", "hbdeword", "hbgenhex", "hbidle", "hbnewline",
            "hbints", "hbauto", "hbexecaxi", "rxuartlite", "txuartlite",

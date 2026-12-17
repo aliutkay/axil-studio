@@ -1,9 +1,26 @@
 --------------------------------------------------------------------------------
 -- Entity      : hbdeword
 -- Standard    : VHDL-93
--- Translated  : 1:1 from hdl/v2005/hexbus/hbdeword.v (synchronous reset and
---               initial values kept for later V3 reset-refactor reference).
+-- Translated  : from hdl/v2005/hexbus/hbdeword.v. The 1:1 translation (proven
+--               equal to the Verilog, tests/test_hexbus_vhdl.py) is
+--               ref/hbdeword.vhd.
 --               The FORMAL section of the Verilog original is not translated.
+-- Reset       : docs/RESET_STANDARD.md (roadmap step 3.5), checked equal to
+--               ref/ after reset (hdl/vhdl/hexbus/hexbus_reset_v3.py).
+--               rst_n comes from the system reset bridge (RST-01, RST-21);
+--               i_reset is the synchronous protocol soft reset from hexbus 'T'
+--               (RST-14):
+--                 r_len     : nibble counter, async reset to 0 on rst_n = '0'
+--                             and sync cleared on i_reset = '1' (RST-09, RST-14).
+--                 dw_stb_r  : output valid strobe (also drives o_dw_busy),
+--                             async reset to '0' and sync cleared on i_reset = '1'
+--                             (RST-09, RST-14).
+--                 r_word    : pure 32-bit shift datapath (loaded on accept),
+--                             unreset clock-only process (RST-11, RST-12).
+--                 dw_bits_r : pure 5-bit output datapath (loaded whenever
+--                             dw_stb_r rises), unreset clock-only process
+--                             (RST-11, RST-12).
+--               No := initial values on any signal (RST-07).
 --
 -- Original    : hbdeword.v (ZipCPU dbgbus)
 -- Purpose     : Disassemble 34-bit response words into a sequence of 5-bit
@@ -40,6 +57,7 @@ use ieee.numeric_std.all;
 entity hbdeword is
     port (
         i_clk     : in  std_logic;
+        rst_n     : in  std_logic;
         i_reset   : in  std_logic;
         i_stb     : in  std_logic;
         i_word    : in  std_logic_vector(33 downto 0);
@@ -52,9 +70,9 @@ end entity hbdeword;
 
 architecture rtl of hbdeword is
 
-    signal r_len     : unsigned(3 downto 0) := (others => '0');
+    signal r_len     : unsigned(3 downto 0);
     signal r_word    : std_logic_vector(31 downto 0);
-    signal dw_stb_r  : std_logic := '0';
+    signal dw_stb_r  : std_logic;
     signal dw_bits_r : std_logic_vector(4 downto 0);
     signal dw_busy_w : std_logic;
 
@@ -65,9 +83,13 @@ begin
     o_dw_stb  <= dw_stb_r;
     o_dw_bits <= dw_bits_r;
 
-    ctrl_proc : process (i_clk)
+    -- Control registers: async reset on rst_n = '0', sync soft reset on i_reset (RST-01, RST-09, RST-12, RST-13, RST-14)
+    ctrl_proc : process (i_clk, rst_n)
     begin
-        if rising_edge(i_clk) then
+        if rst_n = '0' then
+            r_len    <= (others => '0');
+            dw_stb_r <= '0';
+        elsif rising_edge(i_clk) then
             if i_reset = '1' then
                 r_len    <= (others => '0');
                 dw_stb_r <= '0';
@@ -89,6 +111,7 @@ begin
         end if;
     end process ctrl_proc;
 
+    -- Pure datapath: unreset clock-only processes (RST-11, RST-12)
     word_proc : process (i_clk)
     begin
         if rising_edge(i_clk) then
