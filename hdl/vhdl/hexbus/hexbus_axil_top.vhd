@@ -1,12 +1,24 @@
 --------------------------------------------------------------------------------
 -- Entity      : hexbus_axil_top
 -- Standard    : VHDL-93
--- Translated  : 1:1 from hdl/v2005/hexbus/hexbus_axil_top.v (instantiates the
---               1:1 leaf entities for later V3 reset-refactor reference).
+-- Translated  : from hdl/v2005/hexbus/hexbus_axil_top.v. The 1:1 translation
+--               (proven equal to the Verilog, tests/test_hexbus_vhdl.py) is
+--               ref/hexbus_axil_top.vhd.
+-- Reset       : docs/RESET_STANDARD.md (roadmap step 3.5), checked equal to
+--               ref/ after reset (hdl/vhdl/hexbus/hexbus_reset_v3.py).
+--               S_AXI_ARESETN comes from the system reset bridge (RST-01,
+--               RST-02, RST-21) and drives rst_n on all 11 leaf instances
+--               directly with no combinational logic or inversion (RST-04).
+--               dec_reset (from hbdechex on hexbus 'T') drives i_reset on the
+--               8 protocol leaves (hbpack, hbauto, hbexecaxi, hbints, hbidle,
+--               hbdeword, hbgenhex, hbnewline) as a strictly synchronous soft
+--               reset (RST-14); rxuartlite, hbdechex, and txuartlite only take
+--               hard reset rst_n. No registers or := initial values here
+--               (RST-07).
 --
 -- Purpose     : UART to AXI4-Lite master debug bridge based on the ZipCPU
---               hexbus (hbaxil). Internal reset is driven by both the hexbus
---               'T' reset command and S_AXI_ARESETN.
+--               hexbus (hbaxil). Internal soft reset is driven by the hexbus
+--               'T' reset command; hard reset comes from S_AXI_ARESETN.
 --------------------------------------------------------------------------------
 -- Copyright (C) 2017-2026, AXIL Studio / Gisselquist Technology, LLC
 -- Derived from ZipCPU dbgbus (LGPL v3) and wbuart32 (GPL v3).
@@ -61,8 +73,6 @@ architecture rtl of hexbus_axil_top is
     constant CPB : integer := CLK_FREQ_HZ / BAUD_RATE;
 
     signal i_clk     : std_logic;
-    signal ext_reset : std_logic;
-    signal w_reset   : std_logic;
 
     signal rx_stb    : std_logic;
     signal rx_byte   : std_logic_vector(7 downto 0);
@@ -104,10 +114,8 @@ begin
     M_AXI_ARSIZE  <= "010";
     M_AXI_ARBURST <= "01";
 
-    i_clk     <= S_AXI_ACLK;
-    ext_reset <= not S_AXI_ARESETN;
-    w_reset   <= dec_reset or ext_reset;
-    tx_data   <= '0' & tx_byte;
+    i_clk   <= S_AXI_ACLK;
+    tx_data <= '0' & tx_byte;
 
     u_rx : entity work.rxuartlite
         generic map (
@@ -116,7 +124,7 @@ begin
         )
         port map (
             i_clk     => i_clk,
-            i_reset   => ext_reset,
+            rst_n     => S_AXI_ARESETN,
             i_uart_rx => i_uart_rx,
             o_wr      => rx_stb,
             o_data    => rx_byte
@@ -125,6 +133,7 @@ begin
     u_dechex : entity work.hbdechex
         port map (
             i_clk     => i_clk,
+            rst_n     => S_AXI_ARESETN,
             i_stb     => rx_stb,
             i_byte    => rx_byte,
             o_dh_stb  => dec_stb,
@@ -135,7 +144,8 @@ begin
     u_pack : entity work.hbpack
         port map (
             i_clk      => i_clk,
-            i_reset    => w_reset,
+            rst_n      => S_AXI_ARESETN,
+            i_reset    => dec_reset,
             i_stb      => dec_stb,
             i_bits     => dec_bits,
             o_pck_stb  => iw_stb,
@@ -149,7 +159,8 @@ begin
         )
         port map (
             i_clk       => i_clk,
-            i_reset     => w_reset,
+            rst_n       => S_AXI_ARESETN,
+            i_reset     => dec_reset,
             i_cmd_stb   => iw_stb,
             i_cmd_word  => iw_word,
             o_cmd_stb   => auto_stb,
@@ -168,7 +179,8 @@ begin
         )
         port map (
             i_clk         => i_clk,
-            i_reset       => w_reset,
+            rst_n         => S_AXI_ARESETN,
+            i_reset       => dec_reset,
             i_cmd_stb     => auto_stb,
             i_cmd_word    => auto_word,
             o_cmd_busy    => exec_busy,
@@ -198,7 +210,8 @@ begin
     u_ints : entity work.hbints
         port map (
             i_clk       => i_clk,
-            i_reset     => w_reset,
+            rst_n       => S_AXI_ARESETN,
+            i_reset     => dec_reset,
             i_interrupt => i_interrupt,
             i_stb       => ow_stb,
             i_word      => ow_word,
@@ -211,7 +224,8 @@ begin
     u_idle : entity work.hbidle
         port map (
             i_clk      => i_clk,
-            i_reset    => w_reset,
+            rst_n      => S_AXI_ARESETN,
+            i_reset    => dec_reset,
             i_cmd_stb  => int_stb,
             i_cmd_word => int_word,
             o_idl_busy => idl_busy,
@@ -223,7 +237,8 @@ begin
     u_deword : entity work.hbdeword
         port map (
             i_clk     => i_clk,
-            i_reset   => w_reset,
+            rst_n     => S_AXI_ARESETN,
+            i_reset   => dec_reset,
             i_stb     => idl_stb,
             i_word    => idl_word,
             o_dw_busy => hb_busy,
@@ -235,7 +250,8 @@ begin
     u_genhex : entity work.hbgenhex
         port map (
             i_clk     => i_clk,
-            i_reset   => w_reset,
+            rst_n     => S_AXI_ARESETN,
+            i_reset   => dec_reset,
             i_stb     => hb_stb,
             i_bits    => hb_bits,
             o_gx_busy => hx_busy,
@@ -247,7 +263,8 @@ begin
     u_newline : entity work.hbnewline
         port map (
             i_clk     => i_clk,
-            i_reset   => w_reset,
+            rst_n     => S_AXI_ARESETN,
+            i_reset   => dec_reset,
             i_stb     => hx_stb,
             i_byte    => hx_byte,
             o_nl_busy => nl_busy,
@@ -263,7 +280,7 @@ begin
         )
         port map (
             i_clk     => i_clk,
-            i_reset   => ext_reset,
+            rst_n     => S_AXI_ARESETN,
             i_wr      => tx_stb,
             i_data    => tx_data,
             o_uart_tx => o_uart_tx,

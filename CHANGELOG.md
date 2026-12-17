@@ -18,6 +18,18 @@ Geliştirme aşamaları: **early-alpha → alpha → beta → release**. AXIL St
 
 
 
+## early-alpha 0.1.137 — hexbus reset dönüşümü (3.5b) birleşik dala alındı
+
+- 13 hexbus modülü RST-01 stilinde (`rst_n` / `S_AXI_ARESETN` asenkron, `i_reset` senkron protokol reseti,
+  ilk değer yok); 1:1 sürüm `hdl/vhdl/hexbus/ref/` altında V3 altını (`hexbus_reset_v3.py`).
+- Libero V8 için kurallara uygun iki elle düzeltme: hbidle'da sayaç kendi 30 bit artırmasıyla (LUT 36→8;
+  1:1'de 7), hbauto'da `period_cnt` için tek ortak azaltıcı (`period_src` / `period_dec`; üst modül ARI1 254→222).
+  hbauto / hbidle / rxuartlite tek başına FF, ARI1, RAM eşit. `hexbus_axil_top`: RAM eşit; DFF 661→660 ve
+  ARI1 219→222 yalnız Synplify eşlemesi (txuartlite `baud_counter`'ın sabit üst biti, ARI1 üzerinde bir
+  karşılaştırma ve bir çoklayıcı) (`hdl/vhdl/hexbus/libero.log`).
+- V3: üst modül 4 / 4 kanıtlı, hbidle BOUNDED(512), hbauto 3 / 3 BOUNDED(32); 5 / 5 mutasyon yakalandı.
+- Dışa aktarım hexbus için şimdilik Verilog (VHDL'ye bağlanması açık iş, `docs/HANDOFF.md`).
+
 ## early-alpha 0.1.136 — klasör düzeni (VHDL blok klasörleri)
 
 - `ips/uart/vhdl`, `ips/axilgpio/vhdl`, `ips/axilgpio/core`, `hdl/vhdl/interconnect`, `hdl/vhdl/cmd_seq`:
@@ -37,6 +49,7 @@ Geliştirme aşamaları: **early-alpha → alpha → beta → release**. AXIL St
 - Manifestler (`axil-ip.json`, `*.axlib.json`, üreteç tanımları) ve örnek projeler VHDL dosyalarını listeliyor;
   dışa aktarılan VHDL, WSL'de `ghdl -a --std=93` ile bağımlılık sırasında uyarısız derleniyor ve üst entity'ler
   elaborate ediliyor (testlerde).
+
 ## early-alpha 0.1.134 — cmd_seq reset dönüşümü (3.4b) birleşik dala alındı
 
 - `cmd_seq_core`, `cmd_seq`, `cmd_seq_axi4` RST-01 stilinde (asenkron reset, ilk değer yok); 1:1 sürüm

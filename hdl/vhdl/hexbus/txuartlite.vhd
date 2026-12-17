@@ -1,10 +1,27 @@
 --------------------------------------------------------------------------------
 -- Entity      : txuartlite
 -- Standard    : VHDL-93
--- Translated  : 1:1 from hdl/v2005/wbuart32/txuartlite.v (synchronous reset and
---               initial values kept for later V3 reset-refactor reference).
+-- Translated  : from hdl/v2005/wbuart32/txuartlite.v. The 1:1 translation
+--               (proven equal to the Verilog, tests/test_hexbus_vhdl.py) is
+--               ref/txuartlite.vhd.
 --               FORMAL and VERIFIC_SVA sections of the Verilog original are
 --               not translated.
+-- Reset       : docs/RESET_STANDARD.md (roadmap step 3.5), checked equal to
+--               ref/ after reset (hdl/vhdl/hexbus/hexbus_reset_v3.py).
+--               rst_n replaces the synchronous i_reset of the 1:1 version
+--               (driven directly by S_AXI_ARESETN in hexbus_axil_top, RST-01,
+--               RST-21):
+--                 r_busy, state, baud_counter, zero_baud_counter : FSM and
+--                             baud control registers, async reset to '1',
+--                             TXUL_IDLE, 0, '1' (RST-08, RST-09, RST-12,
+--                             RST-13).
+--                 uart_tx_r : drives external TX pin o_uart_tx, async reset to
+--                             idle '1' (RST-09, RST-19).
+--                 lcl_data  : shift register feeding uart_tx_r directly on
+--                             every idle clock when zero_baud_counter = '1';
+--                             MUST async reset to x"FF" so idle TX stays '1'
+--                             after reset (RST-08, RST-09, RST-19).
+--               No := initial values on any signal (RST-07).
 --
 -- Original    : txuartlite.v (ZipCPU wbuart32)
 -- Purpose     : Transmit 8N1 bytes over a single UART TX line.
@@ -41,7 +58,7 @@ entity txuartlite is
     );
     port (
         i_clk     : in  std_logic;
-        i_reset   : in  std_logic;
+        rst_n     : in  std_logic;
         i_wr      : in  std_logic;
         i_data    : in  std_logic_vector(7 downto 0);
         o_uart_tx : out std_logic;
@@ -58,25 +75,26 @@ architecture rtl of txuartlite is
     constant C_CPB : unsigned(TIMING_BITS - 1 downto 0) :=
         to_unsigned(CLOCKS_PER_BAUD, TIMING_BITS);
 
-    signal baud_counter      : unsigned(TIMING_BITS - 1 downto 0) := (others => '0');
-    signal state             : unsigned(3 downto 0) := TXUL_IDLE;
-    signal lcl_data          : std_logic_vector(7 downto 0) := x"FF";
-    signal r_busy            : std_logic := '1';
-    signal zero_baud_counter : std_logic := '1';
-    signal uart_tx_r         : std_logic := '1';
+    signal baud_counter      : unsigned(TIMING_BITS - 1 downto 0);
+    signal state             : unsigned(3 downto 0);
+    signal lcl_data          : std_logic_vector(7 downto 0);
+    signal r_busy            : std_logic;
+    signal zero_baud_counter : std_logic;
+    signal uart_tx_r         : std_logic;
 
 begin
 
     o_busy    <= r_busy;
     o_uart_tx <= uart_tx_r;
 
-    fsm_proc : process (i_clk)
+    -- Control FSM: async reset on rst_n = '0' (RST-01, RST-09, RST-12, RST-13)
+    fsm_proc : process (i_clk, rst_n)
     begin
-        if rising_edge(i_clk) then
-            if i_reset = '1' then
-                r_busy <= '1';
-                state  <= TXUL_IDLE;
-            elsif zero_baud_counter = '0' then
+        if rst_n = '0' then
+            r_busy <= '1';
+            state  <= TXUL_IDLE;
+        elsif rising_edge(i_clk) then
+            if zero_baud_counter = '0' then
                 r_busy <= '1';
             elsif state > TXUL_STOP then
                 state  <= TXUL_IDLE;
@@ -96,12 +114,13 @@ begin
         end if;
     end process fsm_proc;
 
-    data_proc : process (i_clk)
+    -- Shift register feeds uart_tx_r in idle; async reset to x"FF" (RST-08, RST-09, RST-19)
+    data_proc : process (i_clk, rst_n)
     begin
-        if rising_edge(i_clk) then
-            if i_reset = '1' then
-                lcl_data <= x"FF";
-            elsif i_wr = '1' and r_busy = '0' then
+        if rst_n = '0' then
+            lcl_data <= x"FF";
+        elsif rising_edge(i_clk) then
+            if i_wr = '1' and r_busy = '0' then
                 lcl_data <= i_data;
             elsif zero_baud_counter = '1' then
                 lcl_data <= '1' & lcl_data(7 downto 1);
@@ -109,12 +128,13 @@ begin
         end if;
     end process data_proc;
 
-    tx_proc : process (i_clk)
+    -- Pin-driving TX register: async reset to idle '1' (RST-01, RST-09, RST-19)
+    tx_proc : process (i_clk, rst_n)
     begin
-        if rising_edge(i_clk) then
-            if i_reset = '1' then
-                uart_tx_r <= '1';
-            elsif i_wr = '1' and r_busy = '0' then
+        if rst_n = '0' then
+            uart_tx_r <= '1';
+        elsif rising_edge(i_clk) then
+            if i_wr = '1' and r_busy = '0' then
                 uart_tx_r <= '0';
             elsif zero_baud_counter = '1' then
                 uart_tx_r <= lcl_data(0);
@@ -122,36 +142,35 @@ begin
         end if;
     end process tx_proc;
 
-    baud_proc : process (i_clk)
+    -- Baud counter control: async reset on rst_n = '0' (RST-01, RST-09, RST-12, RST-13)
+    baud_proc : process (i_clk, rst_n)
     begin
-        if rising_edge(i_clk) then
-            if i_reset = '1' then
+        if rst_n = '0' then
+            zero_baud_counter <= '1';
+            baud_counter      <= (others => '0');
+        elsif rising_edge(i_clk) then
+            if baud_counter = 1 then
                 zero_baud_counter <= '1';
-                baud_counter      <= (others => '0');
             else
-                if baud_counter = 1 then
-                    zero_baud_counter <= '1';
-                else
+                zero_baud_counter <= '0';
+            end if;
+
+            if state = TXUL_IDLE then
+                baud_counter      <= (others => '0');
+                zero_baud_counter <= '1';
+                if i_wr = '1' and r_busy = '0' then
+                    baud_counter      <= C_CPB - 1;
                     zero_baud_counter <= '0';
                 end if;
-
-                if state = TXUL_IDLE then
-                    baud_counter      <= (others => '0');
-                    zero_baud_counter <= '1';
-                    if i_wr = '1' and r_busy = '0' then
-                        baud_counter      <= C_CPB - 1;
-                        zero_baud_counter <= '0';
-                    end if;
-                elsif zero_baud_counter = '0' then
-                    baud_counter <= baud_counter - 1;
-                elsif state > TXUL_STOP then
-                    baud_counter      <= (others => '0');
-                    zero_baud_counter <= '1';
-                elsif state = TXUL_STOP then
-                    baud_counter <= C_CPB - 2;
-                else
-                    baud_counter <= C_CPB - 1;
-                end if;
+            elsif zero_baud_counter = '0' then
+                baud_counter <= baud_counter - 1;
+            elsif state > TXUL_STOP then
+                baud_counter      <= (others => '0');
+                zero_baud_counter <= '1';
+            elsif state = TXUL_STOP then
+                baud_counter <= C_CPB - 2;
+            else
+                baud_counter <= C_CPB - 1;
             end if;
         end if;
     end process baud_proc;

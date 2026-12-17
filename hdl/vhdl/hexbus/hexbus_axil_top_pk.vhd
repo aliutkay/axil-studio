@@ -1,8 +1,15 @@
 --------------------------------------------------------------------------------
 -- Entity      : hexbus_axil_top_pk
 -- Standard    : VHDL-93
--- Translated  : 1:1 from hdl/v2005/hexbus/hexbus_axil_top_pk.v with generic
+-- Translated  : from hdl/v2005/hexbus/hexbus_axil_top_pk.v with generic
 --               pass-through (defaults match the fixed Verilog wrapper).
+--               The 1:1 translation (proven equal to the Verilog,
+--               tests/test_hexbus_vhdl.py) is ref/hexbus_axil_top_pk.vhd.
+-- Reset       : docs/RESET_STANDARD.md (roadmap step 3.5), checked equal to
+--               ref/ after reset (hdl/vhdl/hexbus/hexbus_reset_v3.py).
+--               Pure combinational packing wrapper (no registers, no := initial
+--               values, RST-07). Passes S_AXI_ARESETN directly to
+--               hexbus_axil_top (RST-04, RST-21).
 --
 -- Purpose     : Packed AXI4-Lite master wrapper around hexbus_axil_top.
 --

@@ -22,8 +22,10 @@ VHDL-93 RTL translations and shared infrastructure blocks for AXIL Studio (`docs
 | `cmd_seq/verif/cmdseq_reset_v3.py` | V3 reset-refactor equivalence proof runner (`ref/` vs reset-refactored) | Step 3.4b done |
 | `cmd_seq/reports/v3_run.log` | V3 run log | Step 3.4b done |
 | `cmd_seq/reports/libero.log` | Libero V8 synthesis report | Step 3.4b done |
-| `hexbus/*.vhd` | 1:1 VHDL-93 translations of `hexbus_axil_top` + `_pk` + 11 leaves (V3 gold, not exported) | Step 3.5 part 1 done |
-| `hexbus/equiv_hexbus.py` | V1 / V2 SBY equivalence, compositional top proofs, and synth resource report | Step 3.5 part 1 done |
+| `hexbus/*.vhd` | Reset-refactored VHDL-93 `hexbus_axil_top` + `_pk` + 11 leaves (`rst_n` / `S_AXI_ARESETN` async reset, no initial values) | Step 3.5 part 2 done |
+| `hexbus/ref/*.vhd` | 1:1 VHDL-93 translations of `hexbus_axil_top` + `_pk` + 11 leaves (V3 gold, not exported) | Step 3.5 part 1 done |
+| `hexbus/equiv_hexbus.py` | V1 / V2 SBY equivalence (`ref/` vs Verilog), compositional top proofs, and synth resource report | Step 3.5 part 1 done |
+| `hexbus/hexbus_reset_v3.py` | V3 equivalence proof runner (`ref/` vs reset-refactored), mutations, and synth resource check | Step 3.5 part 2 done |
 | `hexbus/sweep.log` | V2 sweep log (67 / 67 passed: 43 proven, 24 bounded, 0 failed) | Step 3.5 part 1 done |
 
 ## VHDL-93 — addrdecode
@@ -189,14 +191,20 @@ python3 hdl/vhdl/cmd_seq/verif/equiv_cmdseq.py
 python3 hdl/vhdl/cmd_seq/verif/equiv_cmdseq.py --sweep hdl/vhdl/cmd_seq/reports/sweep.log --jobs 2
 ```
 
-## VHDL-93 — hexbus (1:1)
+## VHDL-93 — hexbus
 
-`hdl/vhdl/hexbus/` holds the 1:1 hand translation of the AXI4-Lite hexbus Debug Bridge master (`hexbus_axil_top`, `hexbus_axil_top_pk`, and all 11 leaf modules it instantiates, keeping synchronous reset and `:=` signal initial values as the V3 gold; the reset refactor is a later step).
+`hdl/vhdl/hexbus/ref/` holds the 1:1 hand translation of the AXI4-Lite hexbus Debug Bridge master (`hexbus_axil_top`, `hexbus_axil_top_pk`, and all 11 leaf modules it instantiates, V3 gold, not exported). `hdl/vhdl/hexbus/*.vhd` holds the reset-refactored versions following `docs/RESET_STANDARD.md` (roadmap step 3.5 part 2):
 
-- **Translated (13 modules):** `hbdechex`, `hbpack`, `hbdeword`, `hbgenhex`, `hbidle`, `hbnewline`, `hbints`, `hbauto`, `hbexecaxi`, `rxuartlite`, `txuartlite`, `hexbus_axil_top`, `hexbus_axil_top_pk`.
+- **Translated & refactored (13 modules):** `hbdechex`, `hbpack`, `hbdeword`, `hbgenhex`, `hbidle`, `hbnewline`, `hbints`, `hbauto`, `hbexecaxi`, `rxuartlite`, `txuartlite`, `hexbus_axil_top`, `hexbus_axil_top_pk`.
 - **Skipped (5 unused modules in `hdl/v2005/hexbus/`):** `hbbus` (Wishbone top), `hbexec` (Wishbone executor), `hbconsole` (Wishbone + console top), `console` (Wishbone console slave), and `hbaxil` (standalone UART-less AXI4-Lite wrapper without `S_AXI_ARESETN`, unused by `hexbus_axil_top`, export, and tests).
+- **Reset refactor (`rst_n` / `S_AXI_ARESETN`, RST-01..RST-24):**
+  - `hexbus_axil_top` drives `rst_n => S_AXI_ARESETN` directly into all 11 leaves with no combinational logic or inversion (RST-04, RST-21). Hexbus `'T'` (`dec_reset`) stays a strictly synchronous soft reset `i_reset` on the 8 protocol leaves (`hbpack`, `hbauto`, `hbexecaxi`, `hbints`, `hbidle`, `hbdeword`, `hbgenhex`, `hbnewline`; RST-14). `hexbus_axil_top_pk` is pure combinational wiring.
+  - All control-path registers, handshake `*VALID` / `*READY` outputs (RST-21, AXV-05), and pin-driving TX registers (`txuartlite` `uart_tx_r` + `lcl_data` to idle `'1'`, RST-19) reset asynchronously on `rst_n = '0'` to compile-time constants (RST-08, RST-09, RST-12, RST-13).
+  - Pure datapath registers (`hbdechex.r_dh_bits`, `hbpack.r_word`/`pck_word_r`, `hbdeword.r_word`/`dw_bits_r`, `hbgenhex.gx_char_r`, `hbnewline.nl_byte_r`, `hbints.int_word_r`, `hbauto.cmd_word_r`/`pend_word`/`period_val`, `hbexecaxi.axi_wdata_r` when `not OPT_LOWPOWER`, `rxuartlite.data_reg`/`data_r`) sit in unreset clock-only `process (i_clk)` blocks (RST-11, RST-12).
+  - `hbauto.scan_mem` stays in a dedicated unreset single-write-port clock-only process (RST-10, RST-12), preserving distributed RAM inference (`RAM 3` PolarFire / `RAM 30` Cyclone V, `FF 202`).
+  - `rxuartlite` carries side-by-side Quartus (`altera_attribute` with `SYNCHRONIZER_IDENTIFICATION FORCED` on `q_uart`) and Synplify Pro (`syn_preserve`) attributes on the 2-FF RX CDC synchronizer (RST-24).
+  - No `:=` initial values on any signal (RST-07); every entity header documents every register's reset rule.
 - **Translation notes:**
-  - `hbauto` places the `scan_mem` array write in a dedicated single-write-port clock-only `process (i_clk)` (combining `S1` and `S<period>` writes) and reads via `scan_rd_data <= scan_mem(to_integer(scan_idx))`, matching `ips/uart/vhdl/ref/ufifo.vhd` so synthesis infers distributed RAM (`RAM 3` PolarFire / `RAM 30` Cyclone V, `FF 202`) instead of 480 FFs.
   - `hexbus_axil_top_pk` forwards `CLK_FREQ_HZ`, `BAUD_RATE`, and `C_AXI_ADDR_WIDTH` (range `8 to 32`) with defaults matching `hexbus_axil_top_pk.v` (`50 MHz`, `115200`, `32`), zero-extending narrow addresses to 32 bits inside `MASTER_AXI_REQ`.
   - `` `ifdef FORMAL `` and `` `ifdef VERIFIC_SVA `` blocks are not translated.
 
@@ -204,33 +212,41 @@ python3 hdl/vhdl/cmd_seq/verif/equiv_cmdseq.py --sweep hdl/vhdl/cmd_seq/reports/
 
 Requires SymbiYosys (`sby`) and Yosys with the GHDL plugin (`yosys -m ghdl`):
 
-- **V1 (defaults, 13 / 13 passed, 0 failed):** `hbdechex`, `hbpack`, `hbdeword`, `hbgenhex`, `hbnewline`, `hbints`, `hbexecaxi`, `txuartlite` proven unbounded (`abc pdr`, 0.2–2.2 s); `hexbus_axil_top` (vs `.v`) and `hexbus_axil_top_pk` (vs `.v`) proven unbounded compositionally (`smtbmc yices`, 0.5 s); `hbidle` (`256`, 31.9 s, `btor btormc`), `rxuartlite` (`256`, 126.9 s, `btor btormc`), and `hbauto` (`32`, 241.5 s, `smtbmc bitwuzla`) bounded. Uninitialized-register leaves (`hbdechex`, `hbdeword`, `hbauto`, `hbexecaxi`, `rxuartlite`) are checked with both `setundef -init -zero` and secondary `setundef -init -one` (`depth 5`).
-- **V2 (`hdl/vhdl/hexbus/sweep.log`, 67 / 67 passed, 0 failed):** **43 proven** (6 parameterless leaves, `hbexecaxi` 16 / 16 across `AW` 2..30 x `OPT_LOWPOWER`, `rxuartlite` 3 / 12 at `TIMER_BITS=4`, `txuartlite` 5 / 12, `hexbus_axil_top` 8 / 8 compositional, `hexbus_axil_top_pk` 5 / 5 compositional: defaults vs `.v` and 4 non-default generic sets vs `hexbus_axil_top.vhd`), **24 bounded** (`hbidle` 256, `rxuartlite` 9 / 12 at 128–256, `txuartlite` 7 / 12 at 256, `hbauto` 7 / 7 at 32 across `MAX_SCAN` 1..32).
-- **Mutations (6 / 6 caught):** `hbdechex` `'T'` reset match, `hbpack` `cmd_loaded` strobe guard, `hbexecaxi` `inc` polarity, `hbnewline` `C_LF` byte, `hexbus_axil_top` `ext_reset` drop, and `hexbus_axil_top_pk` `AWVALID`/`WVALID` swap.
-- **Strict VHDL-93:** `ghdl -a --std=93 -Wall` (zero warnings), `ghdl -e --std=93`, and `ghdl --synth --std=93` pass across default and non-default generics and reject 4 out-of-range generics; the 11 initialized leaf files are listed in `PENDING_CONVERSION` (`xfail`) in `tests/test_vhdl_rules.py` while `hexbus_axil_top.vhd` and `hexbus_axil_top_pk.vhd` pass V4 static rules directly.
+- **V1 (1:1 `ref/` vs Verilog, 13 / 13 passed, 0 failed):** `hbdechex`, `hbpack`, `hbdeword`, `hbgenhex`, `hbnewline`, `hbints`, `hbexecaxi`, `txuartlite` proven unbounded (`abc pdr`, 0.2–2.2 s); `hexbus_axil_top` (vs `.v`) and `hexbus_axil_top_pk` (vs `.v`) proven unbounded compositionally (`smtbmc yices`, 0.5 s); `hbidle` (`256`, 31.9 s, `btor btormc`), `rxuartlite` (`256`, 126.9 s, `btor btormc`), and `hbauto` (`32`, 241.5 s, `smtbmc bitwuzla`) bounded.
+- **V2 (`hdl/vhdl/hexbus/sweep.log`, 1:1 `ref/` vs Verilog, 67 / 67 passed, 0 failed):** **43 proven**, **24 bounded** (`hbidle` 256, `rxuartlite` 9 / 12 at 128–256, `txuartlite` 7 / 12 at 256, `hbauto` 7 / 7 at 32 across `MAX_SCAN` 1..32).
+- **V3 (`hdl/vhdl/hexbus/hexbus_reset_v3.py`, `ref/` vs refactored, 29 / 29 passed, 0 failed):**
+  - **21 proven unbounded:** `hbdechex` (`abc pdr`, 0.3 s), `hbpack` (0.4 s), `hbdeword` (0.5 s), `hbgenhex` (0.2 s), `hbnewline` (0.2 s), `hbints` (0.3 s), `hbexecaxi` 4 / 4 (`AW=30/6 x LP=0/1`, 0.4–0.6 s), `rxuartlite` `TIMER_BITS=4, CPB=4` (2.8 s), `txuartlite` 3 / 4 (`defaults` 3.4 s, `TB=4, CPB=4` 1.4 s, `TB=8, CPB=16` 7.0 s), `hexbus_axil_top` 4 / 4 compositional (`smtbmc yices`, 0.5 s), and `hexbus_axil_top_pk` 3 / 3 compositional (`smtbmc yices`, 0.4 s).
+  - **8 bounded:** `hbidle` (`512`, `btor btormc`, 57.7 s), `rxuartlite` (`defaults` `512` 128.6 s, `TB=8, CPB=16` `256` 704.9 s, `TB=24, CPB=434` `512` 251.5 s), `txuartlite` (`TB=24, CPB=434` `512` 254.6 s), and `hbauto` 3 / 3 (`defaults`, `MAX_SCAN=2`, `MAX_SCAN=4` at `32`, `smtbmc bitwuzla`, 783.8–891.5 s).
+- **Mutations:** 6 / 6 V1 mutations caught against `ref/`; **5 / 5 V3 mutations caught** (`hbpack` `cmd_loaded` async reset drop, `hbexecaxi` `AWVALID` async reset drop, `txuartlite` `uart_tx_r` wrong reset level `'0'`, `hbints` `pending_interrupt` soft reset drop, and `hexbus_axil_top` gated `rst_n`, 0.1–0.3 s each).
+- **Strict VHDL-93 / V4:** `tests/test_vhdl_rules.py` passes on all 13 refactored files (the 11 initialized `ref/` leaf files stay under the 1:1 exception); `ghdl -a --std=93 -Wall` (zero warnings), `ghdl -e --std=93`, and `ghdl --synth --std=93` pass across default and non-default generics and reject 4 / 4 out-of-range generics.
 
-### Resources — hexbus 1:1, Verilog -> VHDL (Yosys)
+### Resources — hexbus (`ref/` -> refactored, Yosys)
 
-PolarFire counts each `MX4` as 2 LUTs (`eff_LUT = LUT + 2 * MX4`). Zero blow-ups across all 13 modules (`<= 1.5x + 4`); `FF` and `RAM` counts are 100% identical on every module:
+PolarFire counts each `MX4` as 2 LUTs (`eff_LUT = LUT + 2 * MX4`). `FF` and `RAM` counts are **100% identical** across all 13 modules (`661` FF and `3` / `30` RAM on the top). Observed Yosys mapping artifacts (code intentionally not reshaped for Yosys):
+- **`hbidle` LUT (`8 -> 70` PF, `15 -> 73` CV):** in `ref/hbidle.vhd`, `idl_word_r` (34 bits) had no async reset so Yosys mapped `elsif i_busy = '0' then idl_word_r <= IDLE_WORD` onto `SLE` sync load (`SLn` + `EN`, 0 mux LUTs); adding `rst_n = '0' => IDLE_WORD` prevents Yosys from matching sync-load+enable on `$adff`, expanding the 34-bit sync-load+enable into 66 mux LUTs (in `hexbus_axil_top`, total PF LUT is `869 -> 978` = `+12.5%`, CV `708 -> 731` = `+3.2%`, well under `1.5x + 4`).
+- **`CARRY` shifts (`hbauto` PF `160 -> 162`, CV `198 -> 170`; `rxuartlite` CV `36 -> 35` despite identical `prep` arithmetic cells; `hexbus_axil_top` vs `hexbus_axil_top_pk` PF `338` vs `335`, CV `400 -> 375` / `404 -> 375`):** pure Yosys carry-extraction heuristic differences when control and datapath FFs split between `$adff` and `$dff`.
 
-| Module | PF eff_LUT (V -> VHDL) | PF CARRY | CV LUT (V -> VHDL) | CV CARRY | FF | RAM (PF / CV) |
+| Module | PF eff_LUT (`ref` -> new) | PF CARRY | CV LUT (`ref` -> new) | CV CARRY | FF | RAM (PF / CV) |
 |---|---|---|---|---|---|---|
-| `hbdechex` | 36 -> 35 | 0 -> 0 | 23 -> 23 | 0 -> 0 | 7 -> 7 | 0 / 0 |
-| `hbpack` | 37 -> 37 | 0 -> 0 | 36 -> 36 | 0 -> 0 | 70 -> 70 | 0 / 0 |
-| `hbdeword` | 46 -> 46 | 4 -> 4 | 43 -> 43 | 5 -> 5 | 42 -> 42 | 0 / 0 |
-| `hbgenhex` | 32 (18+7xMX4) -> 31 | 0 -> 0 | 10 -> 10 | 0 -> 0 | 8 -> 8 | 0 / 0 |
-| `hbidle` | 8 -> 8 | 31 -> 31 | 15 -> 15 | 31 -> 31 | 66 -> 66 | 0 / 0 |
-| `hbnewline` | 20 -> 20 | 0 -> 0 | 24 -> 25 | 0 -> 0 | 11 -> 11 | 0 / 0 |
-| `hbints` | 14 -> 13 | 0 -> 0 | 17 -> 17 | 0 -> 0 | 39 -> 39 | 0 / 0 |
-| `hbauto` | 517 -> 462 | 160 -> 160 | 307 -> 331 | 198 -> 198 | 202 -> 202 | 3->3 / 30->30 |
-| `hbexecaxi` | 117 -> 121 | 60 -> 60 | 84 -> 84 | 62 -> 62 | 104 -> 104 | 0 / 0 |
-| `rxuartlite` | 49 -> 51 | 24 -> 24 | 56 -> 56 | 36 -> 36 | 46 -> 46 | 0 / 0 |
-| `txuartlite` | 36 -> 36 | 28 -> 28 | 38 -> 38 | 29 -> 29 | 39 -> 39 | 0 / 0 |
-| `hexbus_axil_top` | 885 (871+7xMX4) -> 869 | 335 -> 335 | 668 -> 708 | 400 -> 400 | 661 -> 661 | 3->3 / 30->30 |
-| `hexbus_axil_top_pk` | 914 (900+7xMX4) -> 853 | 335 -> 335 | 687 -> 652 | 403 -> 404 | 661 -> 661 | 3->3 / 30->30 |
+| `hbdechex` | 35 -> 32 | 0 -> 0 | 23 -> 21 | 0 -> 0 | 7 -> 7 | 0 / 0 |
+| `hbpack` | 37 -> 5 | 0 -> 0 | 36 -> 4 | 0 -> 0 | 70 -> 70 | 0 / 0 |
+| `hbdeword` | 46 -> 45 | 4 -> 4 | 43 -> 44 | 5 -> 5 | 42 -> 42 | 0 / 0 |
+| `hbgenhex` | 31 -> 31 | 0 -> 0 | 10 -> 11 | 0 -> 0 | 8 -> 8 | 0 / 0 |
+| `hbidle` | 8 -> 70 | 31 -> 31 | 15 -> 73 | 31 -> 31 | 66 -> 66 | 0 / 0 |
+| `hbnewline` | 20 -> 22 | 0 -> 0 | 25 -> 18 | 0 -> 0 | 11 -> 11 | 0 / 0 |
+| `hbints` | 13 -> 14 | 0 -> 0 | 17 -> 17 | 0 -> 0 | 39 -> 39 | 0 / 0 |
+| `hbauto` | 462 -> 496 | 160 -> 162 | 331 -> 338 | 198 -> 170 | 202 -> 202 | 3->3 / 30->30 |
+| `hbexecaxi` | 121 -> 151 | 60 -> 60 | 84 -> 85 | 62 -> 62 | 104 -> 104 | 0 / 0 |
+| `rxuartlite` | 51 -> 48 | 24 -> 24 | 56 -> 57 | 36 -> 35 | 46 -> 46 | 0 / 0 |
+| `txuartlite` | 36 -> 54 | 28 -> 28 | 38 -> 58 | 29 -> 29 | 39 -> 39 | 0 / 0 |
+| `hexbus_axil_top` | 869 -> 978 | 335 -> 338 | 708 -> 731 | 400 -> 375 | 661 -> 661 | 3->3 / 30->30 |
+| `hexbus_axil_top_pk` | 853 -> 964 | 335 -> 335 | 652 -> 720 | 404 -> 375 | 661 -> 661 | 3->3 / 30->30 |
 
 ```bash
 python3 hdl/vhdl/hexbus/equiv_hexbus.py
 python3 hdl/vhdl/hexbus/equiv_hexbus.py --sweep hdl/vhdl/hexbus/sweep.log --jobs 2
 python3 hdl/vhdl/hexbus/equiv_hexbus.py --synth
+python3 hdl/vhdl/hexbus/hexbus_reset_v3.py --jobs 2
+python3 hdl/vhdl/hexbus/hexbus_reset_v3.py --mutations
+python3 hdl/vhdl/hexbus/hexbus_reset_v3.py --synth
 ```

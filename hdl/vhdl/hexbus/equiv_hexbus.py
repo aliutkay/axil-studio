@@ -33,6 +33,7 @@ import tempfile
 import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+REF = os.path.join(HERE, "ref")
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(HERE)))
 V_HEXBUS = os.path.join(ROOT, "hdl", "v2005", "hexbus")
 V_UART = os.path.join(ROOT, "hdl", "v2005", "wbuart32")
@@ -91,7 +92,7 @@ def _v_path(mod):
 
 
 def _vhd_path(mod):
-    return os.path.join(HERE, f"{mod}.vhd")
+    return os.path.join(REF, f"{mod}.vhd")
 
 
 def _copy_sources(files, work, tag):
