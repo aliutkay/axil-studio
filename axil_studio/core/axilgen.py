@@ -188,6 +188,9 @@ class FieldSpec:
     # a blocked write leaves the field as the IP's writes make it (no swmod)
     swwe: str = ""
     swwel: str = ""
+    # IP editor metadata (kept on fields / unplaced fields; not part of HDL spec)
+    mirror: str = ""        # read-only copy of BLOCK.REG.FIELD or REG.FIELD
+    core_port: str = ""     # unplaced field originating from core.<port> (optionally with [msb:lsb])
 
     @property
     def counts_up(self):
@@ -242,6 +245,10 @@ class FieldSpec:
         for k in ("swwe", "swwel"):
             if getattr(self, k):
                 d[k] = swwe_out(getattr(self, k))
+        if self.mirror:
+            d["mirror"] = self.mirror
+        if self.core_port:
+            d["core_port"] = self.core_port
         return d
 
     @staticmethod
@@ -257,7 +264,9 @@ class FieldSpec:
                          **{k: bool(d.get(k, False)) for k in COUNTER_FLAGS},
                          **{k: parse_int(d.get(k, 0)) for k in COUNTER_INTS},
                          **{k: (parse_int(d[k]) if d.get(k) is not None else None) for k in COUNTER_THRESHOLDS},
-                         swwe=swwe_in(d.get("swwe")), swwel=swwe_in(d.get("swwel")))
+                         swwe=swwe_in(d.get("swwe")), swwel=swwe_in(d.get("swwel")),
+                         mirror=str(d.get("mirror", "") or ""),
+                         core_port=str(d.get("core_port", "") or ""))
 
 
 @dataclass

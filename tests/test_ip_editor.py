@@ -156,7 +156,8 @@ def test_save_round_trips_the_definition(page, gpio_copy, monkeypatch):
 
 def test_new_ip_from_a_vhdl_file(page, tmp_path, monkeypatch):
     """New IP… -> the Source step offers the file; choosing it reads the entity, gives every port a
-    role and opens the Interface step; roles and generic uses are edited there."""
+    default role and opens the Interface step; picking Field sends ports to Unplaced so the user
+    places them into registers manually."""
     from axil_studio.tools import ip_editor as E
     core = tmp_path / "mini.vhd"
     core.write_text(MINI_VHD, encoding="utf-8")
@@ -170,25 +171,44 @@ def test_new_ip_from_a_vhdl_file(page, tmp_path, monkeypatch):
     assert d["core"]["entity"] == "mini" and d["core"]["sources"] == ["mini.vhd"]
     assert st.steps.currentRow() == E.STEP_IFACE
     it = st.iface_step
-    role = lambda name: E.port_role(d, f"core.{name}", st.inst.ends[f"core.{name}"][0])
+    role = lambda name: E.port_role(d, f"core.{name}", st.inst.ends[f"core.{name}"][0], page.spec.unplaced)
     assert role("clk")[0] == E.ROLE_CLOCK and role("rst_n")[0] == E.ROLE_RESET_N
     assert role("o_led") == (E.ROLE_PIN, ["o_led"])
-    # W becomes an IP parameter: the pins follow it
+    # W becomes an IP parameter (and does not lock register editing because registers have no formulas)
     E.set_generic_use(d, st.inst.core.generic("W"), "param")
     page.template_changed()
     assert [p["name"] for p in d["parameters"]] == ["W"] and d["parameters"][0]["max"] == 16
-    # registers made from the roles
+    assert page.fixed_hdl == ""
+    # switching back to default cleans the unused parameter; then set param again
+    E.set_generic_use(d, st.inst.core.generic("W"), "default")
+    page.template_changed()
+    assert not d.get("parameters")
+    E.set_generic_use(d, st.inst.core.generic("W"), "param")
+    page.template_changed()
+    assert [p["name"] for p in d["parameters"]] == ["W"]
+    # assigning Field sends ports to Unplaced (no auto-created registers)
     for name in ("i_ctrl_en", "i_level", "o_count"):
-        assert E.set_port_role(d, st.inst, f"core.{name}", E.ROLE_REG, E.NEW_REGISTER)
-        page.registers_from_template()
-        page.template_changed()
+        it.set_role(f"core.{name}", E.ROLE_REG)
+    assert page.spec.registers == []
+    assert [f.name for f in page.spec.unplaced] == ["CTRL_EN", "LEVEL", "COUNT"]
+    assert [f.kind for f in page.spec.unplaced] == ["RW", "RW", "RO"]
+    assert [f.core_port for f in page.spec.unplaced] == ["core.i_ctrl_en", "core.i_level", "core.o_count"]
+    assert all(role(n) == (E.ROLE_REG, []) for n in ("i_ctrl_en", "i_level", "o_count"))
+    assert st.states[E.STEP_IFACE] == "ok" and st.states[E.STEP_REGS] == "warn"
+    # Table view handles unplaced Field targets without error
+    it.view.set_value("tbl")
+    it.refresh()
+    assert it.ports.rowCount() == 6
+    # user places each unplaced field into its own register (one by one)
+    for _ in range(3):
+        page._place([0], None)
+    assert page.spec.unplaced == []
     assert [r.name for r in page.spec.registers] == ["CTRL_EN", "LEVEL", "COUNT"]
     assert [f.kind for r in page.spec.registers for f in r.fields] == ["RW", "RW", "RO"]
     assert st.inst.ok, st.inst.errors
-    # a pin renamed, a port tied to a constant, the reset made active high
-    E.set_port_role(d, st.inst, "core.o_led", E.ROLE_PIN, "led")
-    E.set_port_role(d, st.inst, "core.rst_n", E.ROLE_RESET)
-    page.template_changed()
+    # a pin renamed, the reset made active high
+    it.set_role("core.o_led", E.ROLE_PIN, "led")
+    it.set_role("core.rst_n", E.ROLE_RESET)
     assert [p["name"] for p in d["pins"]] == ["led"]
     assert st.inst.ok, st.inst.errors
     assert "bus_areset <= not S_AXI_ARESETN;" in st.inst.top_vhdl
@@ -413,3 +433,247 @@ def test_composite_screens_render(page, comp_copy, monkeypatch):
         assert not img.isNull()
         if out:
             img.save(os.path.join(out, f"ip_{name}.png"))
+
+
+# ------------------------------------------------------------------ regmap / IP editor bug regressions
+WIDE_VHD = """library ieee;
+use ieee.std_logic_1164.all;
+entity wide_core is
+  port (clk     : in  std_logic;
+        rst_n   : in  std_logic;
+        i_wide  : in  std_logic_vector(63 downto 0);
+        o_flag  : out std_logic_vector(0 downto 0));
+end entity wide_core;
+architecture rtl of wide_core is
+begin
+  o_flag(0) <= i_wide(0);
+end architecture rtl;
+"""
+
+
+def _setup_mini(page, tmp_path):
+    core = tmp_path / "mini.vhd"
+    core.write_text(MINI_VHD, encoding="utf-8")
+    page.new_ip()
+    page.ip_steps.source_step.add_path(str(core))
+    return core
+
+
+def test_delete_register_and_field_revert_port_to_unassigned_and_allow_readd(page, tmp_path, monkeypatch):
+    from axil_studio import ui
+    from axil_studio.tools import ip_editor as E
+    monkeypatch.setattr(ui, "confirm", lambda *a, **k: True)
+    _setup_mini(page, tmp_path)
+    st = page.ip_steps
+    it = st.iface_step
+    for name in ("i_ctrl_en", "i_level", "o_count"):
+        it.set_role(f"core.{name}", E.ROLE_REG)
+    # place all 3 into one register so we can test both del_field and del_reg
+    page._place([0, 1], None)    # CTRL_EN + LEVEL in REG0
+    page._place([0], None)       # COUNT in its own register COUNT
+    assert st.inst.ok, st.inst.errors
+
+    # delete register COUNT (core output o_count) -> template synced, o_count becomes Unassigned (ROLE_NONE)
+    _select(page, "COUNT")
+    page.del_reg()
+    assert [r["name"] for r in page.template["registers"]] == ["REG0"]
+    assert E.port_role(page.template, "core.o_count", "src", page.spec.unplaced) == (E.ROLE_NONE, [])
+    assert st.states[E.STEP_IFACE] == "warn"
+    # re-assigning o_count to Field puts it back in Unplaced, and placing it restores clean build
+    it.set_role("core.o_count", E.ROLE_REG)
+    assert [f.name for f in page.spec.unplaced] == ["COUNT"]
+    page._place([0], None)
+    assert [r.name for r in page.spec.registers] == ["REG0", "COUNT"]
+    assert st.inst.ok, st.inst.errors
+
+    # delete single placed field LEVEL (core input i_level) -> i_level becomes Unassigned
+    _select(page, "REG0")
+    page._select_field("LEVEL")
+    page.del_field()
+    assert E.port_role(page.template, "core.i_level", "dst", page.spec.unplaced) == (E.ROLE_NONE, [])
+    it.set_role("core.i_level", E.ROLE_REG)
+    assert [f.name for f in page.spec.unplaced] == ["LEVEL"]
+    _select(page, "REG0")
+    page._place([0], page._sel_reg())
+    assert st.inst.ok, st.inst.errors
+
+
+def test_delete_unplaced_and_unplace_field_sync_with_interface(page, tmp_path, monkeypatch):
+    from axil_studio import ui
+    from axil_studio.tools import ip_editor as E
+    monkeypatch.setattr(ui, "confirm", lambda *a, **k: True)
+    _setup_mini(page, tmp_path)
+    st = page.ip_steps
+    it = st.iface_step
+    it.set_role("core.i_level", E.ROLE_REG)
+    it.set_role("core.o_count", E.ROLE_REG)
+    assert [f.name for f in page.spec.unplaced] == ["LEVEL", "COUNT"]
+
+    # delete COUNT from Unplaced -> o_count becomes Unassigned in Interface
+    page.unplaced.clearSelection()
+    page.unplaced.topLevelItem(1).setSelected(True)
+    page.delete_unplaced()
+    assert [f.name for f in page.spec.unplaced] == ["LEVEL"]
+    assert E.port_role(page.template, "core.o_count", "src", page.spec.unplaced) == (E.ROLE_NONE, [])
+
+    # explicitly mark o_count as Open -> distinct from Unassigned
+    it.set_role("core.o_count", E.ROLE_UNUSED)
+    assert E.port_role(page.template, "core.o_count", "src", page.spec.unplaced) == (E.ROLE_UNUSED, [])
+    assert st.states[E.STEP_IFACE] == "ok"
+
+    # place LEVEL into a register, then unplace it -> keeps core_port and returns to Field (unplaced)
+    page._place([0], None)
+    assert E.port_role(page.template, "core.i_level", "dst", page.spec.unplaced)[0] == E.ROLE_REG
+    assert E.port_role(page.template, "core.i_level", "dst", page.spec.unplaced)[1] != []
+    page.unplace_field("LEVEL", "LEVEL")
+    assert len(page.spec.unplaced) == 1 and page.spec.unplaced[0].core_port == "core.i_level"
+    assert E.port_role(page.template, "core.i_level", "dst", page.spec.unplaced) == (E.ROLE_REG, [])
+
+    # clear all unplaced -> i_level becomes Unassigned
+    page.clear_unplaced()
+    assert page.spec.unplaced == []
+    assert E.port_role(page.template, "core.i_level", "dst", page.spec.unplaced) == (E.ROLE_NONE, [])
+
+
+def test_rename_move_and_wide_port_keep_connect_valid(page, tmp_path, monkeypatch):
+    from axil_studio.tools import ip_editor as E, regmap
+    from axil_studio.core import axilgen as G
+    _setup_mini(page, tmp_path)
+    st = page.ip_steps
+    it = st.iface_step
+    it.set_role("core.i_level", E.ROLE_REG)
+    it.set_role("core.o_count", E.ROLE_REG)
+    page._place([0], None)   # LEVEL
+    page._place([0], None)   # COUNT
+    assert st.inst.ok, st.inst.errors
+
+    # rename register LEVEL -> THRESHOLD via edit_reg
+    _select(page, "LEVEL")
+    orig_r = page._sel_reg()
+    monkeypatch.setattr(regmap.RegDialog, "ask", classmethod(lambda cls, *a, **k: G.RegSpec("THRESHOLD", orig_r.offset, fields=orig_r.fields)))
+    page.edit_reg()
+    assert st.inst.ok, st.inst.errors
+
+    # rename field LEVEL -> LIM via edit_field
+    _select(page, "THRESHOLD")
+    page._select_field("LEVEL")
+    orig_f = page._sel_field()[1]
+    monkeypatch.setattr(regmap.FieldDialog, "ask", classmethod(lambda cls, *a, **k: G.FieldSpec("LIM", orig_f.lsb, orig_f.width, orig_f.kind)))
+    page.edit_field()
+    assert st.inst.ok, st.inst.errors
+
+    # move placed field LIM into register COUNT; verify connection moved to regs.o_count_lim
+    page._move_to_register("THRESHOLD", "LIM", "COUNT")
+    assert E.port_role(page.template, "core.i_level", "dst", page.spec.unplaced) == (E.ROLE_REG, ["o_count_lim"])
+    # drop the now-empty THRESHOLD register so the whole IP builds cleanly
+    from axil_studio import ui
+    monkeypatch.setattr(ui, "confirm", lambda *a, **k: True)
+    _select(page, "THRESHOLD")
+    page.del_reg()
+    assert st.inst.ok, st.inst.errors
+
+    # >32-bit port splits into 32-bit unplaced slices and wires cleanly; 1-bit vector keeps scalar=False
+    wcore = tmp_path / "wide_core.vhd"
+    wcore.write_text(WIDE_VHD, encoding="utf-8")
+    page._set_clean()
+    page.new_ip()
+    st.source_step.add_path(str(wcore))
+    flag_pin = next(p for p in page.template["pins"] if p["name"] == "o_flag")
+    assert flag_pin["scalar"] is False
+    it.set_role("core.i_wide", E.ROLE_REG)
+    assert [(f.name, f.width, f.core_port) for f in page.spec.unplaced] == [
+        ("WIDE_0", 32, "core.i_wide[31:0]"),
+        ("WIDE_1", 32, "core.i_wide[63:32]"),
+    ]
+    page._place([0, 1], None)
+    assert page.spec.unplaced == []
+    assert [r.name for r in page.spec.registers] == ["WIDE_0", "WIDE_1"]
+    assert st.inst.ok, st.inst.errors
+
+
+def test_source_remove_readd_save_as_undo_and_dialogs(page, tmp_path, monkeypatch):
+    from axil_studio.core import axilgen as G
+    from axil_studio.dialogs import FieldDialog, RegDialog
+    from axil_studio.tools import ip_editor as E, ip_library
+    core = _setup_mini(page, tmp_path)
+    st = page.ip_steps
+    it = st.iface_step
+    it.set_role("core.i_level", E.ROLE_REG)
+    assert len(page.spec.unplaced) == 1
+
+    # Save as -> File preserves full IP definition including unplaced + core_port
+    out = tmp_path / "saved_ip.regspec.json"
+    monkeypatch.setattr(ip_library.SaveAsDialog, "ask", classmethod(lambda cls, *a, **k: ("file", str(out))))
+    assert page.save_as()
+    saved = json.loads(out.read_text(encoding="utf-8"))
+    assert saved["core"]["entity"] == "mini"
+    assert saved["unplaced"][0]["core_port"] == "core.i_level"
+
+    # Undo / Redo restores both spec and template
+    page._place([0], None)
+    assert page.spec.unplaced == [] and len(page.spec.registers) == 1
+    assert page.undo()
+    assert len(page.spec.unplaced) == 1 and page.spec.registers == []
+    assert E.port_role(page.template, "core.i_level", "dst", page.spec.unplaced) == (E.ROLE_REG, [])
+    assert page.redo()
+    assert page.spec.unplaced == [] and len(page.spec.registers) == 1
+
+    # remove_source clears stale entity/connect/unplaced so re-adding re-matches existing LEVEL register
+    st.source_step.remove_source(0)
+    assert page.template["core"]["entity"] == ""
+    assert page.template["connect"] == []
+    st.source_step.add_path(str(core))
+    assert page.template["core"]["entity"] == "mini"
+    assert E.port_role(page.template, "core.i_level", "dst", page.spec.unplaced) == (E.ROLE_REG, ["o_level"])
+    assert st.inst.ok, st.inst.errors
+
+    # RegDialog and FieldDialog preserve SystemRDL properties, mirror, core_port, W1S reset, W0C irq
+    reg = G.RegSpec("WIDE", 0, regwidth=64, buffer_writes=True, external=True, mementries=16)
+    rd = RegDialog(page, reg, "Edit")
+    res_r = rd.apply()
+    assert res_r.regwidth == 64 and res_r.buffer_writes and res_r.external and res_r.mementries == 16
+    fld = G.FieldSpec("F1", 0, 4, "W1S", 0x5, hwset=True, swmod=True, mirror="crc.RESULT.VAL", core_port="core.x")
+    fd = FieldDialog(page, fld, "Edit")
+    assert fd.reset.isEnabled()
+    res_f = fd.apply()
+    assert res_f.reset == 0x5 and res_f.hwset and res_f.swmod
+    assert res_f.mirror == "crc.RESULT.VAL" and res_f.core_port == "core.x"
+    flg = G.FieldSpec("EV", 0, 1, "W0C", 0, irq=True)
+    fd2 = FieldDialog(page, flg, "Edit")
+    assert fd2.irq.isEnabled() and fd2.apply().irq is True
+
+
+def test_composite_offset_bounds_mirrored_block_remove_and_unplaced_row_action(page, comp_copy, monkeypatch):
+    from axil_studio.tools.regmap import C_ACT
+    open_file(page, comp_copy, monkeypatch)
+    # new local register stays below first block (0x100), not at max(offset)+4 inside block
+    off = page._next_local_offset()
+    assert off < 0x100
+    _select(page, "ID")
+    page.dup_reg()
+    id2 = next(r for r in page.spec.registers if r.name == "ID2")
+    assert id2.offset < 0x100 and page._block_of(id2) is None
+
+    # dropping unplaced field onto a block header row is ignored
+    _select(page, "b:crc")
+    page.mirror_to_unplaced(next(r for r in page.spec.registers if r.name == "CRC_POLY"),
+                            next(r for r in page.spec.registers if r.name == "CRC_POLY").fields[0])
+    n_regs = len(page.spec.registers)
+    page._drop_on_register([0], "b:crc")
+    assert len(page.spec.registers) == n_regs and len(page.spec.unplaced) == 1
+
+    # removing block crc (mirrored in SUMMARY.CRC and in unplaced) preserves local registers ID, ID2, SUMMARY
+    _select(page, "b:crc")
+    page.remove_block(ask=False)
+    local_names = [r.name for r in page.spec.registers if page._block_of(r) is None]
+    assert set(local_names) >= {"ID", "ID2", "SUMMARY"}
+    assert page.spec.unplaced == []
+
+    # multi-select in UnplacedTree: clicking row Delete button deletes ONLY that row
+    from axil_studio.core import axilgen as G
+    page.spec.unplaced = [G.FieldSpec("A", 0, 1, "RW"), G.FieldSpec("B", 0, 1, "RW"), G.FieldSpec("C", 0, 1, "RW")]
+    page._refresh_unplaced({0, 1})
+    row_actions = page.unplaced.itemWidget(page.unplaced.topLevelItem(2), 4)
+    row_actions.findChildren(QToolButton)[-1].click()
+    assert [f.name for f in page.spec.unplaced] == ["A", "B"]
+

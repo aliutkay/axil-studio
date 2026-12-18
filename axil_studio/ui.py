@@ -164,7 +164,9 @@ def tree_row_actions(tree, item, col, on_edit=None, on_delete=None, **tips):
     """Put RowActions into a QTreeWidget row; a click selects that row first."""
     def run(fn):
         def go():
+            tree.clearSelection()
             tree.setCurrentItem(item)
+            item.setSelected(True)
             fn()
         return go if fn else None
     w = RowActions(run(on_edit), run(on_delete), **tips)

@@ -37,7 +37,7 @@ from .axilgen import ModuleSpec, SpecError
 from axil_studio.i18n import tr
 
 # keys of a template that are not part of the plain register map (the IP definition keys: ipwrap.py)
-TEMPLATE_KEYS = ("parameters", "derived", "checks", "core", "pins", "connect", "blocks", "generate", "top", "cores")
+TEMPLATE_KEYS = ("parameters", "derived", "checks", "core", "pins", "connect", "blocks", "generate", "top", "cores", "open")
 REG_NUMBERS = ("offset", "regwidth", "mementries")
 FIELD_NUMBERS = ("lsb", "width", "reset", "incrvalue", "decrvalue", "incrthreshold", "decrthreshold")
 PARAM_TYPES = ("int", "bool")
@@ -147,17 +147,22 @@ def substitute(text, names, where=""):
 
 
 # ============================================================================ parameters
+def has_register_formulas(d):
+    """True when any register or field uses conditional / array keys or non-numeric formulas."""
+    for r in d.get("registers", []) or []:
+        if "if" in r or "count" in r or any(isinstance(r.get(k), str) and not _is_number(r[k]) for k in REG_NUMBERS):
+            return True
+        for f in r.get("fields", []) or []:
+            if "if" in f or any(isinstance(f.get(k), str) and not _is_number(f[k]) for k in FIELD_NUMBERS):
+                return True
+    return False
+
+
 def is_template(d):
     """The register spec dict uses template keys (parameters, if, count, expressions)."""
     if d.get("parameters"):
         return True
-    for r in d.get("registers", []):
-        if "if" in r or "count" in r or any(isinstance(r.get(k), str) and not _is_number(r[k]) for k in REG_NUMBERS):
-            return True
-        for f in r.get("fields", []):
-            if "if" in f or any(isinstance(f.get(k), str) and not _is_number(f[k]) for k in FIELD_NUMBERS):
-                return True
-    return False
+    return has_register_formulas(d)
 
 
 def _is_number(s):

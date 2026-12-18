@@ -1,5 +1,7 @@
 """Edit dialogs shared by the tools: register, bit field and value meanings."""
 
+from dataclasses import replace
+
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QComboBox, QDialog, QDialogButtonBox,
                                QFormLayout, QHBoxLayout, QHeaderView, QLabel, QLineEdit, QMessageBox,
@@ -172,9 +174,7 @@ class RegDialog(FormDialog):
 
     def apply(self):
         if self.doc_only:
-            r = self.reg
-            return G.RegSpec(r.name, r.offset, self.desc.toPlainText().strip(), r.wr_strobe, r.rd_strobe, r.fields,
-                             alias=r.alias)
+            return replace(self.reg, desc=self.desc.toPlainText().strip())
         name = self.name.text().strip()
         if not name:
             raise ValueError(tr("Name cannot be empty"))
@@ -186,8 +186,8 @@ class RegDialog(FormDialog):
             raise ValueError(tr("Offset must be a multiple of 4"))
         if off >= 0x100000000:
             raise ValueError(tr("Offset must fit in 32 bits"))
-        return G.RegSpec(name, off, self.desc.toPlainText().strip(), self.wr.isChecked(), self.rd.isChecked(),
-                         self.reg.fields)
+        return replace(self.reg, name=name, offset=off, desc=self.desc.toPlainText().strip(),
+                       wr_strobe=self.wr.isChecked(), rd_strobe=self.rd.isChecked())
 
 
 # ============================================================================ value meanings
@@ -448,13 +448,15 @@ class FieldDialog(FormDialog):
 
     def _kind_changed(self):
         k = self.kind.currentData()
+        has_reset = k in ("RW", "CONST") + G.STORED_KINDS
+        has_irq = k in G.FLAG_KINDS
         self.kind_help.setText(G.KIND_HELP.get(k, ""))
-        self.reset.setEnabled(k in ("RW", "CONST"))
-        self.irq.setEnabled(k == "W1C")
+        self.reset.setEnabled(has_reset)
+        self.irq.setEnabled(has_irq)
         self.sync.setEnabled(k == "RO")
-        if k not in ("RW", "CONST"):
+        if not has_reset:
             self.reset.setText(N.format_value(0, self._cur_width(), self.fmt.value()))
-        if k != "W1C":
+        if not has_irq:
             self.irq.setChecked(False)
         if k != "RO":
             self.sync.setChecked(False)
@@ -476,14 +478,12 @@ class FieldDialog(FormDialog):
             raise ValueError(tr("Fraction bits ({0}) must be fewer than the field width ({1})").format(frac, width))
         kind = self.kind.currentData()
         if self.doc_only:
-            f = self.f
             values = self.values.get()
             bad = [f"0x{e.value:X}" for e in values if e.value >> width]
             if bad:
                 raise ValueError(tr("Value(s) {0} in the value table do not fit in {1} bits").format(', '.join(bad), width))
-            return G.FieldSpec(f.name, f.lsb, f.width, f.kind, f.reset, self.desc.toPlainText().strip(),
-                               f.irq, f.sync, values, fmt)
-        if kind in ("RW", "CONST"):
+            return replace(self.f, desc=self.desc.toPlainText().strip(), values=values, fmt=fmt)
+        if kind in ("RW", "CONST") + G.STORED_KINDS:
             try:
                 reset = N.parse_value(self.reset.text(), width, fmt)
             except ValueError as exc:
@@ -494,8 +494,9 @@ class FieldDialog(FormDialog):
         bad = [f"0x{e.value:X}" for e in values if e.value >> width]
         if bad:
             raise ValueError(tr("Value(s) {0} in the value table do not fit in {1} bits").format(', '.join(bad), width))
-        return G.FieldSpec(name, lsb, width, kind, reset, self.desc.toPlainText().strip(),
-                           self.irq.isChecked(), self.sync.isChecked(), values, fmt)
+        return replace(self.f, name=name, lsb=lsb, width=width, kind=kind, reset=reset,
+                       desc=self.desc.toPlainText().strip(), irq=self.irq.isChecked(),
+                       sync=self.sync.isChecked(), values=values, fmt=fmt)
 
 
 # ============================================================================ slave base address

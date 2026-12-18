@@ -18,6 +18,29 @@ Geliştirme aşamaları: **early-alpha → alpha → beta → release**. AXIL St
 
 
 
+## early-alpha 0.1.138 — Register Map Editor ve IP editörü düzeltmeleri
+
+- **Unplaced akışı:** `Interface` adımında bir çekirdek portuna `Field` (Register) rolü verildiğinde artık otomatik
+  register açılmıyor; port (32 bitten genişse 32-bit parçalara bölünerek) `Unplaced bit fields` listesine ekleniyor
+  (`FieldSpec.core_port`). Kullanıcı alanı bir register'a sürükleyip yerleştirdiğinde `connect` bağlantısı
+  kendiliğinden kuruluyor; alan `Unplaced`'a geri çekildiğinde bağlantı korunarak `unplaced` durumuna dönüyor.
+- **Silme ve yeniden ekleme senkronu:** `Registers` adımındaki her düzenleme (register/alan ekleme, düzenleme,
+  yeniden adlandırma, taşıma, silme, `Unplaced` silme/temizleme, Undo/Redo) artık `template` tanımını ve IP
+  adımlarını anında güncelliyor. Bir register, bit alanı veya `Unplaced` öğesi silindiğinde bağlı çekirdek portu
+  (giriş ve çıkış dahil) `Interface` adımında temizce `Unassigned` durumuna dönüyor ve yeniden eklenebiliyor;
+  `Open` olarak işaretlenen çıkışlar ayrı tutuluyor.
+- **Kaynak dosyası, parametre ve kayıt düzeltmeleri:** Kaynak dosya silinip/değiştirilip yeniden eklendiğinde eski
+  entity ve bağlantılar temizleniyor. Bir generic `IP parameter` yapıldığında register'larda formül yoksa `Registers`
+  sekmesi kilitlenmiyor (`regtemplate.has_register_formulas`); generic `Default`/`Fixed`'a döndürülünce kullanılmayan
+  parametre temizleniyor. `Save as… → File` artık tüm IP tanımını (`core`, `pins`, `connect`, `unplaced`) koruyarak
+  kaydediyor.
+- **Veri kaybı ve arayüz düzeltmeleri:** `RegDialog` ve `FieldDialog` SystemRDL özelliklerini, `mirror` ve `core_port`
+  bilgilerini koruyor (`W1S`/`W1T`/`RS` reset, `W0C`/`RC` irq destekleniyor). Mirror'lanmış block silindiğinde yerel
+  register'lar silinmiyor; composite block varken yeni yerel register'lar block adres alanının altında açılıyor;
+  `Table` görünümü, çoklu seçim satır ikonları (`ui.tree_row_actions`) ve kilitli block menüleri düzeltildi.
+- Testler (`tests/test_ip_editor.py`): yeni unplaced akışı ve tüm düzeltmeler için regresyon testleri eklendi
+  (`pytest`: 919 passed, 0 failed; `i18n_check.py`: 0 eksik).
+
 ## early-alpha 0.1.137 — hexbus reset dönüşümü (3.5b) birleşik dala alındı
 
 - 13 hexbus modülü RST-01 stilinde (`rst_n` / `S_AXI_ARESETN` asenkron, `i_reset` senkron protokol reseti,

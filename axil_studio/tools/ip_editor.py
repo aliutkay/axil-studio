@@ -28,6 +28,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QButtonGroup, QComboBox, QFile
 from axil_studio import icons, theme, ui
 from axil_studio.core import axilgen as G
 from axil_studio.core import ipwrap as W
+from axil_studio.core import portparse as PP
 from axil_studio.core import regtemplate as T
 from axil_studio.core import vhdlparse as VP
 from axil_studio.core.axilgen import SpecError
@@ -70,6 +71,11 @@ def _strip_slice(text):
 
 
 # ============================================================================ model helpers
+def _unplaced_core_port(item):
+    """Core port endpoint of an unplaced entry (dict or FieldSpec), or ''."""
+    return str(item.get("core_port", "") if isinstance(item, dict) else getattr(item, "core_port", "") or "")
+
+
 def suggestions(d, inst):
     """[(kind, connection or pin dict, text)]: what to do with core ports that nothing connects.
     kind: "connect" (an existing register block port or the bus matches by name) or "pin"."""
@@ -80,6 +86,12 @@ def suggestions(d, inst):
         connected.add(_strip_slice(c.get("from", "")).lower())
         for t in ([c.get("to")] if isinstance(c.get("to"), str) else c.get("to", [])):
             connected.add(_strip_slice(t).lower())
+    for u in d.get("unplaced", []) or []:
+        cp = _strip_slice(_unplaced_core_port(u)).lower()
+        if cp:
+            connected.add(cp)
+    for o in d.get("open", []) or []:
+        connected.add(_strip_slice(o).lower())
     regs = {k: v for k, v in inst.ends.items() if k.startswith("regs.")}
     pins = {p.get("name", "").lower() for p in d.get("pins", []) or []}
     cond = (d.get("core") or {}).get("if")
@@ -107,7 +119,9 @@ def suggestions(d, inst):
             out.append(("connect", dict({"from": key, "to": match if len(match) > 1 else match[0]}, **extra),
                         f"{key} -> {', '.join(match)}"))
         elif low not in pins:
-            pin = dict({"name": p.name, "dir": "in" if dr == "dst" else "out", "width": w, "scalar": w == 1,
+            pin = dict({"name": p.name, "dir": "in" if dr == "dst" else "out",
+                        "width": width_expr(d, inst.core, p),
+                        "scalar": p.type_text.strip().lower() in ("std_logic", "std_ulogic"),
                         "desc": ""}, **extra)
             conn = dict({"from": f"pin.{p.name}", "to": key} if dr == "dst" else {"from": key, "to": f"pin.{p.name}"},
                         **extra)
@@ -130,8 +144,9 @@ def apply_suggestions(d, inst):
 
 
 # ============================================================================ port roles
-# A core port's role is read from the connection list and written back to it: the file format stays
-# the same (connect / pins / registers), the Interface step only shows one role per port.
+# A core port's role is read from the connection list (and unplaced / open lists) and written back to
+# them: the file format stays the same (connect / pins / registers / unplaced), the Interface step
+# only shows one role per port.
 ROLE_CLOCK, ROLE_RESET_N, ROLE_RESET = "clock", "reset_n", "reset"
 ROLE_REG, ROLE_PIN, ROLE_CONST = "register", "pin", "const"
 ROLE_UNUSED, ROLE_NONE, ROLE_CUSTOM = "unused", "none", "custom"
@@ -139,7 +154,7 @@ ROLE_NAMES = {ROLE_CLOCK: tr("Clock"), ROLE_RESET_N: tr("Reset (active low)"), R
               ROLE_REG: tr("Register"), ROLE_PIN: tr("IP pin"), ROLE_CONST: tr("Constant"),
               ROLE_UNUSED: tr("Not used"), ROLE_NONE: tr("Not connected"), ROLE_CUSTOM: tr("Custom (advanced)")}
 BUS_OF_ROLE = {ROLE_CLOCK: "bus.aclk", ROLE_RESET_N: "bus.aresetn", ROLE_RESET: "bus.areset"}
-NEW_REGISTER = "+new"
+UNPLACED_TARGET = "__unplaced__"
 
 
 def _tos(c):
@@ -149,28 +164,39 @@ def _tos(c):
 def port_links(d, key):
     """[(connection index, the other endpoint as written, sliced or repeated)] of core port `key`."""
     out = []
+    klow = key.lower()
     for k, c in enumerate(d.get("connect", []) or []):
         f = str(c.get("from", ""))
         odd = bool(c.get("count"))
-        if _strip_slice(f) == key:
-            out += [(k, t, odd or f != key or _strip_slice(t) != t) for t in _tos(c)]
+        if _strip_slice(f).lower() == klow:
+            out += [(k, t, odd or f.lower() != klow or _strip_slice(t) != t) for t in _tos(c)]
         else:
-            out += [(k, f, odd or t != key or _strip_slice(f) != f) for t in _tos(c) if _strip_slice(t) == key]
+            out += [(k, f, odd or t.lower() != klow or _strip_slice(f) != f)
+                    for t in _tos(c) if _strip_slice(t).lower() == klow]
     return out
 
 
-def port_role(d, key, direction):
+def port_role(d, key, direction, unplaced=None):
     """(role, [targets]) of core port `key`; direction is "dst" for a core input, "src" for an output."""
     links = port_links(d, key)
+    klow = key.lower()
     if not links:
-        return (ROLE_UNUSED if direction == "src" else ROLE_NONE), []
+        unp = d.get("unplaced", []) or [] if unplaced is None else unplaced
+        if any(_strip_slice(_unplaced_core_port(u)).lower() == klow for u in unp):
+            return ROLE_REG, []
+        if klow in {str(x).lower() for x in (d.get("open") or [])}:
+            return ROLE_UNUSED, []
+        return ROLE_NONE, []
     others = [o for _, o, _ in links]
-    kinds = {o.split(".", 1)[0] for o in others}
+    kinds = {o.split(".", 1)[0].lower() for o in others}
     if any(odd for _, _, odd in links) or len(kinds) > 1:
+        # multiple 32-bit slices of one wide port all wired to regs.* still show as Register
+        if kinds == {"regs"} and not any(bool((d.get("connect") or [])[k].get("count")) for k, _, _ in links):
+            return ROLE_REG, [_strip_slice(o)[5:] for o in others]
         return ROLE_CUSTOM, others
     kind = kinds.pop()
     if kind == "bus" and len(others) == 1:
-        role = {v: k for k, v in BUS_OF_ROLE.items()}.get(others[0])
+        role = {v.lower(): k for k, v in BUS_OF_ROLE.items()}.get(others[0].lower())
         if role:
             return role, others
     if kind == "regs":
@@ -208,18 +234,20 @@ def width_expr(d, core, port):
 
 
 def _unlink(d, key):
-    """Remove core port `key` from every connection, and the pins nothing uses any more."""
+    """Remove core port `key` from every connection, unplaced field, open marker, and unused pin.
+    Returns (had_unplaced, dropped_pin_descs)."""
+    klow = key.lower()
     keep, dropped = [], set()
     for c in d.get("connect", []) or []:
         f = _strip_slice(c.get("from", ""))
         tos = _tos(c)
-        if f == key:
-            dropped |= {_strip_slice(t)[4:] for t in tos if t.startswith("pin.")}
+        if f.lower() == klow:
+            dropped |= {_strip_slice(t)[4:].lower() for t in tos if t.lower().startswith("pin.")}
             continue
-        rest = [t for t in tos if _strip_slice(t) != key]
+        rest = [t for t in tos if _strip_slice(t).lower() != klow]
         if len(rest) != len(tos):
-            if f.startswith("pin."):
-                dropped.add(f[4:])
+            if f.lower().startswith("pin."):
+                dropped.add(f[4:].lower())
             if not rest:
                 continue
             c = dict(c, to=rest[0] if len(rest) == 1 else rest)
@@ -227,10 +255,182 @@ def _unlink(d, key):
     d["connect"] = keep
     used = set()
     for c in keep:
-        used.add(_strip_slice(c.get("from", "")))
-        used |= {_strip_slice(t) for t in _tos(c)}
-    d["pins"] = [p for p in d.get("pins", []) or []
-                 if p.get("name") not in dropped or f"pin.{p.get('name')}" in used]
+        used.add(_strip_slice(c.get("from", "")).lower())
+        used |= {_strip_slice(t).lower() for t in _tos(c)}
+    pin_descs = {}
+    kept_pins = []
+    for p in d.get("pins", []) or []:
+        pl = str(p.get("name", "")).lower()
+        if pl in dropped and f"pin.{pl}" not in used:
+            if p.get("desc"):
+                pin_descs[pl] = p["desc"]
+            continue
+        kept_pins.append(p)
+    d["pins"] = kept_pins
+    unp = d.get("unplaced", []) or []
+    kept_unp = [u for u in unp if _strip_slice(_unplaced_core_port(u)).lower() != klow]
+    had_unp = len(kept_unp) != len(unp)
+    if kept_unp:
+        d["unplaced"] = kept_unp
+    elif "unplaced" in d:
+        d.pop("unplaced")
+    if d.get("open"):
+        rest_open = [o for o in d["open"] if _strip_slice(o).lower() != klow]
+        if rest_open:
+            d["open"] = rest_open
+        else:
+            d.pop("open", None)
+    return had_unp, pin_descs
+
+
+def remove_reg_endpoints(d, reg_ports):
+    """Remove every `regs.<port>` in `reg_ports` (names with or without 'regs.' prefix) from
+    `d["connect"]`. Returns `[(core_endpoint, reg_port)]` of core-to-register links that were removed."""
+    drop = {(p if p.lower().startswith("regs.") else f"regs.{p}").lower() for p in reg_ports}
+    if not drop:
+        return []
+    keep, removed = [], []
+    for c in d.get("connect", []) or []:
+        f = str(c.get("from", ""))
+        fl = _strip_slice(f).lower()
+        tos = _tos(c)
+        if fl in drop:
+            for t in tos:
+                if _strip_slice(t).lower().startswith("core."):
+                    removed.append((t, fl[5:]))
+            continue
+        rest = []
+        for t in tos:
+            tl = _strip_slice(t).lower()
+            if tl in drop:
+                if fl.startswith("core."):
+                    removed.append((f, tl[5:]))
+            else:
+                rest.append(t)
+        if not rest:
+            continue
+        if len(rest) != len(tos):
+            c = dict(c, to=rest[0] if len(rest) == 1 else rest)
+        keep.append(c)
+    d["connect"] = keep
+    return removed
+
+
+def rename_reg_endpoints(d, mapping):
+    """Rename register block endpoints in `d["connect"]`: `mapping` is `{old_port: new_port}`
+    (names without 'regs.' prefix); bit slices are preserved."""
+    if not mapping:
+        return
+    low = {k.lower(): v for k, v in mapping.items()}
+
+    def sub(ep):
+        base = _strip_slice(ep)
+        if not base.lower().startswith("regs."):
+            return ep
+        repl = low.get(base[5:].lower())
+        if repl is None:
+            return ep
+        tail = str(ep)[len(base):]
+        return f"regs.{repl}{tail}"
+
+    for c in d.get("connect", []) or []:
+        if "from" in c:
+            c["from"] = sub(c["from"])
+        if isinstance(c.get("to"), str):
+            c["to"] = sub(c["to"])
+        elif isinstance(c.get("to"), list):
+            c["to"] = [sub(t) for t in c["to"]]
+
+
+def connect_core_to_reg(d, core_ep, reg_port, core_dir=None):
+    """Wire `core_ep` (e.g. 'core.i_level' or 'core.timestamp[31:0]') to `regs.<reg_port>` in
+    `d["connect"]`, removing any stale driver for the destination endpoint first."""
+    reg_ep = reg_port if reg_port.lower().startswith("regs.") else f"regs.{reg_port}"
+    to_core = (core_dir == "dst") if core_dir in ("src", "dst") else reg_ep[5:].lower().startswith("o_")
+    cond = (d.get("core") or {}).get("if")
+    extra = {"if": cond} if cond else {}
+    conns = d.setdefault("connect", [])
+    if to_core:
+        # remove any existing driver of this exact core endpoint/slice
+        target_low = core_ep.strip().lower()
+        keep = []
+        for c in conns:
+            tos = _tos(c)
+            rest = [t for t in tos if str(t).strip().lower() != target_low]
+            if not rest:
+                continue
+            keep.append(dict(c, to=rest[0] if len(rest) == 1 else rest) if len(rest) != len(tos) else c)
+        keep.append(dict({"from": reg_ep, "to": core_ep}, **extra))
+        d["connect"] = keep
+    else:
+        # remove any existing driver of reg_ep, then attach reg_ep to core_ep
+        remove_reg_endpoints(d, [reg_ep])
+        conns = d.setdefault("connect", [])
+        for c in conns:
+            if str(c.get("from", "")).strip().lower() == core_ep.strip().lower() and c.get("if") == cond:
+                tos = _tos(c)
+                if reg_ep.lower() not in {str(t).strip().lower() for t in tos}:
+                    tos.append(reg_ep)
+                    c["to"] = tos[0] if len(tos) == 1 else tos
+                return
+        conns.append(dict({"from": core_ep, "to": reg_ep}, **extra))
+
+
+def prune_core_links(d, valid_core_keys):
+    """Drop connections, unused pins, open markers and unplaced fields that reference core ports not
+    in `valid_core_keys` (case-insensitive, own core only: 'core.<port>')."""
+    valid = {k.lower() for k in valid_core_keys}
+
+    def stale_core(ep):
+        base = _strip_slice(ep).lower()
+        # own-core ports have one dot ("core.<port>"); block cores have two ("core.<blk>.<port>")
+        return base.startswith("core.") and base.count(".") == 1 and base not in valid
+
+    stale = set()
+    for c in d.get("connect", []) or []:
+        f = str(c.get("from", ""))
+        if stale_core(f):
+            stale.add(_strip_slice(f))
+        for t in _tos(c):
+            if stale_core(t):
+                stale.add(_strip_slice(t))
+    for u in d.get("unplaced", []) or []:
+        cp = _unplaced_core_port(u)
+        if cp and stale_core(cp):
+            stale.add(_strip_slice(cp))
+    for o in d.get("open", []) or []:
+        if stale_core(o):
+            stale.add(_strip_slice(o))
+    for k in stale:
+        _unlink(d, k)
+
+
+def add_unplaced(d, inst, key):
+    """Create unplaced bit field dict(s) for core port `key` (32-bit chunks when wider than 32 bits)
+    and append them to `d["unplaced"]`."""
+    direction, w, _ = inst.ends[key]
+    port = inst.core.port(key[5:])
+    base = port.name[2:] if re.match(r"^[io]_.", port.name, re.I) else port.name
+    name = PP.field_name(base)
+    kind = "RO" if direction == "src" else "RW"
+    src = f"{inst.core.name}.{port.name}"
+    pieces = PP.split_width(w, 0)
+    unp = d.setdefault("unplaced", [])
+    taken = {str(u.get("name", "")).upper() for u in unp}
+    added = []
+    for k, lo, cw in pieces:
+        stem = f"{name}_{k}" if len(pieces) > 1 else name
+        fn, n = stem, 2
+        while fn.upper() in taken:
+            fn, n = f"{stem}_{n}", n + 1
+        taken.add(fn.upper())
+        bits = f"[{lo + cw - 1}:{lo}]" if len(pieces) > 1 else (f"[{w - 1}:0]" if w > 1 else "")
+        cp = f"{key}[{lo + cw - 1}:{lo}]" if len(pieces) > 1 else key
+        item = {"name": fn, "lsb": 0, "width": cw, "kind": kind, "reset": "0x0",
+                "desc": f"{src}{bits}", "core_port": cp}
+        unp.append(item)
+        added.append(item)
+    return added
 
 
 def _offset(text):
@@ -240,63 +440,45 @@ def _offset(text):
         return None
 
 
-def add_register(d, port, direction, width):
-    """Add a register with one field for core `port` (RO for a core output, RW for an input); returns
-    the register block port it makes."""
-    base = port.name[2:] if port.name.lower()[:2] in ("i_", "o_") else port.name
-    name = re.sub(r"\W", "_", base).upper() or "REG"
-    taken = {str(r.get("name", "")).upper() for r in d.get("registers", []) or []}
-    n, k = name, 2
-    while n in taken:
-        n, k = f"{name}{k}", k + 1
-    end = 0
-    for r in d.get("registers", []) or []:
-        off = _offset(r.get("offset", 0))
-        if off is not None:
-            count = _offset(r.get("count", 1)) or 1
-            stride = _offset(r.get("stride", 4)) or 4
-            end = max(end, off + count * stride)
-    kind = "RO" if direction == "src" else "RW"
-    d.setdefault("registers", []).append({"name": n, "offset": f"0x{end:02X}", "desc": "", "fields": [
-        {"name": "VAL", "lsb": 0, "width": width, "kind": kind, "desc": ""}]})
-    return f"{'i' if kind == 'RO' else 'o'}_{n.lower()}_val"
-
-
 def set_port_role(d, inst, key, role, target=None):
-    """Give core port `key` a role (with a target: register block port(s), pin name or constant).
-    Returns True when a register was added (the register list must be shown again)."""
+    """Give core port `key` a role (with a target: register block port(s) / UNPLACED_TARGET, pin name
+    or constant). Returns True when the unplaced list changed (the Registers page must sync)."""
     direction = inst.ends[key][0]
     port = inst.core.port(key[5:])
     cond = (d.get("core") or {}).get("if")
     extra = {"if": cond} if cond else {}
-    _unlink(d, key)
+    unp_changed, pin_descs = _unlink(d, key)
     conns = d.setdefault("connect", [])
-    added = False
     if role in BUS_OF_ROLE:
         conns.append(dict({"from": BUS_OF_ROLE[role], "to": key}, **extra))
     elif role == ROLE_CONST:
         conns.append(dict({"from": f"const.{target if target not in (None, '') else 0}", "to": key}, **extra))
     elif role == ROLE_PIN:
         name = str(target or port.name).strip()
-        if not any(p.get("name") == name for p in d.get("pins", []) or []):
+        if not any(str(p.get("name", "")).lower() == name.lower() for p in d.get("pins", []) or []):
+            desc = next(iter(pin_descs.values()), "")
             pin = {"name": name, "dir": "in" if direction == "dst" else "out",
-                   "width": width_expr(d, inst.core, port), "desc": ""}
-            if port.type_text.strip().lower() == "std_logic":
+                   "width": width_expr(d, inst.core, port), "desc": desc}
+            if port.type_text.strip().lower() in ("std_logic", "std_ulogic"):
                 pin["scalar"] = True
             d.setdefault("pins", []).append(dict(pin, **extra))
         conns.append(dict({"from": f"pin.{name}", "to": key} if direction == "dst"
                           else {"from": key, "to": f"pin.{name}"}, **extra))
     elif role == ROLE_REG:
-        if target in (None, "", NEW_REGISTER):
-            target = add_register(d, port, direction, width_expr(d, inst.core, port))
-            added = True
+        if target in (None, "", UNPLACED_TARGET):
+            add_unplaced(d, inst, key)
+            return True
         targets = [target] if isinstance(target, str) else list(target)
         if direction == "dst":
             conns.append(dict({"from": f"regs.{targets[0]}", "to": key}, **extra))
         else:
             tos = [f"regs.{t}" for t in targets]
             conns.append(dict({"from": key, "to": tos[0] if len(tos) == 1 else tos}, **extra))
-    return added
+    elif role == ROLE_UNUSED:
+        opens = d.setdefault("open", [])
+        if key.lower() not in {str(x).lower() for x in opens}:
+            opens.append(key)
+    return unp_changed
 
 
 def register_choices(inst, key):
@@ -316,8 +498,25 @@ def generic_use(d, g):
     return "value"
 
 
+def _param_referenced(d, name):
+    """True when parameter `name` is referenced anywhere in `d` outside `d["parameters"]`."""
+    pat = re.compile(rf"\b{re.escape(name)}\b")
+
+    def walk(v):
+        if isinstance(v, str):
+            return bool(pat.search(v))
+        if isinstance(v, dict):
+            return any(walk(x) for x in v.values())
+        if isinstance(v, list):
+            return any(walk(x) for x in v)
+        return False
+
+    return any(walk(v) for k, v in d.items() if k != "parameters")
+
+
 def set_generic_use(d, g, use, value=None):
     gens = d.setdefault("core", {}).setdefault("generics", {})
+    was_param = generic_use(d, g) == "param"
     if use == "default":
         gens.pop(g.name, None)
     elif use == "param":
@@ -333,6 +532,12 @@ def set_generic_use(d, g, use, value=None):
             d.setdefault("parameters", []).append(p)
     else:
         gens[g.name] = str(value if value not in (None, "") else (g.default or "0"))
+    if was_param and use != "param" and d.get("parameters") and not _param_referenced(d, g.name):
+        rest = [p for p in d["parameters"] if p.get("name") != g.name]
+        if rest:
+            d["parameters"] = rest
+        else:
+            d.pop("parameters", None)
 
 
 def step_problems(inst):
@@ -774,10 +979,28 @@ class SourceStep(_Step):
             rb.setChecked(k == mode)
         self.changed.emit()
 
+    def _prune_to_current_entity(self):
+        core = self._core()
+        ents, _ = self.entities()
+        name = str(core.get("entity", "")).lower()
+        ent = next((e for e, _ in ents if e.name.lower() == name), None)
+        if ent is None:
+            core["entity"] = ents[0][0].name if ents else ""
+            ent = ents[0][0] if ents else None
+        valid_ports = {f"core.{p.name}" for p in ent.ports} if ent is not None else set()
+        prune_core_links(self.d, valid_ports)
+        if ent is None:
+            core["generics"] = {}
+        else:
+            valid_gens = {g.name.lower() for g in ent.generics}
+            core["generics"] = {k: v for k, v in (core.get("generics") or {}).items() if k.lower() in valid_gens}
+        self.ed.page.sync_unplaced_from_template()
+
     def _entity_chosen(self, k):
         name = self.entity_cb.itemData(k)
         if name and name != self._core().get("entity"):
             self._core()["entity"] = name
+            self._prune_to_current_entity()
             self.ed.core_chosen()
 
     def add_source(self):
@@ -797,16 +1020,18 @@ class SourceStep(_Step):
         core = self._core()
         if rel not in core.setdefault("sources", []):
             core["sources"].append(rel)
-        if not core.get("entity"):
-            ents, _ = self.entities()
-            if ents:
-                core["entity"] = ents[0][0].name
+        ents, _ = self.entities()
+        cur = str(core.get("entity", "")).lower()
+        if ents and (not cur or not any(e.name.lower() == cur for e, _ in ents)):
+            core["entity"] = ents[0][0].name
+            self._prune_to_current_entity()
         self.ed.core_chosen()
 
     def remove_source(self, r):
         srcs = self._core().get("sources", [])
         if 0 <= r < len(srcs):
             srcs.pop(r)
+            self._prune_to_current_entity()
             self.changed.emit()
 
     def no_core(self):
@@ -1150,19 +1375,19 @@ class Inspector(QFrame):
             show[self.target_cb] = show[self.width_v] = show[self.acc_v] = True
             names = self.step.field_names
             cur = info["targets"]
+            if not info["block"]:
+                self.target_cb.addItem(tr("unplaced"), UNPLACED_TARGET)
             if len(cur) > 1:
                 self.target_cb.addItem(", ".join(names.get(x, x) for x in cur), cur)
             choices = [] if info["block"] else register_choices(self.step.ed.inst, info["key"])
             for c in sorted(set(choices) | set(cur if len(cur) == 1 else [])):
                 self.target_cb.addItem(names.get(c, c), c)
-            if not info["block"]:
-                self.target_cb.addItem(tr("+ new register"), NEW_REGISTER)
-            want = cur if len(cur) > 1 else (cur[0] if cur else None)
+            want = cur if len(cur) > 1 else (cur[0] if cur else UNPLACED_TARGET)
             self.target_cb.setCurrentIndex(next((k for k in range(self.target_cb.count())
                                                  if self.target_cb.itemData(k) == want), 0))
             self.width_v.setText(str(info["width"]))
             self.acc_v.setText("RW" if is_in else "RO")
-            self.placed.setText("\n".join(self.step.placed_in(cur)))
+            self.placed.setText("\n".join(self.step.placed_in(cur)) if cur else tr("unplaced"))
         elif role in (ROLE_PIN, ROLE_CONST):
             self.extra_cap.setText(ROLE_LABEL[role])
             show[self.target_ed] = True
@@ -1183,6 +1408,10 @@ class Inspector(QFrame):
 
     def _pick(self, role):
         if self._fill or self.key is None:
+            return
+        info = self.step._infos.get(self.key)
+        if info is not None and info["role"] == role:
+            self.opts[role].setChecked(True)
             return
         self.step.set_role(self.key, role)
 
@@ -1335,9 +1564,18 @@ class InterfaceStep(_Step):
         self.if_ed.editingFinished.connect(self._if_edited)
         self.gen.itemChanged.connect(self._gen_value_edited)
         self.ports.itemChanged.connect(self._target_edited)
+        self.ports.currentCellChanged.connect(self._port_row_selected)
         self.sel = None
         self.field_names = {}
         self._infos = {}
+
+    def _port_row_selected(self, row, *_):
+        if self._filling or row < 0:
+            return
+        it = self.ports.item(row, 0)
+        key = it.data(Qt.ItemDataRole.UserRole) if it is not None else None
+        if key and key != self.sel:
+            self.select(key)
 
     # ------------------------------------------------------------ model of the ports
     def _port_infos(self, inst):
@@ -1360,7 +1598,7 @@ class InterfaceStep(_Step):
                 if label:
                     role, targets = peer_role(peer.get(key, []), key in inst.todo)
                 else:
-                    role, targets = port_role(d, key, direction)
+                    role, targets = port_role(d, key, direction, self.ed.page.spec.unplaced)
                 width = width_expr(d, ent, p) if not label else w
                 out[key] = {"key": key, "name": p.name, "dir": "in" if direction == "dst" else "out",
                             "decl": p.type_text, "role": role, "targets": targets, "width": width,
@@ -1393,10 +1631,11 @@ class InterfaceStep(_Step):
     def placed_in(self, targets):
         """Where the register block ports `targets` are: "REG[bits]  0xOFF" lines."""
         spec = self.ed.page.spec
+        want = {t.lower() for t in targets}
         out = []
         for r in spec.registers:
             for f in r.fields:
-                if f.kind in G.KINDS and set(G.port_names(r, f)) & set(targets):
+                if f.kind in G.KINDS and {p.lower() for p in G.port_names(r, f)} & want:
                     bits = f"[{f.lsb}]" if f.width == 1 else f"[{f.lsb + f.width - 1}:{f.lsb}]"
                     out.append(f"{r.name}{bits}   0x{r.offset:02X}")
         return out
@@ -1525,7 +1764,7 @@ class InterfaceStep(_Step):
             if key not in inst.ends:
                 continue
             direction, w, _ = inst.ends[key]
-            role, targets = port_role(self.d, key, direction)
+            role, targets = port_role(self.d, key, direction, self.ed.page.spec.unplaced)
             r = self.ports.rowCount()
             self.ports.insertRow(r)
             self.ports.setItem(r, 0, _cell(p.name, False))
@@ -1543,14 +1782,14 @@ class InterfaceStep(_Step):
             self.ports.setCellWidget(r, 3, cb)
             if role == ROLE_REG:
                 tc = QComboBox()
+                tc.addItem(tr("unplaced"), UNPLACED_TARGET)
                 choices = register_choices(inst, key)
                 if len(targets) > 1:
                     tc.addItem(", ".join(targets), targets)
-                for c in choices:
+                for c in sorted(set(choices) | set(targets if len(targets) == 1 else [])):
                     tc.addItem(self.field_names.get(c, c), c)
-                tc.addItem(tr("+ new register"), NEW_REGISTER)
-                cur = next((k for k in range(tc.count()) if tc.itemData(k) == (targets if len(targets) > 1
-                                                                                  else targets[0])), 0)
+                want = targets if len(targets) > 1 else (targets[0] if targets else UNPLACED_TARGET)
+                cur = next((k for k in range(tc.count()) if tc.itemData(k) == want), 0)
                 tc.setCurrentIndex(cur)
                 tc.currentIndexChanged.connect(lambda _i, key=key, tc=tc: self._role_changed(key, ROLE_REG,
                                                                                          tc.currentData()))
@@ -1640,9 +1879,9 @@ class InterfaceStep(_Step):
             return
         if role == ROLE_PIN and target is None:
             target = key.rsplit(".", 1)[-1]
-        added = set_port_role(self.d, self.ed.inst, key, role, target)
-        if added:
-            self.ed.page.registers_from_template()
+        unp_changed = set_port_role(self.d, self.ed.inst, key, role, target)
+        if unp_changed:
+            self.ed.page.sync_unplaced_from_template()
         self.sel = key
         self.changed.emit()
 
@@ -1896,6 +2135,16 @@ class IpSteps(QWidget):
         warn = [w_ for w_ in inst.warnings if not regs_mode or not ("TODO" in w_ or "not used" in w_)]
         spec = self.page.spec
         unplaced = len(spec.unplaced) if spec is not None else 0
+        unplaced_cores = {_strip_slice(_unplaced_core_port(u)).lower()
+                          for u in (spec.unplaced if spec is not None else []) if _unplaced_core_port(u)}
+        open_cores = {_strip_slice(o).lower() for o in (d.get("open") or [])}
+
+        def _msg_core(msg):
+            m = re.match(r"^'([^']+)'", msg)
+            return m.group(1).lower() if m else ""
+
+        if_probs = [m for m in probs[STEP_IFACE] if _msg_core(m) not in unplaced_cores]
+        if_warn = [w_ for w_ in warn if _msg_core(w_) not in (unplaced_cores | open_cores)]
         open_ports = sum(1 for k in inst.ends if k.startswith("core.") and k in inst.todo) if regs_mode else 0
         n_ports = sum(1 for k in inst.ends if k.startswith("core."))
         errs = len(inst.errors)
@@ -1907,8 +2156,8 @@ class IpSteps(QWidget):
             src_sub = ""
         if regs_mode and open_ports:
             if_sub = tr("{0} in HDL").format(open_ports)
-        elif probs[STEP_IFACE] or warn:
-            if_sub = tr("{0} unassigned").format(len(probs[STEP_IFACE]) + len(warn))
+        elif if_probs or if_warn:
+            if_sub = tr("{0} unassigned").format(len(if_probs) + len(if_warn))
         else:
             if_sub = tr("{0}/{0} ports").format(n_ports) if n_ports else ""
         nreg = len(spec.registers) if spec is not None else 0
@@ -1916,12 +2165,13 @@ class IpSteps(QWidget):
         chk_sub = (tr("{0} error") if errs == 1 else tr("{0} errors")).format(errs) if errs else tr("ready")
         states = []
         for k in range(len(STEP_NAMES)):
-            bad = bool(probs[k]) or (k == STEP_IFACE and bool(warn)) or (k == STEP_CHECK and errs) \
-                or (k == STEP_REGS and unplaced)
+            bad = (bool(if_probs) or bool(if_warn)) if k == STEP_IFACE else (
+                bool(probs[k]) or (k == STEP_CHECK and errs) or (k == STEP_REGS and unplaced))
             states.append("todo" if k == STEP_SOURCE else "off") if new_ip else states.append("warn" if bad else "ok")
         self.states = states
         subs = ([src_sub, if_sub, regs_sub, chk_sub] if not new_ip else ["", "", "", ""])
-        tips = [("\n".join(probs[k]) if probs[k] else tr("No problems")) if not new_ip
+        step_msgs = [probs[STEP_SOURCE], if_probs, probs[STEP_REGS], probs[STEP_CHECK]]
+        tips = [("\n".join(step_msgs[k]) if step_msgs[k] else tr("No problems")) if not new_ip
                 else (tr("Choose the core's VHDL file first") if k else "") for k in range(len(STEP_NAMES))]
         self.steps.set_steps([(STEP_NAMES[k], subs[k], states[k]) for k in range(len(STEP_NAMES))], tips)
         w_ = self.stack.currentWidget()
@@ -1942,7 +2192,9 @@ class IpSteps(QWidget):
         """A core file / entity was chosen: build, give the ports their roles when none has one yet,
         and go on to the Interface step."""
         self.page.template_changed()
-        if self.inst is not None and self.inst.core is not None and not (self.template.get("connect") or []):
+        if self.inst is not None and self.inst.core is not None and not (
+                (self.template.get("connect") or []) or (self.template.get("unplaced") or [])
+                or (self.template.get("open") or [])):
             if apply_suggestions(self.template, self.inst):
                 self.page.template_changed()
         self.go(STEP_IFACE if self.inst is not None and self.inst.core is not None else STEP_SOURCE)

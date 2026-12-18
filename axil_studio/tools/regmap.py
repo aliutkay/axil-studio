@@ -26,6 +26,7 @@ from axil_studio.core import hdlspec as H
 from axil_studio.core import regmap_xlsx
 from axil_studio.core import ipwrap as W
 from axil_studio.core import regtemplate as T
+from axil_studio.tools import ip_editor as IE
 from axil_studio.tools.ip_editor import IpSteps, is_ip_definition
 from axil_studio.history import History
 from axil_studio import ROOT, theme, ui
@@ -451,7 +452,7 @@ class UnplacedTree(TailRowTree):
 
     def mimeData(self, items):
         md = QMimeData()
-        idx = sorted(it.data(0, ROLE) for it in items)
+        idx = sorted(it.data(0, ROLE) for it in items if it.data(0, ROLE) is not None)
         md.setData(UNPLACED_MIME, ",".join(str(i) for i in idx).encode())
         return md
 
@@ -854,6 +855,7 @@ class RegMapEditorPage(ToolPage):
         self.template = None        # the open IP definition (register map template dict), None: a plain map
         self._layout = []           # blocks of a composite IP (ipwrap.compose): [{name, base, size, ...}]
         self._mirrors = {}          # {(register, field): "BLOCK.REG.FIELD"} added since the last split
+        self._elab_failed = False   # True when _elaborated fell back to empty registers on an error
         self._struct = []           # widgets that change the register structure (off while locked)
 
         # ---- header: where the map lives + main action
@@ -1187,8 +1189,32 @@ class RegMapEditorPage(ToolPage):
         else:
             self._load_spec()
 
+    def _snapshot(self):
+        return {"spec": self.spec.to_dict(), "template": copy.deepcopy(self.template)}
+
+    def _sync_template(self):
+        """Write edited registers and unplaced fields back into `self.template` and rebuild the IP steps."""
+        d = self.template
+        if d is None:
+            return
+        cur = self.spec.to_dict()
+        if cur.get("unplaced"):
+            d["unplaced"] = cur["unplaced"]
+        else:
+            d.pop("unplaced", None)
+        if not self._elab_failed and not T.has_register_formulas(d):
+            if self._layout or W._has_mirror(d) or self._mirrors or any(
+                    getattr(f, "mirror", None) for r in self.spec.registers for f in r.fields):
+                self._split_registers(d)
+                self._mirrors = {}
+            else:
+                d["registers"] = cur["registers"]
+        self.ip_steps.rebuild()
+
     def _mark(self):
-        self.history.push(self.spec.to_dict())
+        if self.template is not None:
+            self._sync_template()
+        self.history.push(self._snapshot())
         self.dirty = not self.history.is_saved()
         self._show_origin()
         self._validate()
@@ -1218,9 +1244,17 @@ class RegMapEditorPage(ToolPage):
         if state is None:
             return False
         reg, fld = self._sel_reg(), self._selected_field_name()
-        self.spec = G.ModuleSpec.from_dict(state)
+        if isinstance(state, dict) and "spec" in state and "template" in state:
+            self.spec = G.ModuleSpec.from_dict(state["spec"])
+            self.template = copy.deepcopy(state["template"])
+            self.ip_steps.template = self.template
+            self.ip_steps.steps.setVisible(self.template is not None)
+        else:
+            self.spec = G.ModuleSpec.from_dict(state)
         self.dirty = not self.history.is_saved()
         self._show_spec_widgets()
+        if self.template is not None:
+            self.ip_steps.rebuild()
         names = {r.name for r in self.spec.registers}
         if reg and reg.name in names:
             self._refresh_regs(reg.name)
@@ -1252,7 +1286,7 @@ class RegMapEditorPage(ToolPage):
 
     def _load_spec(self):
         """Show a register map that was just opened (its undo history starts here)."""
-        self.history.reset(self.spec.to_dict(), saved=not self.dirty)
+        self.history.reset(self._snapshot(), saved=not self.dirty)
         self._show_spec_widgets()
 
     def _show_spec_widgets(self):
@@ -1284,7 +1318,8 @@ class RegMapEditorPage(ToolPage):
         """An IP whose HDL is ready-made keeps its register structure: only descriptions, data types
         and value meanings can be changed (they go into the documentation and the interfaces)."""
         ip = self._fixed_ip()
-        if self.template is not None and T.is_template(self.template):
+        formula_regs = self.template is not None and T.has_register_formulas(self.template)
+        if formula_regs:
             self.fixed_hdl = tr("{0} is a register map template with parameters").format(self.spec.module)
         elif ip is None:
             self.fixed_hdl = ""
@@ -1293,7 +1328,7 @@ class RegMapEditorPage(ToolPage):
         else:
             self.fixed_hdl = tr("{0} brings its own HDL files").format(ip.name)
         locked = bool(self.fixed_hdl)
-        if self.template is not None and T.is_template(self.template):
+        if formula_regs:
             self.lock_banner.setText(tr("{0}: the registers are shown for the check settings (Check and save). "
                                         "Values given by formulas cannot be edited here yet; edit them in the file.")
                                      .format(self.fixed_hdl))
@@ -1389,7 +1424,7 @@ class RegMapEditorPage(ToolPage):
             return self.error(tr("Could not open"), exc)
         had = self.template is not None
         d = self._ensure_template()
-        if had and not T.is_template(d):
+        if had and not T.has_register_formulas(d):
             self._split_registers(d)
         name = name or re.sub(r"_regs$", "", str(bd.get("module") or os.path.basename(path).split(".")[0])).lower()
         name = re.sub(r"\W", "_", name) or "blk"
@@ -1486,6 +1521,19 @@ class RegMapEditorPage(ToolPage):
                                   .format(name)):
             return
         self._split_registers(d)
+        prefix = name.lower() + "."
+        for r in d.get("registers", []) or []:
+            for f in r.get("fields", []) or []:
+                if str(f.get("mirror", "")).lower().startswith(prefix):
+                    f.pop("mirror", None)
+        self._mirrors = {k: v for k, v in self._mirrors.items() if not str(v).lower().startswith(prefix)}
+        if d.get("unplaced"):
+            kept_u = [u for u in d["unplaced"] if not str(u.get("mirror", "")).lower().startswith(prefix)]
+            if kept_u:
+                d["unplaced"] = kept_u
+            else:
+                d.pop("unplaced", None)
+        self.spec.unplaced = [u for u in self.spec.unplaced if not str(u.mirror).lower().startswith(prefix)]
         d["blocks"] = [b for b in d.get("blocks", []) if b.get("name") != name]
         if not d["blocks"]:
             d.pop("blocks")
@@ -1508,7 +1556,7 @@ class RegMapEditorPage(ToolPage):
             target = "" if pick == names[-1] else pick
         ref = f"{b['name']}.{r.name[len(b['name']) + 1:]}.{f.name}"
         if not target:
-            end = max([x.offset + 4 * max(1, x.regwidth // 32) for x in own] + [0])
+            end = max([x.offset + 4 * x.slots for x in own] + [0])
             if end + 4 > min(x["base"] for x in self._layout):
                 return self.status(tr("No room for a new register below the first block"))
             n, k = f"{b['name'].upper()}_COPY", 2
@@ -1528,14 +1576,12 @@ class RegMapEditorPage(ToolPage):
         if lsb is None:
             return self.status(tr("No room for {0} bits in {1}").format(f.width, dst.name))
         fname = f.name if f.name not in {x.name for x in dst.fields} else f"{r.name}_{f.name}"
-        new = G.FieldSpec(fname, lsb, f.width, "RO", 0, tr("Copy of {0}").format(ref))
+        new = G.FieldSpec(fname, lsb, f.width, "RO", 0, tr("Copy of {0}").format(ref), mirror=ref)
         dst.fields.append(new)
         self._mirrors[(dst.name, fname)] = ref
         self._refresh_regs(dst.name)
         self._refresh_fields(fname)
         self._mark()
-        if self.template is not None:
-            self.template_changed()
         self.status(tr("{0}.{1}: read-only copy of {2}").format(dst.name, fname, ref))
 
     def _show_block_panel(self, name):
@@ -1865,6 +1911,35 @@ class RegMapEditorPage(ToolPage):
             if hit:
                 self._select_field(hit)
 
+    def _is_reg_locked(self, r):
+        if self.fixed_hdl:
+            return True
+        b = self._block_of(r) if r is not None else None
+        return b is not None and not b["detached"]
+
+    def _next_local_offset(self):
+        """Next word-aligned offset for a new local register (staying below any imported block)."""
+        own = [r for r in self.spec.regs if self._block_of(r) is None]
+        off = max((r.offset + 4 * r.slots for r in own), default=0)
+        if self._layout and off + 4 > min(b["base"] for b in self._layout):
+            self.status(tr("No room for a new register below the first block"))
+            return None
+        return off
+
+    @staticmethod
+    def _reg_port_names(r):
+        """All register-block port names belonging to register `r`."""
+        ports = []
+        for f in r.fields:
+            if f.kind in G.KINDS:
+                ports.extend(G.port_names(r, f))
+        rn = r.name.lower()
+        if r.wr_strobe:
+            ports.append(f"o_{rn}_wr")
+        if r.rd_strobe:
+            ports.append(f"o_{rn}_rd")
+        return ports
+
     def _reg_menu(self, pos):
         m = QMenu(self)
         free = not self.fixed_hdl
@@ -1876,18 +1951,22 @@ class RegMapEditorPage(ToolPage):
             m.exec(self.reg_tree.viewport().mapToGlobal(pos))
             return
         m.addAction(tr("New register"), self.add_reg).setEnabled(free)
-        if self._sel_reg():
-            m.addAction(tr("Edit"), self.edit_reg)
-            m.addAction(tr("Duplicate"), self.dup_reg).setEnabled(free)
-            m.addAction(tr("New bit field"), lambda: self.add_field()).setEnabled(free)
+        r = self._sel_reg()
+        if r:
+            rfree = not self._is_reg_locked(r)
+            m.addAction(tr("Edit"), self.edit_reg).setEnabled(rfree or bool(self.fixed_hdl))
+            m.addAction(tr("Duplicate"), self.dup_reg).setEnabled(rfree)
+            m.addAction(tr("New bit field"), lambda: self.add_field()).setEnabled(rfree)
             m.addSeparator()
-            m.addAction(tr("Delete"), self.del_reg).setEnabled(free)
+            m.addAction(tr("Delete"), self.del_reg).setEnabled(rfree)
         m.exec(self.reg_tree.viewport().mapToGlobal(pos))
 
     def add_reg(self):
         if self._locked():
             return
-        off = max((r.offset for r in self.spec.registers), default=-4) + 4
+        off = self._next_local_offset()
+        if off is None:
+            return
         new = RegDialog.ask(self, G.RegSpec(f"REG{off // 4}", off), tr("New register"))
         if not new or self._name_taken({r.name for r in self.spec.registers}, new.name):
             return
@@ -1908,6 +1987,28 @@ class RegMapEditorPage(ToolPage):
         new = RegDialog.ask(self, r, f"Register: {r.name}", doc_only=bool(self.fixed_hdl))
         if not new or self._name_taken({x.name for x in self.spec.registers}, new.name, r.name):
             return
+        if self.template is not None:
+            ren = {}
+            drop = []
+            if new.name != r.name:
+                for f in r.fields:
+                    if f.kind in G.KINDS:
+                        for old_p, new_p in zip(G.port_names(r, f), G.port_names(new, f)):
+                            if old_p != new_p:
+                                ren[old_p] = new_p
+                if r.wr_strobe and new.wr_strobe:
+                    ren[f"o_{r.name.lower()}_wr"] = f"o_{new.name.lower()}_wr"
+                if r.rd_strobe and new.rd_strobe:
+                    ren[f"o_{r.name.lower()}_rd"] = f"o_{new.name.lower()}_rd"
+                for (rn, fn), ref in list(self._mirrors.items()):
+                    if rn == r.name:
+                        self._mirrors[(new.name, fn)] = self._mirrors.pop((rn, fn))
+            if r.wr_strobe and not new.wr_strobe:
+                drop.append(f"o_{r.name.lower()}_wr")
+            if r.rd_strobe and not new.rd_strobe:
+                drop.append(f"o_{r.name.lower()}_rd")
+            IE.rename_reg_endpoints(self.template, ren)
+            IE.remove_reg_endpoints(self.template, drop)
         self.spec.registers[self.spec.registers.index(r)] = new
         self._refresh_regs(new.name)
         self._mark()
@@ -1918,13 +2019,16 @@ class RegMapEditorPage(ToolPage):
         r = self._sel_reg()
         if not r:
             return
+        off = self._next_local_offset()
+        if off is None:
+            return
         new = copy.deepcopy(r)
         names = {x.name for x in self.spec.registers}
         i = 2
         while f"{r.name}{i}" in names:
             i += 1
         new.name = f"{r.name}{i}"
-        new.offset = max(x.offset for x in self.spec.registers) + 4
+        new.offset = off
         self.spec.registers.append(new)
         self._refresh_regs(new.name)
         self._mark()
@@ -1936,6 +2040,10 @@ class RegMapEditorPage(ToolPage):
             return
         r = self._sel_reg()
         if r and ui.confirm(self, tr("Delete register"), tr("Register {0} and its {1} bit fields will be deleted.").format(r.name, len(r.fields))):
+            if self.template is not None:
+                IE.remove_reg_endpoints(self.template, self._reg_port_names(r))
+                for key in [k for k in self._mirrors if k[0] == r.name]:
+                    self._mirrors.pop(key, None)
             self.spec.registers.remove(r)
             self._refresh_regs()
             self._mark()
@@ -1957,8 +2065,10 @@ class RegMapEditorPage(ToolPage):
     def repack(self):
         if self._locked():
             return
-        for i, r in enumerate([x for x in self.spec.regs if self._block_of(x) is None]):
-            r.offset = 4 * i
+        off = 0
+        for r in [x for x in self.spec.regs if self._block_of(x) is None]:
+            r.offset = off
+            off += 4 * r.slots
         self._refresh_regs()
         self._mark()
 
@@ -2029,9 +2139,11 @@ class RegMapEditorPage(ToolPage):
         t = theme.manager().tokens
         mono = theme.mono_font()
         target = None
+        locked_blk = self._layout and self._block_of(r) is not None and not self._block_of(r)["detached"]
         for f in sorted(r.fields, key=lambda f: -f.lsb):
             kind = f.kind + "".join(f" · {s}" for s, on in (("irq", f.irq), ("sync", f.sync)) if on)
-            reset = N.format_value(f.reset, f.width, f.fmt) if f.kind in ("RW", "CONST") else ""
+            has_reset = f.kind in ("RW", "CONST") + G.STORED_KINDS
+            reset = N.format_value(f.reset, f.width, f.fmt) if has_reset else ""
             ports = (", ".join(G.port_names(r, f)) if f.kind in G.KINDS else "") or "—"
             mref = self.mirror_of(r, f) if self.template is not None else None
             if mref:
@@ -2055,11 +2167,12 @@ class RegMapEditorPage(ToolPage):
                 for c in (C_NAME, C_DESC):
                     it.setBackground(c, theme.manager().color("selection"))
             it.setToolTip(C_DESC, f.desc)
-            if f.kind in ("RW", "CONST"):
+            if has_reset:
                 it.setToolTip(C_RESET, "\n".join(f"{a}: {b}" for a, b in N.all_views(f.reset, f.width)))
             self.fields.addTopLevelItem(it)
-            ui.tree_row_actions(self.fields, it, C_ACT, self.edit_field, self.del_field,
-                                edit_tip=tr("Edit bit field"), delete_tip=tr("Delete bit field"))
+            if not locked_blk:
+                ui.tree_row_actions(self.fields, it, C_ACT, self.edit_field, self.del_field,
+                                    edit_tip=tr("Edit bit field"), delete_tip=tr("Delete bit field"))
             if f.name == select:
                 target = it
         # size the columns from the field rows only, then hang the value rows under them
@@ -2117,13 +2230,14 @@ class RegMapEditorPage(ToolPage):
         it = self.fields.itemAt(pos)
         k = self._key(it)
         m = QMenu(self)
-        free = not self.fixed_hdl
-        if k and self._layout and self._sel_reg() is not None and self._block_of(self._sel_reg()) is not None:
+        r = self._sel_reg()
+        free = not self._is_reg_locked(r)
+        if k and self._layout and r is not None and self._block_of(r) is not None:
             m.addAction(tr("Mirror"), lambda: self.mirror_to_unplaced(*self._sel_field()))
             m.addSeparator()
         if k:
             m.addAction(tr("Add value meaning"), lambda: self.add_value(k[1]))
-            m.addAction(tr("Edit bit field"), self.edit_field)
+            m.addAction(tr("Edit bit field"), self.edit_field).setEnabled(free or bool(self.fixed_hdl))
             m.addAction(tr("Delete bit field"), self.del_field).setEnabled(free)
             m.addAction(tr("Move back to unplaced"), self.unplace_field).setEnabled(free)
             m.addSeparator()
@@ -2164,6 +2278,18 @@ class RegMapEditorPage(ToolPage):
         new = FieldDialog.ask(self, f, f"{r.name}.{f.name}", doc_only=bool(self.fixed_hdl))
         if not new or self._name_taken({x.name for x in r.fields}, new.name, f.name):
             return
+        if self.template is not None:
+            old_ports = G.port_names(r, f) if f.kind in G.KINDS else []
+            new_ports = G.port_names(r, new) if new.kind in G.KINDS else []
+            if old_ports != new_ports:
+                if (old_ports and new_ports and old_ports[0][:2] == new_ports[0][:2]):
+                    IE.rename_reg_endpoints(self.template, {old_ports[0]: new_ports[0]})
+                    if len(old_ports) > 1:
+                        IE.remove_reg_endpoints(self.template, old_ports[1:])
+                else:
+                    IE.remove_reg_endpoints(self.template, old_ports)
+            if new.name != f.name and (r.name, f.name) in self._mirrors:
+                self._mirrors[(r.name, new.name)] = self._mirrors.pop((r.name, f.name))
         expanded = self._expanded_names()
         if f.name in expanded:
             expanded.add(new.name)
@@ -2177,6 +2303,9 @@ class RegMapEditorPage(ToolPage):
         if self._locked(r):
             return
         if f and ui.confirm(self, tr("Delete bit field"), tr("Bit field {0}.{1} will be deleted.").format(r.name, f.name)):
+            if self.template is not None and f.kind in G.KINDS:
+                IE.remove_reg_endpoints(self.template, G.port_names(r, f))
+                self._mirrors.pop((r.name, f.name), None)
             r.fields.remove(f)
             self._refresh_regs(r.name)
             self._mark()
@@ -2287,6 +2416,9 @@ class RegMapEditorPage(ToolPage):
         self.spec.unplaced = [f for i, f in enumerate(self.spec.unplaced) if i not in drop]
         self._refresh_unplaced()
         self._mark()
+        blk = self._sel_block()
+        if blk is not None:
+            self._show_block_panel(blk)
 
     def edit_unplaced(self):
         if self._locked():
@@ -2315,6 +2447,9 @@ class RegMapEditorPage(ToolPage):
             self.spec.unplaced = []
             self._refresh_unplaced()
             self._mark()
+            blk = self._sel_block()
+            if blk is not None:
+                self._show_block_panel(blk)
 
     def retype_unplaced(self):
         if self._locked():
@@ -2330,9 +2465,9 @@ class RegMapEditorPage(ToolPage):
             for i in idx:
                 f = self.spec.unplaced[i]
                 f.kind = kind
-                if kind not in ("RW", "CONST"):
+                if kind not in ("RW", "CONST") + G.STORED_KINDS:
                     f.reset = 0
-                if kind != "W1C":
+                if kind not in G.FLAG_KINDS:
                     f.irq = False
                 if kind != "RO":
                     f.sync = False
@@ -2349,7 +2484,7 @@ class RegMapEditorPage(ToolPage):
         else:
             self.place_btn.setText(tr("Place in bit field"))
             self.place_new_btn.setText(tr("Place in new register"))
-        self.place_btn.setEnabled(bool(n and r) and not self.fixed_hdl)
+        self.place_btn.setEnabled(bool(n and r) and not self._is_reg_locked(r))
         self.place_new_btn.setEnabled(bool(n) and not self.fixed_hdl)
 
     def place_selected(self, new_register=False):
@@ -2369,13 +2504,42 @@ class RegMapEditorPage(ToolPage):
             self._place(idx, r, lsb)
 
     def _drop_on_register(self, idx, reg_name):
+        if isinstance(reg_name, str) and reg_name.startswith("b:"):
+            return
         r = next((x for x in self.spec.registers if x.name == reg_name), None) if reg_name else None
         self._place(idx, r)
 
+    def _wire_placed_field(self, reg, field, core_ep):
+        """Connect placed `reg.field` back to its originating core port in `self.template["connect"]`."""
+        if self.template is None or not core_ep or field.kind not in G.KINDS:
+            return
+        pnames = G.port_names(reg, field)
+        if not pnames:
+            return
+        inst = self.ip_steps.inst
+        base = IE._strip_slice(core_ep)
+        core_dir = None
+        if inst is not None:
+            core_dir = next((v[0] for k, v in inst.ends.items() if k.lower() == base.lower()), None)
+        IE.connect_core_to_reg(self.template, core_ep, pnames[0], core_dir)
+
+    def _detach_field_from_template(self, r, f):
+        """Remove `r.f` from template connections / mirrors and return `(core_ep, mirror_ref)`."""
+        mref = self.mirror_of(r, f) or ""
+        self._mirrors.pop((r.name, f.name), None)
+        core_ep = ""
+        if self.template is not None and f.kind in G.KINDS:
+            removed = IE.remove_reg_endpoints(self.template, G.port_names(r, f))
+            if removed:
+                core_ep = removed[0][0]
+        return core_ep, mref
+
     def _new_register(self, stem=None):
         """A register at the next free offset, named `stem` (or REG<n> after its word address)."""
+        off = self._next_local_offset()
+        if off is None:
+            return None
         names = {r.name.upper() for r in self.spec.registers}
-        off = max((r.offset for r in self.spec.registers), default=-4) + 4
         stem = stem or f"REG{off // 4}"
         if stem.lower() in G.VERILOG_KEYWORDS or stem.lower() in G.VHDL_KEYWORDS:
             stem = f"{stem}_REG"
@@ -2391,17 +2555,25 @@ class RegMapEditorPage(ToolPage):
         next one is opened. A register that ends up with a single field is named after it (a 32-bit
         field gives its own register); the others are REG<n>."""
         span = lambda lo, w: ((1 << w) - 1) << lo
-        made, cur, used = [], None, 0
+        made, cur, used, placed, wired = [], None, 0, [], []
         for f in fields:
             start = None if cur is None else next((b for b in range(33 - f.width) if not used & span(b, f.width)),
                                                   None)
             if start is None:
-                cur, used, start = self._new_register(), 0, 0
+                cur = self._new_register()
+                if cur is None:
+                    break
+                used, start = 0, 0
                 made.append(cur)
             new = copy.deepcopy(f)
+            core_ep = new.core_port
+            new.core_port = ""
             new.lsb = start
             cur.fields.append(new)
             used |= span(start, f.width)
+            placed.append(f)
+            if core_ep:
+                wired.append((cur, new, core_ep))
         for reg in made:                       # single-field registers take the field's name
             if len(reg.fields) == 1:
                 stem = reg.fields[0].name
@@ -2412,12 +2584,15 @@ class RegMapEditorPage(ToolPage):
                 while name.upper() in names:
                     name, k = f"{stem}_{k}", k + 1
                 reg.name = name
-        self.spec.unplaced = [f for f in self.spec.unplaced if not any(f is p for p in fields)]
+        for reg, new, core_ep in wired:
+            self._wire_placed_field(reg, new, core_ep)
+        self.spec.unplaced = [f for f in self.spec.unplaced if not any(f is p for p in placed)]
         self._refresh_regs(made[-1].name if made else None)
         self._refresh_unplaced()
         self._mark()
-        self.status(tr("{0} bit fields placed in {1} new registers:").format(len(fields), len(made)).rstrip()
-                    + " " + ", ".join(r.name for r in made))
+        if placed:
+            self.status(tr("{0} bit fields placed in {1} new registers:").format(len(placed), len(made)).rstrip()
+                        + " " + ", ".join(r.name for r in made))
 
     def _place(self, indexes, reg, lsb=None):
         """Move unplaced fields into `reg` (None: new registers, see _place_new), side by side from
@@ -2430,7 +2605,6 @@ class RegMapEditorPage(ToolPage):
             return
         if reg is None:
             return self._place_new(fields)
-        created = False
         used = 0
         for f in reg.fields:
             used |= f.mask
@@ -2447,6 +2621,8 @@ class RegMapEditorPage(ToolPage):
                 failed.append(f)
                 continue
             new = copy.deepcopy(f)
+            core_ep = new.core_port
+            new.core_port = ""
             new.lsb = start
             names = {x.name.upper() for x in reg.fields}
             base, k = new.name, 2
@@ -2455,12 +2631,11 @@ class RegMapEditorPage(ToolPage):
             if new.name != base:
                 renamed.append(f"{base} → {new.name}")
             reg.fields.append(new)
+            self._wire_placed_field(reg, new, core_ep)
             used |= span(start, w)
             placed.append(f)
             if pos is not None:
                 pos = start + w
-        if created and not reg.fields:
-            self.spec.registers.remove(reg)
         self.spec.unplaced = [f for f in self.spec.unplaced if not any(f is p for p in placed)]
         self._refresh_regs(reg.name if reg in self.spec.registers else None)
         if placed:
@@ -2489,9 +2664,12 @@ class RegMapEditorPage(ToolPage):
             f = next((x for x in (r.fields if r else []) if x.name == field_name), None)
         if not f or self._locked(r):
             return
+        core_ep, mref = self._detach_field_from_template(r, f)
         r.fields.remove(f)
         moved = copy.deepcopy(f)
         moved.lsb = 0
+        moved.core_port = core_ep
+        moved.mirror = mref
         self.spec.unplaced.append(moved)
         self._refresh_regs(r.name)
         self._refresh_unplaced({len(self.spec.unplaced) - 1})
@@ -2507,6 +2685,8 @@ class RegMapEditorPage(ToolPage):
         """A placed field dropped on another register (None: below the registers -> a new one)."""
         if self._locked():
             return
+        if isinstance(to_reg, str) and to_reg.startswith("b:"):
+            return
         src = next((r for r in self.spec.registers if r.name == from_reg), None)
         f = next((x for x in (src.fields if src else []) if x.name == name), None)
         if f is None:
@@ -2521,9 +2701,12 @@ class RegMapEditorPage(ToolPage):
             if not any(not used & (((1 << f.width) - 1) << b) for b in range(33 - f.width)):
                 QMessageBox.information(self, self.title, tr("No room for {1} ({2} bits) in register {0}; the field stays in register {3}.").format(dst.name, f.name, f.width, src.name))
                 return
+        core_ep, mref = self._detach_field_from_template(src, f)
         src.fields.remove(f)
         moved = copy.deepcopy(f)
         moved.lsb = 0
+        moved.core_port = core_ep
+        moved.mirror = mref
         self.spec.unplaced.append(moved)
         self._place([len(self.spec.unplaced) - 1], dst)
 
@@ -2714,7 +2897,7 @@ class RegMapEditorPage(ToolPage):
         prev = self.ctx.project.get_ip(current) if current else None
         path = o[1] if o[0] == "file" else os.path.join(self.outdir or ROOT, f"{self.spec.module}.regspec.json")
         if select not in ("project", "library", "file"):      # also the `checked` a button / action passes
-            select = o[0] if o[0] in ("project", "library", "file") else "project"
+            select = o[0] if o[0] in ("project", "library", "file") else ("file" if self.template is not None else "project")
         res = SaveAsDialog.ask(self, self.ctx, self.spec.module or "my_ip_axil", self.spec.version, current,
                                prev.source if prev else self.source_lib, path, select)
         if not res:
@@ -2723,6 +2906,8 @@ class RegMapEditorPage(ToolPage):
             return self._save_project(res[1], ask=False)
         if res[0] == "library":
             return self._save_library(res[1], res[2])
+        if self.template is not None:
+            return self._save_template(res[1])
         return self._save_file(res[1])
 
     def _errors_ok(self, where):
@@ -2736,7 +2921,7 @@ class RegMapEditorPage(ToolPage):
             self._loading = True
             self.name_ed.setText(name)
             self._loading = False
-            self.history.push(self.spec.to_dict())
+            self.history.push(self._snapshot())
 
     def _save_project(self, name, ask=False):
         """Store the register map as a project IP definition (instances in the address map follow it)."""
@@ -2810,7 +2995,7 @@ class RegMapEditorPage(ToolPage):
             self._loading = True
             self.version_ed.setText(version)
             self._loading = False
-            self.history.push(self.spec.to_dict())
+            self.history.push(self._snapshot())
         self.origin, self.source_lib = ("library", lib.name), lib.name
         self._set_clean()
         self._show_origin()
@@ -2837,6 +3022,7 @@ class RegMapEditorPage(ToolPage):
         """The register map of template `d` for `values` (empty where it cannot be built: the steps
         list the problems)."""
         self._layout = []
+        self._elab_failed = False
         try:
             names, _ = W.resolve(d, values)
             params = {p["name"] for p in T.parameters(d)}
@@ -2851,16 +3037,17 @@ class RegMapEditorPage(ToolPage):
                                   extra={k: v for k, v in names.items() if k not in params})
             return spec
         except Exception:  # noqa: BLE001 - shown as the build's errors in the steps
+            self._elab_failed = True
             plain = {k: v for k, v in d.items() if k not in T.TEMPLATE_KEYS and k != "registers"}
             return G.ModuleSpec.from_dict(dict(plain, registers=[]))
 
     def _leave_template(self):
         self.template = None
-        self._layout, self._mirrors = [], {}
+        self._layout, self._mirrors, self._elab_failed = [], {}, False
         self.ip_steps.set_template(None)
 
     def _template_locked(self):
-        if self.template is not None and T.is_template(self.template):
+        if self.template is not None and T.has_register_formulas(self.template):
             self.status(tr("Values given by formulas cannot be edited here yet"))
             return True
         return self._locked(self._sel_reg()) if self._layout else False
@@ -2871,14 +3058,22 @@ class RegMapEditorPage(ToolPage):
             return
         self.spec, self.origin = G.ModuleSpec(), None
         self._leave_template()
-        self._load_spec()
         self.make_ip()
-        self._set_clean()
+        self.dirty = False
+        self._load_spec()
 
     def leave_ip(self):
         """Go on with the register map alone (the Source step's "No core" choice)."""
         self._leave_template()
         self._show_origin()
+
+    def sync_unplaced_from_template(self):
+        """Refresh `self.spec.unplaced` from `self.template["unplaced"]` without touching placed registers."""
+        if self.template is None:
+            return
+        self.spec.unplaced = [G.FieldSpec.from_dict(u) for u in self.template.get("unplaced", []) or []]
+        self._refresh_unplaced()
+        self._validate()
 
     def registers_from_template(self, select=None):
         """A step added registers to the definition: show the register list again from it."""
@@ -2903,16 +3098,24 @@ class RegMapEditorPage(ToolPage):
     def template_changed(self):
         """A step changed the IP definition: rebuild, show the registers again, mark unsaved."""
         d = self.template
-        if T.is_template(d):
+        cur = self.spec.to_dict()
+        if cur.get("unplaced"):
+            d["unplaced"] = cur["unplaced"]
+        else:
+            d.pop("unplaced", None)
+        if T.has_register_formulas(d):
             self.spec = self._elaborated(d, self.ip_steps.preview)
             self._show_spec_widgets()
-        elif self._layout or W._has_mirror(d) or self._mirrors or any(
-                getattr(f, "mirror", None) for r in self.spec.registers for f in r.fields):
-            self._split_registers(d)
-            self._mirrors = {}
-        else:
-            d["registers"] = self.spec.to_dict()["registers"]
+        elif not self._elab_failed:
+            if self._layout or W._has_mirror(d) or self._mirrors or any(
+                    getattr(f, "mirror", None) for r in self.spec.registers for f in r.fields):
+                self._split_registers(d)
+                self._mirrors = {}
+            else:
+                d["registers"] = cur["registers"]
+        self._update_lock()
         self.ip_steps.rebuild()
+        self.history.push(self._snapshot())
         self.dirty = True
         self._show_origin()
 
@@ -2924,8 +3127,13 @@ class RegMapEditorPage(ToolPage):
         for k in ("module", "version", "desc", "ip_version", "panel"):
             if k in cur:
                 d[k] = cur[k]
-        if not T.is_template(self.template):
-            if self._layout or self._mirrors or W._has_mirror(d):
+        if cur.get("unplaced"):
+            d["unplaced"] = cur["unplaced"]
+        else:
+            d.pop("unplaced", None)
+        if not self._elab_failed and not T.has_register_formulas(self.template):
+            if self._layout or self._mirrors or W._has_mirror(d) or any(
+                    getattr(f, "mirror", None) for r in self.spec.registers for f in r.fields):
                 if d.get("blocks"):
                     d["blocks"] = [dict(b) for b in d["blocks"]]
                 self._split_registers(d)
