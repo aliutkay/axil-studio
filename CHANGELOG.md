@@ -18,6 +18,24 @@ Geliştirme aşamaları: **early-alpha → alpha → beta → release**. AXIL St
 
 
 
+## early-alpha 0.1.141 — Birleşik IP Editörü arayüz iyileştirmeleri (Faz 2)
+
+- **Tek birleşik editör akışı (`regmap.py`, `ip_editor.py`):** 0 çekirdekli salt register haritaları
+  ve çoklu çekirdekli/kompozit IP'ler artık tek ortak 4 adımlı `IpSteps` rayı üzerinde açılıyor
+  (0 çekirdekli haritalar doğrudan `Registers` adımında başlar); çift menü öğeleri
+  (`New register map`, `Add a core…`, eski `PortImportDialog` / `Import ports…`) kaldırıldı.
+- **Kütüphaneden kompozit blok seçici (`AddBlockDialog`, `BlockValuesDialog`, `library.py`):**
+  Açık IP Kütüphanelerinden (`.axlib.json`) bağlı veya gömülü (`detached`) blok ekleme ve blok
+  parametre ifadelerini (`values`) düzenleme desteği eklendi; aynı kütüphaneye kaydedilen kompozit
+  IP'lerdeki öz-referanslı doğrulama döngüsü `IPLibrary.load(..., verify=False)` ile önlendi.
+- **Çoklu VHDL çekirdeği (`SourceStep`, `InterfaceStep`):** `SourceStep` içine `Additional cores`
+  (`cores[]`) ekleme/çıkarma desteği eklendi; `InterfaceStep` ve `suggestions` artık ek kullanıcı
+  çekirdeklerinin port rollerini içe aktarılan kütüphane bloklarından bağımsız şekilde düzenleyebiliyor.
+- **Canlı parametre önizleme & formül düzenleme (`regmap.py`, `dialogs.py`):** Parametrik
+  IP'lerde `Registers` sayfasının salt okunur kilidi kaldırıldı; üstteki canlı `PREVIEW` çubuğu
+  ve `RegDialog` / `FieldDialog` içindeki formül/koşul (`offset`, `count`, `stride`, `lsb`, `width`,
+  `if`) alanlarıyla doğrudan arayüz üzerinden düzenleme yapılabiliyor.
+
 ## early-alpha 0.1.140 — Birleşik IP çekirdek mimarisi (Faz 1)
 
 - **Yol taşıma (`axil_studio/core/sources.py`):** `rebase_regspec(d, from_dir, to_dir)` eklendi;

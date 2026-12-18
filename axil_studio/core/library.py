@@ -106,7 +106,7 @@ class IPLibrary:
         write_json(self.path, data)
 
     @staticmethod
-    def load(path):
+    def load(path, verify=True):
         with open(path, encoding="utf-8") as fh:
             data = json.load(fh)
         if not isinstance(data, dict) or data.get("format") != LIBRARY_FORMAT:
@@ -115,6 +115,9 @@ class IPLibrary:
         lib = filecheck.guard(tr("IP library"), lambda: IPLibrary(
             data.get("name") or os.path.basename(path).split(".")[0], path, data.get("desc", ""),
             [LibEntry.from_dict(e) for e in data.get("entries", [])]))
+
+        if not verify:
+            return lib
 
         base_dir = os.path.dirname(os.path.abspath(path)) if path else ""
 

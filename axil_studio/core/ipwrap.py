@@ -331,7 +331,7 @@ def load_block(b, base_dir, libraries=None):
             if not os.path.isfile(lib_path):
                 raise SpecError(tr("Block '{0}': IP library not found: {1}").format(b.get("name", "?"), lib_path))
             try:
-                lib = IPLibrary.load(lib_path)
+                lib = IPLibrary.load(lib_path, verify=False)
             except (OSError, ValueError) as e:
                 raise SpecError(tr("Block '{0}': {1}").format(b.get("name", "?"), e)) from None
         ver = str(b.get("version") or "").strip() or None

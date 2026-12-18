@@ -31,7 +31,7 @@ from axil_studio.tools import ip_editor as IE
 from axil_studio.tools.ip_editor import IpSteps, is_ip_definition
 from axil_studio.history import History
 from axil_studio import ROOT, theme, ui
-from axil_studio.dialogs import KIND_SHORT, FieldDialog, RegDialog, ValueDialog
+from axil_studio.dialogs import KIND_SHORT, FieldDialog, FormDialog, RegDialog, ValueDialog, mono_edit
 from axil_studio.tools.base import ToolPage
 from axil_studio.core.model import KIND_READS, KIND_WRITES, EnumValue, single_line
 from axil_studio.i18n import tr
@@ -484,230 +484,203 @@ class UnplacedTree(TailRowTree):
         self.placedDropped.emit(reg, name)
 
 
-# ============================================================================ port import
-DIR_TEXT = {"in": tr("input"), "out": tr("output"), "inout": tr("bidirectional")}
-KIND_OF_DIR = {"in": "RW", "out": "RO", "inout": "RW"}     # seen from the IP core behind the registers
+# ============================================================================ composite block dialogs
+class AddBlockDialog(FormDialog):
+    """Choose a composite block from an open IP Library (linked or embedded) or a .regspec.json file."""
 
+    def __init__(self, parent, libraries, start_dir, spec_filter, taken_names):
+        self.libraries = [(lib, e) for lib in (libraries or []) for e in lib.entries]
+        self.start_dir = start_dir
+        self.spec_filter = spec_filter
+        self.taken_names = {n.lower() for n in (taken_names or ())}
+        self._val_edits = {}
+        super().__init__(parent, tr("Add block"), 520)
 
-class PortImportDialog(QDialog):
-    """Paste the port list of the IP core behind the register file (Verilog / SystemVerilog or
-    VHDL); every chosen port becomes an unplaced bit field, signals wider than 32 bits are cut into
-    32-bit pieces. Inputs of the core become RW fields (driven by the registers), its outputs RO
-    fields (read through the registers)."""
+    def build(self):
+        from PySide6.QtWidgets import QButtonGroup, QRadioButton
+        src_row = QWidget()
+        sh = QHBoxLayout(src_row)
+        sh.setContentsMargins(0, 0, 0, 0)
+        sh.setSpacing(12)
+        self.rb_lib = QRadioButton(tr("IP Library"))
+        self.rb_file = QRadioButton(tr("File (.regspec.json)"))
+        grp = QButtonGroup(src_row)
+        grp.addButton(self.rb_lib)
+        grp.addButton(self.rb_file)
+        sh.addWidget(self.rb_lib)
+        sh.addWidget(self.rb_file)
+        sh.addStretch(1)
+        self.form.addRow(tr("Source"), src_row)
 
-    C_ON, C_PORT, C_DIR, C_TYPE, C_WIDTH, C_KIND, C_FIELDS = range(7)
+        self.lib_cb = QComboBox()
+        for lib, entry in self.libraries:
+            self.lib_cb.addItem(f"{lib.name}  ·  {entry.name}  v{entry.version}", (lib, entry))
+        self.form.addRow(tr("Library IP"), self.lib_cb)
 
-    def __init__(self, parent):
-        super().__init__(parent)
-        self.setWindowTitle(tr("Import ports (Verilog / VHDL)"))
-        self.resize(1040, 760)
-        self.ports, self.block, self.over = [], "", {}
-        lay = QVBoxLayout(self)
-        lay.setContentsMargins(18, 16, 18, 14)
-        lay.setSpacing(10)
-        lay.addWidget(ui.note(tr("Paste the IP core's ports; each selected port becomes an unplaced bit field."),
-                              tr("Paste the ports of the IP core behind the register map: the whole module / entity, only its port list, or port lines. Every selected port becomes an unplaced bit field: the core's inputs become RW (driven from a register), its outputs RO (read through a register); signals wider than 32 bits are split into 32-bit parts. Clock and reset ports start unselected.")))
-        row = QHBoxLayout()
-        row.setSpacing(8)
-        row.addWidget(ui.label(tr("Language"), "muted"))
-        self.lang = QComboBox()
-        for text, key in ((tr("Automatic"), None), ("Verilog / SystemVerilog", "verilog"), ("VHDL", "vhdl")):
-            self.lang.addItem(text, key)
-        row.addWidget(self.lang)
-        row.addSpacing(10)
-        row.addWidget(ui.label(tr("Block"), "muted"))
-        self.block_ed = QLineEdit()
-        self.block_ed.setPlaceholderText(tr("module / entity name"))
-        self.block_ed.setToolTip(tr("Written into the bit field description as its source (block.port[bits])"))
-        row.addWidget(self.block_ed)
-        row.addSpacing(10)
-        row.addWidget(ui.label(tr("Field name prefix"), "muted"))
-        self.prefix_ed = QLineEdit()
-        self.prefix_ed.setPlaceholderText(tr("optional"))
-        self.prefix_ed.setToolTip(tr("For ports with the same name in several blocks, e.g. RX → RX_DATA"))
-        self.prefix_ed.setMaximumWidth(140)
-        row.addWidget(self.prefix_ed)
-        self.strip_cb = QCheckBox(tr("Drop the i_ / o_ prefixes"))
-        self.strip_cb.setChecked(True)
-        self.strip_cb.setToolTip(tr("i_threshold → THRESHOLD (the wrapper port becomes o_<reg>_threshold)"))
-        row.addWidget(self.strip_cb)
-        row.addStretch(1)
-        lay.addLayout(row)
+        file_row = QWidget()
+        fh = QHBoxLayout(file_row)
+        fh.setContentsMargins(0, 0, 0, 0)
+        fh.setSpacing(6)
+        self.file_ed = QLineEdit()
+        self.file_ed.setProperty("mono", "true")
+        self.browse_btn = ui.button(tr("Browse…"), None, None, self._browse)
+        fh.addWidget(self.file_ed, 1)
+        fh.addWidget(self.browse_btn)
+        self.file_row = file_row
+        self.form.addRow(tr("File"), file_row)
 
-        split = QSplitter(Qt.Orientation.Vertical)
-        self.text = QPlainTextEdit()
-        self.text.setProperty("mono", "true")
-        self.text.setLineWrapMode(QPlainTextEdit.LineWrapMode.NoWrap)
-        self.text.setPlaceholderText(tr("module my_core #(parameter W = 12) (\n    input  wire         clk,\n    input  wire [W-1:0] threshold,\n    output wire [63:0]  timestamp\n);\n\nor\n\nentity my_core is\n  port ( clk       : in  std_logic;\n         threshold : in  std_logic_vector(11 downto 0);\n         timestamp : out unsigned(63 downto 0) );\nend entity;"))
-        split.addWidget(self.text)
-        self.table = QTableWidget(0, 7)
-        self.table.setHorizontalHeaderLabels(["", "Port", tr("Direction"), tr("Type"), tr("Width"), tr("Field type"), tr("Bit fields")])
-        self.table.verticalHeader().setVisible(False)
-        self.table.setShowGrid(False)
-        self.table.setAlternatingRowColors(True)
-        self.table.setSelectionMode(QAbstractItemView.SelectionMode.NoSelection)
-        self.table.setEditTriggers(QAbstractItemView.EditTrigger.DoubleClicked |
-                                   QAbstractItemView.EditTrigger.SelectedClicked)
-        h = self.table.horizontalHeader()
-        for c in range(6):
-            h.setSectionResizeMode(c, QHeaderView.ResizeMode.ResizeToContents)
-        h.setSectionResizeMode(self.C_FIELDS, QHeaderView.ResizeMode.Stretch)
-        self.table.itemChanged.connect(self._item_changed)
-        split.addWidget(self.table)
-        split.setSizes([300, 360])
-        lay.addWidget(split, 1)
-        brow = QHBoxLayout()
-        self.summary = ui.label("", "muted")
-        brow.addWidget(self.summary, 1)
-        brow.addWidget(ui.button(tr("Select all"), None, "ghost", lambda: self._check_all(True)))
-        brow.addWidget(ui.button(tr("Select none"), None, "ghost", lambda: self._check_all(False)))
-        lay.addLayout(brow)
-        box = QDialogButtonBox()
-        self.ok = box.addButton(tr("Add to unplaced"), QDialogButtonBox.ButtonRole.AcceptRole)
-        box.addButton(tr("Cancel"), QDialogButtonBox.ButtonRole.RejectRole)
-        box.accepted.connect(self.accept)
-        box.rejected.connect(self.reject)
-        lay.addWidget(box)
+        self.name_ed = mono_edit("")
+        self.row(tr("Block name"), self.name_ed, tr("prefix of regs & ports"))
+        self.base_ed = mono_edit("")
+        self.base_ed.setPlaceholderText("Auto")
+        self.row(tr("Base offset"), self.base_ed, tr("empty = aligned automatically"))
 
-        self._timer = QTimer(self)
-        self._timer.setSingleShot(True)
-        self._timer.setInterval(250)
-        self._timer.timeout.connect(self._parse)
-        self.text.textChanged.connect(self._timer.start)
-        self.lang.currentIndexChanged.connect(self._parse)
-        for w in (self.prefix_ed, self.block_ed):
-            w.textChanged.connect(lambda *_: self._fill())
-        self.strip_cb.toggled.connect(lambda *_: self._fill())
-        self._loading = False
-        self._fill()
+        self.embed_cb = QCheckBox(tr("Embed self-contained copy (detached)"))
+        self.embed_cb.setToolTip(tr("Unchecked: keeps linked to the IP library; checked: embeds a standalone snapshot inside this IP"))
+        self.extra.addWidget(self.embed_cb)
 
-    # ---- model
-    def _width(self, p):
-        return self.over.get(p.name, {}).get("width", p.width)
+        self.vals_title = ui.label(tr("PARAMETERS"), "section")
+        self.extra.addWidget(self.vals_title)
+        self.vals_box = QWidget()
+        self.vals_form = QFormLayout(self.vals_box)
+        self.vals_form.setContentsMargins(0, 0, 0, 0)
+        self.vals_form.setHorizontalSpacing(12)
+        self.vals_form.setVerticalSpacing(6)
+        self.extra.addWidget(self.vals_box)
 
-    def _checked(self, p):
-        default = self._width(p) is not None and not PP.is_clock_or_reset(p.name)
-        return self.over.get(p.name, {}).get("on", default)
+        has_lib = bool(self.libraries)
+        self.rb_lib.setEnabled(has_lib)
+        self.rb_lib.setChecked(has_lib)
+        self.rb_file.setChecked(not has_lib)
+        self.rb_lib.toggled.connect(self._sync_mode)
+        self.lib_cb.currentIndexChanged.connect(self._sync_target)
+        self.file_ed.textChanged.connect(self._sync_target)
+        self._sync_mode()
 
-    def _kind(self, p):
-        return self.over.get(p.name, {}).get("kind", KIND_OF_DIR[p.direction])
+    def _browse(self):
+        path, _ = QFileDialog.getOpenFileName(self, tr("Import block: saved register map"),
+                                              self.start_dir, self.spec_filter)
+        if path:
+            self.file_ed.setText(path)
 
-    def _pieces(self, p):
-        """[(field name, width, description)] of one port."""
-        width = self._width(p)
-        if not width:
-            return []
-        base = p.name
-        if self.strip_cb.isChecked() and re.match(r"^[io]_.", base, re.I):
-            base = base[2:]
-        prefix = self.prefix_ed.text().strip()
-        name = PP.field_name(f"{prefix}_{base}" if prefix else base)
-        block = self.block_ed.text().strip()
-        src = f"{block}.{p.name}" if block else p.name
-        pieces = PP.split_width(width, p.lsb)
-        out = []
-        for k, lo, w in pieces:
-            bits = f"[{lo + w - 1}:{lo}]" if width > 1 else ""
-            out.append((f"{name}_{k}" if len(pieces) > 1 else name, w, f"{src}{bits}"))
-        return out
+    def _unique_name(self, raw):
+        stem = re.sub(r"_regs$", "", str(raw or "blk"), flags=re.I)
+        stem = re.sub(r"\W", "_", stem).lower() or "blk"
+        n, k = stem, 2
+        while n in self.taken_names:
+            n, k = f"{stem}{k}", k + 1
+        return n
 
-    def fields(self):
-        out = []
-        for p in self.ports:
-            if self._checked(p):
-                for name, w, desc in self._pieces(p):
-                    out.append(G.FieldSpec(name, 0, w, self._kind(p), 0, desc))
-        return out
+    def _current_dict(self):
+        if self.rb_lib.isChecked():
+            data = self.lib_cb.currentData()
+            return data[1].regspec if data else None
+        path = self.file_ed.text().strip()
+        if not path or not os.path.isfile(path):
+            return None
+        try:
+            with open(path, encoding="utf-8") as fh:
+                return json.load(fh)
+        except (OSError, ValueError):
+            return None
 
-    # ---- view
-    def _parse(self):
-        lang = self.lang.currentData()
-        self.block, self.ports = PP.parse_ports(self.text.toPlainText(), lang)
-        if self.block and not self.block_ed.isModified():
-            self.block_ed.blockSignals(True)
-            self.block_ed.setText(self.block)
-            self.block_ed.blockSignals(False)
-        self._fill()
+    def _sync_mode(self):
+        is_lib = self.rb_lib.isChecked()
+        for w, vis in ((self.lib_cb, is_lib), (self.embed_cb, is_lib), (self.file_row, not is_lib)):
+            w.setVisible(vis)
+            lbl = self.form.labelForField(w)
+            if lbl is not None:
+                lbl.setVisible(vis)
+        self._sync_target()
 
-    def _fill(self):
-        t = theme.manager().tokens
-        mono = theme.mono_font()
-        self._loading = True
-        self.table.setRowCount(len(self.ports))
-        for row, p in enumerate(self.ports):
-            on = QTableWidgetItem()
-            on.setFlags(Qt.ItemFlag.ItemIsEnabled | Qt.ItemFlag.ItemIsUserCheckable)
-            on.setCheckState(Qt.CheckState.Checked if self._checked(p) else Qt.CheckState.Unchecked)
-            self.table.setItem(row, self.C_ON, on)
-            for col, text in ((self.C_PORT, p.name), (self.C_DIR, DIR_TEXT[p.direction]), (self.C_TYPE, p.type_text)):
-                it = QTableWidgetItem(text)
-                it.setFlags(Qt.ItemFlag.ItemIsEnabled)
-                if col == self.C_TYPE:
-                    it.setFont(mono)
-                    it.setForeground(QColor(t["muted"]))
-                if p.error:
-                    it.setToolTip(p.error)
-                self.table.setItem(row, col, it)
-            width = self._width(p)
-            wi = QTableWidgetItem("?" if width is None else str(width))
-            wi.setFont(mono)
-            wi.setFlags(Qt.ItemFlag.ItemIsEnabled | Qt.ItemFlag.ItemIsEditable | Qt.ItemFlag.ItemIsSelectable)
-            wi.setToolTip((p.error + "\n" if p.error else "") + tr("Double-click: change the width"))
-            if width is None:
-                wi.setForeground(QColor(t["danger"]))
-            self.table.setItem(row, self.C_WIDTH, wi)
-            cb = QComboBox()
-            for k in G.EDITOR_KINDS:
-                cb.addItem(k, k)
-            cb.setCurrentIndex(max(0, cb.findData(self._kind(p))))
-            cb.setToolTip(tr("Core {0} → default {1}").format(DIR_TEXT[p.direction], KIND_OF_DIR[p.direction]))
-            cb.currentIndexChanged.connect(lambda _i, n=p.name, cb=cb: self._set(n, "kind", cb.currentData()))
-            self.table.setCellWidget(row, self.C_KIND, cb)
-            pieces = self._pieces(p)
-            fi = QTableWidgetItem(", ".join(f"{n} ({w} bit)" for n, w, _ in pieces) if pieces else "—")
-            fi.setFlags(Qt.ItemFlag.ItemIsEnabled)
-            fi.setToolTip("\n".join(f"{n}: {d}" for n, _, d in pieces))
-            if len(pieces) > 1:
-                fi.setForeground(QColor(t["accent"]))
-            self.table.setItem(row, self.C_FIELDS, fi)
-        self._loading = False
-        fields = self.fields()
-        bad = sum(1 for p in self.ports if self._width(p) is None)
-        self.summary.setText(tr("{0} ports found · {1} selected → {2} bit fields").format(len(self.ports), sum(1 for p in self.ports if self._checked(p)), len(fields))
-                             + (tr(" · width of {0} ports could not be resolved (type it in the Width cell)").format(bad) if bad else "")
-                             if self.ports else tr("No ports found: paste Verilog or VHDL port declarations."))
-        self.ok.setEnabled(bool(fields))
+    def _sync_target(self):
+        d = self._current_dict()
+        if self.rb_lib.isChecked() and self.lib_cb.currentData():
+            self.name_ed.setText(self._unique_name(self.lib_cb.currentData()[1].name))
+        elif not self.rb_lib.isChecked() and self.file_ed.text().strip():
+            stem = (d or {}).get("module") or os.path.basename(self.file_ed.text().strip()).split(".")[0]
+            self.name_ed.setText(self._unique_name(stem))
+        while self.vals_form.rowCount():
+            self.vals_form.removeRow(0)
+        self._val_edits = {}
+        try:
+            params = T.parameters(d) if isinstance(d, dict) else []
+        except G.SpecError:
+            params = []
+        self.vals_title.setVisible(bool(params))
+        self.vals_box.setVisible(bool(params))
+        for p in params:
+            ed = mono_edit(str(p.get("default", "")))
+            ed.setToolTip(str(p.get("desc") or ""))
+            self.vals_form.addRow(p["name"], ed)
+            self._val_edits[p["name"]] = (ed, p)
 
-    def _set(self, name, key, value):
-        self.over.setdefault(name, {})[key] = value
-        if key != "kind":
-            self._fill()
-
-    def _item_changed(self, item):
-        if self._loading:
-            return
-        p = self.ports[item.row()]
-        if item.column() == self.C_ON:
-            self._set(p.name, "on", item.checkState() == Qt.CheckState.Checked)
-        elif item.column() == self.C_WIDTH:
+    def apply(self):
+        name = self.name_ed.text().strip()
+        if not name or not T._NAME.match(name):
+            raise ValueError(tr("Block name must start with a letter and use only letters, digits and _"))
+        if name.lower() in self.taken_names:
+            raise ValueError(tr("Block '{0}' is already present").format(name))
+        base = self.base_ed.text().strip()
+        if base and base.lower() != "auto":
             try:
-                w = int(item.text().strip(), 0)
-                if w < 1:
-                    raise ValueError
+                v = int(base, 0)
             except ValueError:
-                return self._fill()
-            self.over.setdefault(p.name, {})["on"] = True
-            self._set(p.name, "width", w)
-
-    def _check_all(self, on):
-        for p in self.ports:
-            self.over.setdefault(p.name, {})["on"] = on and self._width(p) is not None
-        self._fill()
+                raise ValueError(tr("Base offset must be a number or empty for Auto")) from None
+            if v < 0:
+                raise ValueError(tr("Base offset must be >= 0"))
+            base = f"0x{v:04X}"
+        else:
+            base = ""
+        values = {}
+        for pname, (ed, p) in self._val_edits.items():
+            txt = ed.text().strip()
+            if txt and txt != str(p.get("default", "")):
+                try:
+                    values[pname] = int(txt, 0)
+                except ValueError:
+                    values[pname] = txt
+        if self.rb_lib.isChecked():
+            data = self.lib_cb.currentData()
+            if not data:
+                raise ValueError(tr("Select an IP from a library"))
+            lib, entry = data
+            return ("library", lib, entry, name, base, self.embed_cb.isChecked(), values)
+        path = self.file_ed.text().strip()
+        if not path or not os.path.isfile(path):
+            raise ValueError(tr("Choose an existing .regspec.json file"))
+        return ("file", path, None, name, base, False, values)
 
     @classmethod
-    def ask(cls, parent):
-        d = cls(parent)
-        return d.fields() if d.exec() == QDialog.DialogCode.Accepted else None
+    def ask_block(cls, parent, libraries, start_dir, spec_filter, taken_names):
+        return cls.ask(parent, libraries, start_dir, spec_filter, taken_names)
+
+
+class BlockValuesDialog(FormDialog):
+    """Edit parameter overrides of a composite block."""
+
+    def __init__(self, parent, title, params, cur_values):
+        self.params = params
+        self.cur_values = dict(cur_values or {})
+        self._edits = {}
+        super().__init__(parent, title, 440)
+
+    def build(self):
+        for p in self.params:
+            val = self.cur_values.get(p["name"], p.get("default", ""))
+            ed = self.row(p["name"], mono_edit(str(val)), p.get("desc") or "")
+            self._edits[p["name"]] = ed
+
+    def apply(self):
+        out = {}
+        for name, ed in self._edits.items():
+            txt = ed.text().strip()
+            if txt != "":
+                try:
+                    out[name] = int(txt, 0)
+                except ValueError:
+                    out[name] = txt
+        return out
 
 
 class ValueTable(QTableWidget):
@@ -1016,6 +989,10 @@ class RegMapEditorPage(ToolPage):
         bb.addSpacing(10)
         self.blk_state = ui.label("", "muted")
         bb.addWidget(self.blk_state, 1)
+        self.blk_vals_btn = small_button(tr("Parameters…"), self.edit_block_values,
+                                         tr("Set block parameter values or expressions"))
+        self.blk_vals_btn.hide()
+        bb.addWidget(self.blk_vals_btn)
         self.blk_detach_btn = small_button(tr("Detach"), self.toggle_detach,
                                            tr("Edit the block's registers here; the driver of the original IP may then not match"))
         bb.addWidget(self.blk_detach_btn)
@@ -1089,11 +1066,6 @@ class RegMapEditorPage(ToolPage):
         hint = ui.label(tr("drag: onto the bit map / a register"), "muted")
         hint.setToolTip(self.unp_title.toolTip())
         uhead.addWidget(hint)
-        uhead.addSpacing(8)
-        imp = small_button(tr("Import ports…"), self.import_ports,
-                           tr("Make bit fields from the IP core's Verilog / VHDL port list (Ctrl+I)"), None, "plus")
-        uhead.addWidget(imp)
-        self._struct.append(imp)
         ul.addLayout(uhead)
         self.unplaced = UnplacedTree()
         self.unplaced.deleteRequested.connect(self.delete_unplaced)
@@ -1128,7 +1100,22 @@ class RegMapEditorPage(ToolPage):
         regs_page = QWidget()
         rp = QVBoxLayout(regs_page)
         rp.setContentsMargins(0, 0, 0, 0)
+        rp.setSpacing(8)
         rp.addWidget(self.lock_banner)
+        self.param_bar = QFrame()
+        self.param_bar.setObjectName("ParamBar")
+        pbl = QHBoxLayout(self.param_bar)
+        pbl.setContentsMargins(12, 6, 12, 6)
+        pbl.setSpacing(10)
+        pbl.addWidget(ui.label(tr("PREVIEW"), "section"))
+        self.param_form = QHBoxLayout()
+        self.param_form.setSpacing(10)
+        pbl.addLayout(self.param_form)
+        pbl.addStretch(1)
+        pbl.addWidget(small_button(tr("Defaults"), self._reset_param_bar, tr("Reset preview parameters to defaults")))
+        self.param_bar.hide()
+        self._param_edits = {}
+        rp.addWidget(self.param_bar)
         rp.addWidget(split, 1)
         self.ip_steps = IpSteps(self, regs_page)
         self.body.addWidget(self.ip_steps, 1)
@@ -1167,17 +1154,15 @@ class RegMapEditorPage(ToolPage):
             m.addAction(a)
             return a
         act(tr("New IP…"), self.new_ip)
-        act(tr("New register map (no core)"), self.new_spec)
         act(tr("Open IP (IP Library)…"), self.choose_ip, "Ctrl+Shift+O")
+        act(tr("Import (.regspec.json)…"), self.open_spec)
         m.addSeparator()
         act(tr("Save"), self.save, "Ctrl+Shift+S")
         act(tr("Save as (project / library / file)…"), lambda: self.save_as())
-        act(tr("Import (.regspec.json)…"), self.open_spec)
-        act(tr("Add a core to this register map…"), self.make_ip)
         m.addSeparator()
         act(tr("New register"), self.add_reg)
         act(tr("New bit field"), lambda: self.add_field())
-        act(tr("Import ports (Verilog / VHDL)…"), self.import_ports, "Ctrl+I")
+        act(tr("Import block…"), self.import_block)
         m.addSeparator()
         act(tr("Export to Excel…"), self.export_xlsx)
         act(tr("Show HDL in the HDL Generator"), self.open_in_hdl_generator)
@@ -1199,6 +1184,11 @@ class RegMapEditorPage(ToolPage):
         if d is None:
             return
         cur = self.spec.to_dict()
+        for k in ("module", "version", "desc", "ip_version", "panel"):
+            if k in cur:
+                d[k] = cur[k]
+            else:
+                d.pop(k, None)
         if cur.get("unplaced"):
             d["unplaced"] = cur["unplaced"]
         else:
@@ -1211,6 +1201,7 @@ class RegMapEditorPage(ToolPage):
             else:
                 d["registers"] = cur["registers"]
         self.ip_steps.rebuild()
+        self._refresh_param_bar()
 
     def _mark(self):
         if self.template is not None:
@@ -1303,9 +1294,82 @@ class RegMapEditorPage(ToolPage):
         self._loading = False
         self._update_lock()
         self._show_origin()
+        self._refresh_param_bar()
         self._refresh_regs()
         self._refresh_unplaced()
         self._validate()
+
+    def _refresh_param_bar(self):
+        if self.template is None:
+            self.param_bar.hide()
+            return
+        try:
+            params = T.parameters(self.template)
+        except G.SpecError:
+            params = []
+        if not params:
+            self.param_bar.hide()
+            return
+        t = theme.manager().tokens
+        self.param_bar.setStyleSheet(
+            f"#ParamBar {{ background: {t['surface2']}; border: 1px solid {t['border']}; border-radius: 6px; }}")
+        names = [p["name"] for p in params]
+        if names != list(self._param_edits):
+            while self.param_form.count():
+                w_ = self.param_form.takeAt(0).widget()
+                if w_ is not None:
+                    w_.deleteLater()
+            self._param_edits = {}
+            for p in params:
+                pname = p["name"]
+                val = self.ip_steps.preview.get(pname, p.get("default", 0))
+                if p.get("type") == "bool":
+                    cb = QCheckBox(pname)
+                    cb.setChecked(bool(val))
+                    cb.setProperty("mono", "true")
+                    cb.setToolTip(p.get("desc") or pname)
+                    cb.toggled.connect(lambda on, n=pname: self._param_bar_edited(n, on))
+                    self.param_form.addWidget(cb)
+                    self._param_edits[pname] = cb
+                else:
+                    lb = QLabel(pname)
+                    lb.setFont(theme.mono_font())
+                    lb.setProperty("role", "muted")
+                    self.param_form.addWidget(lb)
+                    ed = QLineEdit(str(val))
+                    ed.setFont(theme.mono_font())
+                    ed.setProperty("mono", "true")
+                    ed.setFixedWidth(68)
+                    ed.setToolTip(f"{p.get('desc') or pname} ({p.get('min', 0)}..{p.get('max', 0)})")
+                    ed.editingFinished.connect(lambda n=pname, e=ed: self._param_bar_edited(n, e.text().strip()))
+                    self.param_form.addWidget(ed)
+                    self._param_edits[pname] = ed
+        else:
+            for p in params:
+                w_ = self._param_edits[p["name"]]
+                val = self.ip_steps.preview.get(p["name"], p.get("default", 0))
+                w_.blockSignals(True)
+                if isinstance(w_, QCheckBox):
+                    w_.setChecked(bool(val))
+                else:
+                    w_.setText(str(val))
+                w_.blockSignals(False)
+        self.param_bar.show()
+
+    def _param_bar_edited(self, name, value):
+        self.ip_steps.preview[name] = value
+        self.registers_from_template()
+        self.ip_steps.rebuild()
+
+    def _reset_param_bar(self):
+        if self.template is None:
+            return
+        try:
+            self.ip_steps.preview = {p["name"]: p.get("default", 0) for p in T.parameters(self.template)}
+        except G.SpecError:
+            self.ip_steps.preview = {}
+        self.registers_from_template()
+        self.ip_steps.rebuild()
 
     def _fixed_ip(self):
         """The open project IP when it brings its own HDL (generator / fixed sources), else None."""
@@ -1319,23 +1383,15 @@ class RegMapEditorPage(ToolPage):
         """An IP whose HDL is ready-made keeps its register structure: only descriptions, data types
         and value meanings can be changed (they go into the documentation and the interfaces)."""
         ip = self._fixed_ip()
-        formula_regs = self.template is not None and T.has_register_formulas(self.template)
-        if formula_regs:
-            self.fixed_hdl = tr("{0} is a register map template with parameters").format(self.spec.module)
-        elif ip is None:
+        if ip is None:
             self.fixed_hdl = ""
         elif ip.hdl_gen:
             self.fixed_hdl = tr("The HDL of {0} is made by the generator “{1}”").format(ip.name, ip.hdl_gen)
         else:
             self.fixed_hdl = tr("{0} brings its own HDL files").format(ip.name)
         locked = bool(self.fixed_hdl)
-        if formula_regs:
-            self.lock_banner.setText(tr("{0}: the registers are shown for the check settings (Check and save). "
-                                        "Values given by formulas cannot be edited here yet; edit them in the file.")
-                                     .format(self.fixed_hdl))
-        else:
-            self.lock_banner.setText(tr("{0}: the register structure is locked. Descriptions, data types and value "
-                                        "meanings can still be edited.").format(self.fixed_hdl))
+        self.lock_banner.setText(tr("{0}: the register structure is locked. Descriptions, data types and value "
+                                    "meanings can still be edited.").format(self.fixed_hdl))
         self.lock_banner.setVisible(locked)
         for w in self._struct:
             w.setEnabled(not locked)
@@ -1412,11 +1468,40 @@ class RegMapEditorPage(ToolPage):
         if self._locked():
             return
         start = self.ip_steps.base_dir or self.outdir or ROOT
-        path, _ = QFileDialog.getOpenFileName(self, tr("Import block: saved register map"), start, SPEC_FILTER)
-        if path:
-            self.add_block(path)
+        taken = {b.get("name", "") for b in (self.template or {}).get("blocks", []) or []}
+        res = AddBlockDialog.ask_block(self, self.ctx.libraries, start, SPEC_FILTER, taken)
+        if not res:
+            return
+        kind, src_or_lib, entry, name, base, embed, values = res
+        if kind == "library":
+            self.add_block_from_library(src_or_lib, entry, name=name, base=base, embed=embed, values=values)
+        else:
+            self.add_block(src_or_lib, name=name, base=base, values=values)
 
-    def add_block(self, path, name=None):
+    def add_block_from_library(self, lib, entry, name=None, base="", embed=False, values=None):
+        """Add `entry` from `lib` as a composite block (library-linked or embedded snapshot)."""
+        had = self.template is not None
+        d = self._ensure_template()
+        if had and not T.has_register_formulas(d):
+            self._split_registers(d)
+        raw_name = name or re.sub(r"\W", "_", entry.name.lower()) or "blk"
+        taken = {b.get("name") for b in d.get("blocks", []) or []}
+        n, k = raw_name, 2
+        while n in taken:
+            n, k = f"{raw_name}{k}", k + 1
+        base_dir = self.ip_steps.base_dir or ROOT
+        bentry = W.block_from_entry(n, lib, entry, base_dir=base_dir, base=base or "",
+                                    values=values, embed=embed)
+        d.setdefault("blocks", []).append(bentry)
+        if not d.get("core") and not d.get("cores"):
+            d["generate"] = "regs"
+        self.registers_from_template(select="b:" + n)
+        self.template_changed()
+        lbl = tr("embedded") if embed else f"{lib.name} · {entry.name}"
+        self.status(tr("Block {0} imported from {1}").format(n, lbl))
+        return n
+
+    def add_block(self, path, name=None, base="", values=None):
         """Add the register map at `path` as a block (name: from its module, without _regs)."""
         try:
             with open(path, encoding="utf-8") as fh:
@@ -1433,13 +1518,18 @@ class RegMapEditorPage(ToolPage):
         n, k = name, 2
         while n in taken:
             n, k = f"{name}{k}", k + 1
-        base = self.ip_steps.base_dir or os.path.dirname(path)
+        base_dir = self.ip_steps.base_dir or os.path.dirname(path)
         try:
-            rel = os.path.relpath(path, base).replace(os.sep, "/")
+            rel = os.path.relpath(path, base_dir).replace(os.sep, "/")
         except ValueError:
             rel = path.replace(os.sep, "/")
-        d.setdefault("blocks", []).append({"name": n, "src": rel})
-        if not d.get("core"):
+        bentry = {"name": n, "src": rel}
+        if base:
+            bentry["base"] = base
+        if values:
+            bentry["values"] = dict(values)
+        d.setdefault("blocks", []).append(bentry)
+        if not d.get("core") and not d.get("cores"):
             d["generate"] = "regs"
         self.registers_from_template(select="b:" + n)
         self.template_changed()
@@ -1500,17 +1590,40 @@ class RegMapEditorPage(ToolPage):
                     "this IP.").format(name), ok=tr("Detach")):
                 return
             self._split_registers(self.template)
-            _p, bd = W.load_block(e, self.ip_steps.base_dir)
+            _p, bd = W.load_block(e, self.ip_steps.base_dir, libraries=self.ctx.libraries)
             e["detached"] = True
             e["registers"] = bd.get("registers", [])
         else:
+            if not e.get("src") and not (e.get("library") and e.get("ip")):
+                return self.status(tr("{0} is embedded with no external library or file link").format(name))
             if ask and not ui.confirm(self, tr("Attach block"), tr(
-                    "The edits made to {0} here are dropped; its registers come from its file again.").format(name),
+                    "The edits made to {0} here are dropped; its registers come from its source again.").format(name),
                     ok=tr("Attach")):
                 return
             self._split_registers(self.template)
             e.pop("detached", None)
             e.pop("registers", None)
+        self._block_change(name)
+
+    def edit_block_values(self):
+        name = self._sel_block()
+        e = self._block_entry(name) if name else None
+        if e is None:
+            return
+        try:
+            _p, bd = W.load_block(e, self.ip_steps.base_dir, libraries=self.ctx.libraries)
+            params = T.parameters(bd)
+        except G.SpecError:
+            params = []
+        if not params:
+            return self.status(tr("Block {0} has no parameters").format(name))
+        res = BlockValuesDialog.ask(self, tr("Block parameters: {0}").format(name), params, e.get("values"))
+        if res is None:
+            return
+        if res:
+            e["values"] = res
+        else:
+            e.pop("values", None)
         self._block_change(name)
 
     def remove_block(self, ask=True):
@@ -1606,11 +1719,12 @@ class RegMapEditorPage(ToolPage):
             b = {"name": tr("local"), "base": 0, "size": first, "detached": True, "src": "", "regs": [r.name for r in regs]}
         e = {} if local else (self._block_entry(name) or {})
         imp = not local and not b["detached"]
+        src_lbl = IE.block_source_label(b) if not local else tr("Local registers")
+        has_link = bool(e.get("src") or (e.get("library") and e.get("ip")))
         self.reg_title.setText(f"{b['name']}   ·   0x{b['base']:04X}   ·   block")
         self.reg_sub.setText("  ·  ".join(x for x in (
-            os.path.basename(b["src"]) if not local else tr("Local registers"),
-            b.get("entity") or "", f"0x{b['base']:04X} – 0x{b['base'] + b['size'] - 1:04X}") if x))
-        self.reload_btn.setVisible(imp)
+            src_lbl, b.get("entity") or "", f"0x{b['base']:04X} – 0x{b['base'] + b['size'] - 1:04X}") if x))
+        self.reload_btn.setVisible(imp and has_link)
         self._blk_bar.setVisible(not local)
         self.blk_base_ed.setText(f"0x{b['base']:04X}")
         fixed = bool(e.get("base"))
@@ -1618,11 +1732,12 @@ class RegMapEditorPage(ToolPage):
             f"QToolButton {{ border: 1px solid {t['border'] if fixed else t['busy_b']}; border-radius: 6px; "
             f"padding: 2px 8px; font-size: 11px; background: {t['surface'] if fixed else t['busy_bg']}; "
             f"color: {t['muted'] if fixed else t['busy_t']}; }}")
-        self.blk_state.setText(tr("linked to {0}").format(os.path.basename(b["src"])) if imp
-                               else tr("detached from {0} · editable").format(os.path.basename(b["src"])))
+        self.blk_state.setText(tr("linked to {0}").format(src_lbl) if imp
+                               else tr("detached from {0} · editable").format(src_lbl))
         self.blk_state.setStyleSheet(self._PW.mono_css(11) + f" color: {t['muted']};")
+        self.blk_vals_btn.setVisible(not local and bool(b.get("template") or e.get("values")))
         self.blk_detach_btn.setText(tr("Attach") if b["detached"] else tr("Detach"))
-        self.blk_detach_btn.setEnabled(not b.get("template"))
+        self.blk_detach_btn.setEnabled(not b.get("template") and (not b["detached"] or has_link))
         vals = (f"0x{b['base']:04X}", f"0x{b['size']:04X}", len(b["regs"]), 0, "—" if local else f"{b['name']}_")
         for k, v in zip(self.blk_tiles, vals):
             self.blk_tiles[k].set(v)
@@ -1962,11 +2077,58 @@ class RegMapEditorPage(ToolPage):
             m.addAction(tr("Delete"), self.del_reg).setEnabled(rfree)
         m.exec(self.reg_tree.viewport().mapToGlobal(pos))
 
+    def _has_params(self):
+        return bool(self.template is not None and (T.parameters(self.template) or T.has_register_formulas(self.template)))
+
+    def _preview_env(self):
+        if self.template is None:
+            return {}
+        try:
+            names, _ = W.resolve(self.template, self.ip_steps.preview)
+            return names
+        except G.SpecError:
+            return {}
+
+    def _raw_reg_index(self, r):
+        """Find index of elaborated `RegSpec` `r` in `self.template['registers']`, or None."""
+        if not self.template or r is None:
+            return None
+        regs = self.template.get("registers") or []
+        for idx, raw in enumerate(regs):
+            if str(raw.get("name", "")) == r.name:
+                return idx
+        env = self._preview_env()
+        for idx, raw in enumerate(regs):
+            cnt = raw.get("count", 1)
+            try:
+                n = T.evaluate(cnt, env) if cnt != 1 else 1
+            except G.SpecError:
+                n = 1
+            base_name = str(raw.get("name", ""))
+            for i in range(max(1, n)):
+                if T.substitute(base_name, env, i) == r.name:
+                    return idx
+        return None
+
     def add_reg(self):
         if self._locked():
             return
         off = self._next_local_offset()
         if off is None:
+            return
+        if self._has_params():
+            env = self._preview_env()
+            raw = RegDialog.ask_template(self, G.RegSpec(f"REG{off // 4}", off), tr("New register"), env=env)
+            if not raw:
+                return
+            rname = raw.get("name", f"REG{off // 4}")
+            nf = FieldDialog.ask_template(self, G.FieldSpec(rname, 0, 32), tr("{0}: new bit field").format(rname), env=env)
+            if not nf:
+                return
+            raw["fields"] = [nf]
+            self.template.setdefault("registers", []).append(raw)
+            self.registers_from_template(select=rname)
+            self.template_changed()
             return
         new = RegDialog.ask(self, G.RegSpec(f"REG{off // 4}", off), tr("New register"))
         if not new or self._name_taken({r.name for r in self.spec.registers}, new.name):
@@ -1981,10 +2143,22 @@ class RegMapEditorPage(ToolPage):
         r = self._sel_reg()
         if self._sel_block():
             return self.edit_block_base()
-        if self._template_locked():
+        if self._locked(r):
             return
         if not r:
             return
+        if self._has_params():
+            idx = self._raw_reg_index(r)
+            if idx is not None:
+                raw = self.template["registers"][idx]
+                updated = RegDialog.ask_template(self, r, f"Register: {r.name}", tpl_reg=raw, env=self._preview_env())
+                if not updated:
+                    return
+                updated["fields"] = raw.get("fields", [])
+                self.template["registers"][idx] = updated
+                self.registers_from_template()
+                self.template_changed()
+                return
         new = RegDialog.ask(self, r, f"Register: {r.name}", doc_only=bool(self.fixed_hdl))
         if not new or self._name_taken({x.name for x in self.spec.registers}, new.name, r.name):
             return
@@ -2045,6 +2219,13 @@ class RegMapEditorPage(ToolPage):
                 IE.remove_reg_endpoints(self.template, self._reg_port_names(r))
                 for key in [k for k in self._mirrors if k[0] == r.name]:
                     self._mirrors.pop(key, None)
+                if self._has_params():
+                    idx = self._raw_reg_index(r)
+                    if idx is not None:
+                        self.template["registers"].pop(idx)
+                        self.registers_from_template()
+                        self.template_changed()
+                        return
             self.spec.registers.remove(r)
             self._refresh_regs()
             self._mark()
@@ -2262,6 +2443,17 @@ class RegMapEditorPage(ToolPage):
         if lsb is None:
             lsb = next((b for b in range(32) if not used >> b & 1), 0)
         proto = G.FieldSpec(r.name, 0, 32) if not r.fields else G.FieldSpec(f"BIT{lsb}", lsb)
+        if self._has_params():
+            idx = self._raw_reg_index(r)
+            if idx is not None:
+                nf = FieldDialog.ask_template(self, proto, tr("{0}: new bit field").format(r.name), env=self._preview_env())
+                if not nf:
+                    return
+                self.template["registers"][idx].setdefault("fields", []).append(nf)
+                self.registers_from_template(select=r.name)
+                self._refresh_fields(nf["name"])
+                self.template_changed()
+                return
         new = FieldDialog.ask(self, proto, tr("{0}: new bit field").format(r.name))
         if not new or self._name_taken({f.name for f in r.fields}, new.name):
             return
@@ -2272,10 +2464,24 @@ class RegMapEditorPage(ToolPage):
 
     def edit_field(self):
         r, f = self._sel_field()
-        if self._template_locked():
+        if self._locked(r):
             return
         if not f:
             return
+        if self._has_params():
+            idx = self._raw_reg_index(r)
+            if idx is not None:
+                raw_fields = self.template["registers"][idx].get("fields", [])
+                fi = next((k for k, x in enumerate(raw_fields) if x.get("name") == f.name), None)
+                if fi is not None:
+                    nf = FieldDialog.ask_template(self, f, f"{r.name}.{f.name}", tpl_field=raw_fields[fi], env=self._preview_env())
+                    if not nf:
+                        return
+                    raw_fields[fi] = nf
+                    self.registers_from_template(select=r.name)
+                    self._refresh_fields(nf["name"])
+                    self.template_changed()
+                    return
         new = FieldDialog.ask(self, f, f"{r.name}.{f.name}", doc_only=bool(self.fixed_hdl))
         if not new or self._name_taken({x.name for x in r.fields}, new.name, f.name):
             return
@@ -2307,6 +2513,16 @@ class RegMapEditorPage(ToolPage):
             if self.template is not None and f.kind in G.KINDS:
                 IE.remove_reg_endpoints(self.template, G.port_names(r, f))
                 self._mirrors.pop((r.name, f.name), None)
+            if self._has_params():
+                idx = self._raw_reg_index(r)
+                if idx is not None:
+                    raw_fields = self.template["registers"][idx].get("fields", [])
+                    fi = next((k for k, x in enumerate(raw_fields) if x.get("name") == f.name), None)
+                    if fi is not None:
+                        raw_fields.pop(fi)
+                        self.registers_from_template(select=r.name)
+                        self.template_changed()
+                        return
             r.fields.remove(f)
             self._refresh_regs(r.name)
             self._mark()
@@ -2392,20 +2608,7 @@ class RegMapEditorPage(ToolPage):
             m.addAction(tr("Change type…"), self.retype_unplaced)
             m.addSeparator()
             m.addAction(tr("Delete"), self.delete_unplaced)
-        m.addAction(tr("Import ports…"), self.import_ports)
         m.exec(self.unplaced.viewport().mapToGlobal(pos))
-
-    def import_ports(self):
-        if self._locked():
-            return
-        new = PortImportDialog.ask(self)
-        if not new:
-            return
-        start = len(self.spec.unplaced)
-        self.spec.unplaced.extend(new)
-        self._refresh_unplaced(set(range(start, len(self.spec.unplaced))))
-        self._mark()
-        self.status(tr("{0} bit fields added to unplaced; drag them onto the bit map or the registers").format(len(new)))
 
     def delete_unplaced(self):
         if self._locked():
@@ -2734,6 +2937,7 @@ class RegMapEditorPage(ToolPage):
     def on_theme(self):
         self.issues.retint()
         self._paint_legend()
+        self._refresh_param_bar()
         self._refresh_regs()                   # list colours (the tail space row) follow the theme
         self._refresh_unplaced()
 
@@ -2785,19 +2989,24 @@ class RegMapEditorPage(ToolPage):
         win.raise_()
         win.activateWindow()
 
+    def _plain_template(self, spec):
+        """Convert a plain `ModuleSpec` into a 0-core `IPDefinition` dict for the unified editor."""
+        return spec.to_dict()
+
     def _open_ip(self, name):
         ip = self.ctx.project.get_ip(name)
         if ip is None:
             return False
+        base = self.ctx._project_dir() or ROOT
         if W.is_ip_definition(ip.regspec):
-            base = self.ctx._project_dir() or ROOT
             self.template = copy.deepcopy(ip.regspec)
             self.ip_steps.base_dir = base
             self.spec = self._elaborated(self.template, {})
-            self.ip_steps.set_template(self.template, base)
         else:
             self.spec = G.spec_from_ipblock(ip)
-            self._leave_template()
+            self.template = self._plain_template(self.spec)
+        self._layout, self._mirrors, self._elab_failed = [], {}, False
+        self.ip_steps.set_template(self.template, base)
         self.origin = ("project", name)
         self._set_clean()
         self._load_spec()
@@ -2826,15 +3035,16 @@ class RegMapEditorPage(ToolPage):
         """Open a register map or IP definition handed over by another tool."""
         if not self._confirm_discard():
             return False
+        base = base_dir or ROOT
         if template is not None and W.is_ip_definition(template):
-            base = base_dir or ROOT
             self.template = copy.deepcopy(template)
             self.ip_steps.base_dir = base
             self.spec = self._elaborated(self.template, {})
-            self.ip_steps.set_template(self.template, base)
         else:
             self.spec = spec
-            self._leave_template()
+            self.template = self._plain_template(spec)
+        self._mirrors, self._elab_failed = {}, False
+        self.ip_steps.set_template(self.template, base)
         # from a library: "Kaydet" writes back into that library
         self.origin = ("library", library) if library else (("other", origin) if origin else None)
         self.source_lib = library
@@ -2855,7 +3065,9 @@ class RegMapEditorPage(ToolPage):
     def new_spec(self):
         if self._confirm_discard():
             self.spec, self.origin = G.ModuleSpec(), None
-            self._leave_template()
+            self.template = self._plain_template(self.spec)
+            self._layout, self._mirrors, self._elab_failed = [], {}, False
+            self.ip_steps.set_template(self.template, self.outdir or ROOT)
             self._set_clean()
             self._load_spec()
 
@@ -2876,7 +3088,7 @@ class RegMapEditorPage(ToolPage):
                 self.template = raw
             else:
                 spec = G.ModuleSpec.load(path)
-                self.template = None
+                self.template = self._plain_template(spec)
         except Exception as exc:  # noqa: BLE001 - shown to the user
             return self.error(tr("Could not open"), exc)
         self.spec = spec
@@ -2898,7 +3110,8 @@ class RegMapEditorPage(ToolPage):
             if lib is not None:
                 return self._save_library(lib, self.spec.version)
         if o and o[0] == "file":
-            return self._save_template(o[1]) if self.template is not None else self._save_file(o[1])
+            d = self.template_dict() if self.template is not None else {}
+            return self._save_template(o[1]) if W.is_ip_definition(d) else self._save_file(o[1])
         return self.save_as()
 
     def save_as(self, select=None):
@@ -2917,7 +3130,7 @@ class RegMapEditorPage(ToolPage):
             return self._save_project(res[1], ask=False)
         if res[0] == "library":
             return self._save_library(res[1], res[2])
-        if self.template is not None:
+        if self.template is not None and W.is_ip_definition(self.template_dict()):
             return self._save_template(res[1])
         return self._save_file(res[1])
 
@@ -2927,6 +3140,8 @@ class RegMapEditorPage(ToolPage):
 
     def _set_name(self, name):
         """The name chosen in a save dialog is the IP's name."""
+        if self.template is not None:
+            self.template["module"] = name
         if name != self.spec.module:
             self.spec.module = name
             self._loading = True
@@ -2953,7 +3168,9 @@ class RegMapEditorPage(ToolPage):
                 return False
         self._set_name(name)
         prev = self.ctx.project.get_ip(old or name)
-        if self.template is not None:
+        if self.fixed_hdl and prev is not None and prev.name == name:
+            ip = self._docs_into(prev)          # ready-made HDL: only the documentation changes
+        elif self.template is not None and W.is_ip_definition(self.template_dict()):
             d = self.template_dict()
             d["module"] = name
             proj_dir = self.ctx._project_dir()
@@ -2965,8 +3182,6 @@ class RegMapEditorPage(ToolPage):
             self.ip_steps.template = self.template
             self.ip_steps.base_dir = base_dir
             self.ip_steps.rebuild()
-        elif self.fixed_hdl and prev is not None and prev.name == name:
-            ip = self._docs_into(prev)          # ready-made HDL: only the documentation changes
         else:
             ip = G.to_ipblock(copy.deepcopy(self.spec), 0, with_spec=True)
             ip.source = prev.source if prev else self.source_lib
@@ -3006,7 +3221,7 @@ class RegMapEditorPage(ToolPage):
     def _save_library(self, lib, version):
         if not self._errors_ok(tr("to the library")):
             return False
-        if self.template is not None:
+        if self.template is not None and W.is_ip_definition(self.template_dict()):
             d = self.template_dict()
             d["ip_version"] = version
             lib_dir = os.path.dirname(os.path.abspath(lib.path)) if getattr(lib, "path", None) else ""
@@ -3093,6 +3308,7 @@ class RegMapEditorPage(ToolPage):
         except Exception:  # noqa: BLE001 - shown as the build's errors in the steps
             self._elab_failed = True
             plain = {k: v for k, v in d.items() if k not in T.TEMPLATE_KEYS and k != "registers"}
+            plain["format"] = G.SPEC_FORMAT
             return G.ModuleSpec.from_dict(dict(plain, registers=[]))
 
     def _leave_template(self):
@@ -3101,9 +3317,6 @@ class RegMapEditorPage(ToolPage):
         self.ip_steps.set_template(None)
 
     def _template_locked(self):
-        if self.template is not None and T.has_register_formulas(self.template):
-            self.status(tr("Values given by formulas cannot be edited here yet"))
-            return True
         return self._locked(self._sel_reg()) if self._layout else False
 
     def new_ip(self):
@@ -3111,14 +3324,20 @@ class RegMapEditorPage(ToolPage):
         if not self._confirm_discard():
             return
         self.spec, self.origin = G.ModuleSpec(), None
-        self._leave_template()
+        self.template = None
+        self._layout, self._mirrors, self._elab_failed = [], {}, False
         self.make_ip()
         self.dirty = False
         self._load_spec()
 
     def leave_ip(self):
-        """Go on with the register map alone (the Source step's "No core" choice)."""
-        self._leave_template()
+        """Switch to 0-core register map mode while staying inside the unified 4-step editor."""
+        if self.template is None:
+            self.template = self._plain_template(self.spec)
+        self.template.pop("core", None)
+        self.template["generate"] = "regs"
+        self.ip_steps.rebuild()
+        self.ip_steps.go(IE.STEP_REGS)
         self._show_origin()
 
     def sync_unplaced_from_template(self):
@@ -3138,15 +3357,20 @@ class RegMapEditorPage(ToolPage):
             self._refresh_regs(select)
 
     def make_ip(self):
-        """Turn the register map being edited into an IP definition with a core (the steps appear)."""
+        """Ensure an empty core placeholder exists and open the Source step."""
         if self.template is None:
             d = self.spec.to_dict()
             d.update({"core": {"entity": "", "sources": [], "generics": {}}, "pins": [], "connect": []})
             self.template = d
             base = os.path.dirname(self.origin[1]) if self.origin and self.origin[0] == "file" else (self.outdir or ROOT)
             self.ip_steps.set_template(d, base)
-            self.dirty = True
-            self._show_origin()
+        else:
+            self.template.setdefault("core", {"entity": "", "sources": [], "generics": {}})
+            self.template.setdefault("pins", [])
+            self.template.setdefault("connect", [])
+            self.ip_steps.rebuild()
+        self.dirty = True
+        self._show_origin()
         self.ip_steps.go(0)
 
     def template_changed(self):

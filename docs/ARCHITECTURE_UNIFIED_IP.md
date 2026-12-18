@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Status | **Phase 1 complete (0.1.140)** — Phase 2 (Unified IP Editor UI prototype) next |
+| Status | **Phase 2 complete (0.1.141)** — Phase 3 (System Builder embedded parameter panel, single-folder export UX & `axilgpio` migration) next |
 | Audience | Future AI sessions and engineers continuing AXIL Studio development |
 | Related docs | [`ROADMAP_VHDL.md`](ROADMAP_VHDL.md) (D9, D13, D14), [`VHDL_CODING_RULES.md`](VHDL_CODING_RULES.md), [`RESET_STANDARD.md`](RESET_STANDARD.md), [`HANDOFF.md`](HANDOFF.md) |
 
@@ -38,7 +38,7 @@
 
 ```json
 {
-  "format": "axil-ip-regspec",
+  "format": "axil-regspec",
   "version": 1,
   "module": "my_ip",
   "ip_version": "1.0.0",
@@ -123,6 +123,6 @@
 | Phase | Scope | Status | Notes |
 |---|---|---|---|
 | **Phase 1** | Core model, `rebase_regspec`, `load_block` (library/src/embedded), multi-core `cores[]`, `elaborate_spec`, `to_ipblock`, `block_from_entry`, `filecheck` + `IPLibrary.load` support, `Project.definition_of` + `axilgen` + `cheader` per-instance elaboration, lossless save/open bridge in `regmap.py` & `ip_library.py` | **Done** (`0.1.140`) | Branch `feature/unified-ip-phase1`; verified in `tests/test_unified_ip.py` (including GHDL VHDL-93 elaboration) |
-| **Phase 2** | **Unified IP Editor UI** (requires visual prototype screenshots & owner approval first): remove dual UI (`_leave_template` split), unify `Overview & Cores -> Parameters & Interface -> Registers -> Review`, enable formula editing (`count`, `stride`, `if`, expressions) + live parameter preview bar, add library block picker + multi-core support, remove legacy `PortImportDialog` and duplicate Save/menu actions | Pending | Must design prototype & get owner approval before coding UI |
+| **Phase 2** | **Unified IP Editor UI:** unified `IpSteps` 4-step rail always active (`_plain_template`), `SourceStep` multi-core (`cores[]`) + 0-core file adding, `InterfaceStep`/`suggestions` editing user `cores[]` separately from block sub-cores, native `AddBlockDialog` (IP Library linked/embedded + parameter overrides) & `BlockValuesDialog`, live `ParamBar` preview strip on `Registers`, formula/condition editing in `RegDialog`/`FieldDialog`, legacy `PortImportDialog`/duplicate menu cleanup | **Done** (`0.1.141`) | Branch `feature/unified-ip-phase2`; verified in `tests/test_unified_ip.py` & `tests/test_ip_editor.py` |
 | **Phase 3** | **System Builder & HDL Generator Integration:** shared embedded Instance Parameter Panel for declarative `IPDefinition` IPs (no external Python needed), single-folder VHDL-93 export UX polish, migrate `ips/axilgpio` to declarative `IPDefinition` (`axilgpio_core.vhd` + `axilgpio_regs.regspec.json`) | Pending | Keep `uart`/`hexbus` legacy subprocess generators working as fallback |
 | **Phase 4** | **Cleanup & Engineering Polish:** IP Library detail card updates, menu/Hub polish, clean unused `tr.json` keys, CI GHDL + `i18n_check.py`, `README.md` update | Pending | |

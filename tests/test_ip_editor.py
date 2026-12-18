@@ -71,8 +71,8 @@ def test_plain_map_shows_only_registers(page, tmp_path, monkeypatch):
     path = tmp_path / "plain.regspec.json"
     spec.save(str(path))
     open_file(page, path, monkeypatch)
-    assert page.template is None
-    assert page.ip_steps.steps.isHidden()
+    assert page.template is not None and "core" not in page.template
+    assert not page.ip_steps.steps.isHidden()
     assert page.ip_steps.stack.currentIndex() == STEP_REGS
     assert [r.name for r in page.spec.registers] == ["CTRL"]
 
@@ -218,9 +218,12 @@ def test_new_ip_from_a_vhdl_file(page, tmp_path, monkeypatch):
 
 
 def test_no_core_leaves_the_plain_editor(page):
+    from axil_studio.tools.ip_editor import STEP_REGS
     page.new_ip()
     page.ip_steps.source_step.no_core()
-    assert page.template is None and page.ip_steps.steps.isHidden()
+    assert page.template is not None and "core" not in page.template
+    assert not page.ip_steps.steps.isHidden()
+    assert page.ip_steps.stack.currentIndex() == STEP_REGS
 
 
 def test_add_core_to_a_plain_map(page, tmp_path, monkeypatch):

@@ -65,15 +65,22 @@ Son güncelleme: 2026-12-18. Bu dosya, işi devralan asistanın kaldığı yerde
   System Builder'da instance başına elaborasyon (`Project.definition_of`, `axilgen.spec_from_ipblock`,
   `cheader.gen_system_header` ayrı ofset blokları), `filecheck` + `regmap.py`/`ip_library.py` köprüleri ve
   `docs/ARCHITECTURE_UNIFIED_IP.md` ile `tests/test_unified_ip.py` eklendi.
+- **0.1.141** (dal `feature/unified-ip-phase2`): Birleşik IP Editörü arayüzü (**Faz 2**) mevcut AXIL Studio
+  arayüzü üzerinde tamamlandı. `IpSteps` 4 adımlı akışı tüm IP'ler (0/1/N çekirdekli ve bloklu) için ortaklaştırıldı;
+  menülerdeki çift yol (`New register map`, `Add a core…`, `Import ports…` / `PortImportDialog`) temizlendi;
+  `AddBlockDialog` ile açık IP Kütüphanesinden bağlı veya gömülü kompozit blok ekleme ve parametre geçersiz kılma
+  eklendi (`library.py` re-entrant yükleme koruması ile); `SourceStep` ve `InterfaceStep` çoklu çekirdeği (`cores[]`)
+  destekleyecek şekilde güncellendi; `Registers` sekmesine canlı `ParamBar` önizleme şeridi ve
+  `RegDialog`/`FieldDialog` içine formül/dizi (`offset`, `count`, `stride`, `if`, `width` ifadesi) düzenleme eklendi.
 
 ## Açık işler (öncelik sırasıyla)
 
--1. **Birleşik IP Mimarisi — Faz 2..4 (`docs/ARCHITECTURE_UNIFIED_IP.md`):**
-   Faz 1 tamamlandı (0.1.140). Sıradaki iş **Faz 2 (Birleşik IP Editörü arayüzü)**:
-   **Kural:** Arayüz kodunu değiştirmeden önce (`regmap.py` ve `ip_editor.py` birleşimi, dual UI'ın kaldırılması,
-   formül düzenleme, canlı parametre önizleme çubuğu, kütüphaneden blok seçici, çoklu çekirdek `cores[]`)
-   önce görsel prototip / ekran taslağı üretip sahibin onayını al; ardından Faz 3 (System Builder & HDL Generator
-   tek çıkış klasörü altında birleştirme) ve Faz 4 (`generators/*` göçü / eski UI temizliği) ile devam et.
+-1. **Birleşik IP Mimarisi — Faz 3..4 (`docs/ARCHITECTURE_UNIFIED_IP.md`):**
+   Faz 1 (`0.1.140`) ve Faz 2 (`0.1.141`) tamamlandı. Sıradaki iş **Faz 3 (System Builder & HDL Generator entegrasyonu)**:
+   System Builder ve HDL Generator içinde bildirimsel `IPDefinition` IP'leri için ortak gömülü Instance Parametre Paneli
+   eklenmesi (harici Python gerekmeden), tek kök klasör altında VHDL-93 dışa aktarım UX iyileştirmeleri ve
+   `ips/axilgpio` bloğunun bildirimsel `IPDefinition` (`axilgpio_core.vhd` + `axilgpio_regs.regspec.json`) yapısına
+   geçirilmesi (`uart`/`hexbus` eski üreteçleri yedek olarak korunacak); ardından **Faz 4** ile temizlik ve cila.
 
 0. **cmd_seq ve hexbus dışa aktarımını VHDL'ye çevir: tamamlandı (0.1.139, dal `feature/vhdl-export-complete`).**
    `CMD_SEQ_SOURCES`, `cmdseq.py` (`_cmd_seq_pk.vhd`, `_inst.vhd`), `export.py` ve `generators/hexbus_axil_top`

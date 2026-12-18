@@ -411,7 +411,7 @@ def test_ui_lossless_save_and_open_library_and_project(qapp, no_dialogs, tmp_pat
 
         # 3. Re-open from IP Library -> must restore template mode (not strip to plain spec!)
         regmap.new_spec()
-        assert regmap.template is None
+        assert regmap.template is not None and "core" not in regmap.template
         lib_page._sel = ("lib", lib, stored)
         regmap.load_spec(
             None,
@@ -430,10 +430,202 @@ def test_ui_lossless_save_and_open_library_and_project(qapp, no_dialogs, tmp_pat
 
         # 5. Re-open from Project -> must keep template mode active
         regmap.new_spec()
-        assert regmap.template is None
+        assert regmap.template is not None and "core" not in regmap.template
         assert regmap.edit_project_ip("AUX_IP")
         assert regmap.template is not None and regmap.template["core"]["entity"] == "aux_core"
         assert regmap.ip_steps.inst.ok, regmap.ip_steps.inst.errors
     finally:
         lib_page.close()
+        regmap.close()
+
+
+def test_phase2_add_block_from_library_and_detach(qapp, no_dialogs, tmp_path):
+    from axil_studio.core import axilgen as G
+    from axil_studio.project import ProjectContext
+    from axil_studio.tools.regmap import RegMapEditorPage
+
+    proj_dir = tmp_path / "proj"
+    proj_dir.mkdir()
+    lib_dir = tmp_path / "libs"
+    lib_dir.mkdir()
+    ctx = ProjectContext(qapp)
+    ctx.new("CompLibUI")
+    ctx.save(str(proj_dir / "comp_ui.axproj.json"))
+    lib = ctx.new_library(str(lib_dir / "std.axlib.json"), "StdLib")
+
+    blk_spec = G.ModuleSpec("CRC", "", [
+        G.RegSpec("CTRL", 0, fields=[G.FieldSpec("INIT", 0, 1, "PULSE")]),
+        G.RegSpec("DATA", 4, fields=[G.FieldSpec("WORD", 0, 32, "RW")]),
+    ])
+    blk_ip = G.to_ipblock(blk_spec, 0, with_spec=True)
+    ctx.store_in_library(lib, blk_ip, blk_spec.to_dict(), source_dir=str(lib_dir))
+    entry = lib.get("CRC", blk_ip.version)
+    assert entry is not None
+
+    regmap = RegMapEditorPage(ctx)
+    try:
+        regmap.new_spec()
+        regmap._set_name("HUB")
+        regmap.add_block_from_library(lib, entry, name="crc_link", embed=False)
+        regmap.add_block_from_library(lib, entry, name="crc_emb", embed=True)
+
+        names = [b["name"] for b in regmap._layout]
+        assert names == ["crc_link", "crc_emb"]
+        assert "CRC_LINK_CTRL" in [r.name for r in regmap.spec.registers]
+        assert "CRC_EMB_DATA" in [r.name for r in regmap.spec.registers]
+
+        regmap._refresh_regs("b:crc_link")
+        assert "std.axlib.json" in regmap.blk_state.text()
+
+        # Detach then re-attach linked block
+        regmap.toggle_detach(ask=False)
+        bdict = regmap._block_entry("crc_link")
+        assert bdict.get("detached") is True
+        regmap._refresh_regs("b:crc_link")
+        regmap.toggle_detach(ask=False)
+        assert not bdict.get("detached")
+
+        # Save composite IP as standalone entry in library & verify GHDL elaboration
+        assert regmap._save_library(lib, "1.0.0")
+        saved_hub = lib.get("HUB", "1.0.0")
+        assert saved_hub is not None and W.is_ip_definition(saved_hub.regspec)
+        inst = W.build(saved_hub.regspec, {}, "hub0", str(lib_dir))
+        assert inst.ok, inst.errors
+        if HAVE_GHDL:
+            work = tmp_path / "work_hub"
+            work.mkdir()
+            f1 = tmp_path / "hub0_regs.vhd"
+            f2 = tmp_path / "hub0.vhd"
+            f1.write_text(inst.regs_vhdl, encoding="utf-8")
+            f2.write_text(inst.top_vhdl, encoding="utf-8")
+            skid = os.path.join(ROOT, "hdl", "vhdl", "common", "skidbuffer.vhd")
+            ar = subprocess.run(["ghdl", "-a", "--std=93", "-Wall", f"--workdir={work}", skid, str(f1), str(f2)],
+                                capture_output=True, text=True)
+            assert ar.returncode == 0 and not ar.stderr.strip(), ar.stdout + ar.stderr
+            er = subprocess.run(["ghdl", "-e", "--std=93", f"--workdir={work}", inst.top_name],
+                                cwd=work, capture_output=True, text=True)
+            assert er.returncode == 0 and not er.stderr.strip(), er.stdout + er.stderr
+    finally:
+        regmap.close()
+
+
+def test_phase2_multicore_source_and_interface_ui(qapp, no_dialogs, tmp_path):
+    from axil_studio.project import ProjectContext
+    from axil_studio.tools import ip_editor as IE
+    from axil_studio.tools.regmap import RegMapEditorPage
+
+    rtl = tmp_path / "rtl"
+    rtl.mkdir()
+    c1 = rtl / "mini_core.vhd"
+    c2 = rtl / "aux_core.vhd"
+    c1.write_text(MINI_CORE, encoding="utf-8")
+    c2.write_text(AUX_CORE, encoding="utf-8")
+
+    ctx = ProjectContext(qapp)
+    ctx.new("MultiUI")
+    regmap = RegMapEditorPage(ctx)
+    try:
+        regmap.new_ip()
+        regmap._set_name("MULTI_IP")
+        src = regmap.ip_steps.source_step
+        iface = regmap.ip_steps.iface_step
+
+        src.add_path(str(c1))
+        lbl = src.add_extra_core(str(c2), name="aux")
+        assert lbl == "aux"
+        assert len(regmap.template.get("cores", [])) == 1
+
+        # Second user core ports must be editable (not treated as imported block)
+        info = iface._infos.get("core.aux.i_ctrl")
+        assert info is not None and info["block"] == ""
+        iface.set_role("core.aux.i_ctrl", IE.ROLE_REG)
+        regmap._place([0], None)
+
+        inst = regmap.ip_steps.inst
+        assert inst is not None and inst.ok, inst.errors
+        if HAVE_GHDL:
+            work = tmp_path / "work_multi"
+            work.mkdir()
+            f_regs = tmp_path / "ip0_regs.vhd"
+            f_top = tmp_path / "ip0.vhd"
+            f_regs.write_text(inst.regs_vhdl, encoding="utf-8")
+            f_top.write_text(inst.top_vhdl, encoding="utf-8")
+            skid = os.path.join(ROOT, "hdl", "vhdl", "common", "skidbuffer.vhd")
+            ar = subprocess.run(
+                ["ghdl", "-a", "--std=93", "-Wall", f"--workdir={work}",
+                 skid, str(c1), str(c2), str(f_regs), str(f_top)],
+                capture_output=True, text=True,
+            )
+            assert ar.returncode == 0 and not ar.stderr.strip(), ar.stdout + ar.stderr
+            er = subprocess.run(["ghdl", "-e", "--std=93", f"--workdir={work}", "ip0"],
+                                cwd=work, capture_output=True, text=True)
+            assert er.returncode == 0 and not er.stderr.strip(), er.stdout + er.stderr
+
+        # Removing the extra core cleans its links cleanly
+        src.remove_extra_core(0)
+        assert "cores" not in regmap.template
+    finally:
+        regmap.close()
+
+
+def test_phase2_live_param_preview_and_formula_editing(qapp, no_dialogs, tmp_path, monkeypatch):
+    from axil_studio.dialogs import FieldDialog, RegDialog
+    from axil_studio.project import ProjectContext
+    from axil_studio.tools.regmap import RegMapEditorPage
+
+    ctx = ProjectContext(qapp)
+    ctx.new("FormulaUI")
+    regmap = RegMapEditorPage(ctx)
+    try:
+        d = {
+            "format": "axil-regspec",
+            "version": 1,
+            "module": "FLEX_IP",
+            "generate": "regs",
+            "parameters": [
+                {"name": "N_CH", "type": "int", "min": 1, "max": 8, "default": 2, "desc": "Channels"},
+                {"name": "DATA_W", "type": "int", "min": 4, "max": 16, "default": 8, "desc": "Width"},
+                {"name": "HAS_OPT", "type": "bool", "default": True, "desc": "Optional reg"},
+            ],
+            "registers": [
+                {
+                    "name": "CH_{i}",
+                    "offset": "0x00",
+                    "count": "N_CH",
+                    "stride": "0x04",
+                    "fields": [
+                        {"name": "VAL", "lsb": 0, "width": "DATA_W", "kind": "RW", "reset": 0, "desc": "Sample"},
+                    ],
+                },
+            ],
+        }
+        regmap.load_spec(None, "Formula test", template=d, base_dir=str(tmp_path))
+        assert regmap.fixed_hdl == ""
+        assert not regmap.param_bar.isHidden()
+        assert regmap.add_reg_btn.isEnabled()
+        assert [r.name for r in regmap.spec.registers] == ["CH_0", "CH_1"]
+        assert regmap.spec.registers[0].fields[0].width == 8
+
+        # Live preview update expands array & field width
+        regmap._param_bar_edited("N_CH", "4")
+        regmap._param_bar_edited("DATA_W", "12")
+        assert [r.name for r in regmap.spec.registers] == ["CH_0", "CH_1", "CH_2", "CH_3"]
+        assert regmap.spec.registers[0].fields[0].width == 12
+
+        # Add parameterized conditional register + formula field via mocked dialogs
+        monkeypatch.setattr(RegDialog, "ask_template", classmethod(lambda cls, *a, **kw: {
+            "name": "OPT_REG", "offset": "0x20", "if": "HAS_OPT", "desc": "Opt",
+        }))
+        monkeypatch.setattr(FieldDialog, "ask_template", classmethod(lambda cls, *a, **kw: {
+            "name": "BUS_W", "lsb": 0, "width": "DATA_W", "kind": "RW", "reset": 0, "desc": "Opt field",
+        }))
+        regmap.add_reg()
+        assert any(r.name == "OPT_REG" for r in regmap.spec.registers)
+        opt = next(r for r in regmap.spec.registers if r.name == "OPT_REG")
+        assert opt.fields[0].width == 12
+
+        # Turning HAS_OPT off in live preview hides OPT_REG dynamically
+        regmap._param_bar_edited("HAS_OPT", False)
+        assert not any(r.name == "OPT_REG" for r in regmap.spec.registers)
+    finally:
         regmap.close()

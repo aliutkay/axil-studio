@@ -76,10 +76,41 @@ def _unplaced_core_port(item):
     return str(item.get("core_port", "") if isinstance(item, dict) else getattr(item, "core_port", "") or "")
 
 
+def block_source_label(b):
+    """Readable source label for a composite block layout/entry dict."""
+    if not isinstance(b, dict):
+        return ""
+    if b.get("library") and b.get("ip"):
+        return f"{os.path.basename(b['library'])} · {b['ip']}"
+    if b.get("src"):
+        return os.path.basename(b["src"])
+    return tr("embedded")
+
+
+def _core_parts(d, inst, key):
+    """(label, entity, port_name, cond) for core endpoint `key` ('core.<p>' or 'core.<lbl>.<p>')."""
+    rest = key[5:]
+    if "." in rest:
+        label, pname = rest.split(".", 1)
+    else:
+        label, pname = "", rest
+    ent = next((e for lb, e, _g in (inst.cores if inst else ()) if lb == label), inst.core if inst else None)
+    if label:
+        cdict = next((c for c in (d.get("cores") or []) if c.get("name") == label), {})
+        cond = cdict.get("if")
+    else:
+        cond = (d.get("core") or {}).get("if")
+    return label, ent, pname, cond
+
+
 def suggestions(d, inst):
     """[(kind, connection or pin dict, text)]: what to do with core ports that nothing connects.
     kind: "connect" (an existing register block port or the bus matches by name) or "pin"."""
-    if inst is None or inst.core is None:
+    if inst is None:
+        return []
+    block_names = {b["name"] for b in (inst.blocks or [])}
+    user_cores = [(lb, ent) for lb, ent, _ in inst.cores if not lb or lb not in block_names]
+    if not user_cores:
         return []
     connected = set()
     for c in d.get("connect", []) or []:
@@ -94,38 +125,45 @@ def suggestions(d, inst):
         connected.add(_strip_slice(o).lower())
     regs = {k: v for k, v in inst.ends.items() if k.startswith("regs.")}
     pins = {p.get("name", "").lower() for p in d.get("pins", []) or []}
-    cond = (d.get("core") or {}).get("if")
     out = []
-    for p in inst.core.ports:
-        key = f"core.{p.name}"
-        if key.lower() in connected or key not in inst.ends:
+    for label, ent in user_cores:
+        if ent is None:
             continue
-        dr, w, _ = inst.ends[key]
-        low = p.name.lower()
+        cond = (next((c.get("if") for c in (d.get("cores") or []) if c.get("name") == label), None)
+                if label else (d.get("core") or {}).get("if"))
         extra = {"if": cond} if cond else {}
-        if dr == "dst" and low in CLOCK_NAMES:
-            out.append(("connect", dict({"from": "bus.aclk", "to": key}, **extra), f"bus.aclk -> {key}"))
-            continue
-        if dr == "dst" and low in RESET_NAMES:
-            out.append(("connect", dict({"from": "bus.aresetn", "to": key}, **extra), f"bus.aresetn -> {key}"))
-            continue
-        base = low[2:] if low[:2] in ("i_", "o_") else low
-        want = "src" if dr == "dst" else "dst"
-        match = [k for k, (rd, rw, _) in regs.items() if rd == want and rw == w
-                 and (k[5:].lower()[2:] == base or k[5:].lower()[2:].startswith(base + "_"))]
-        if dr == "dst" and len(match) == 1:
-            out.append(("connect", dict({"from": match[0], "to": key}, **extra), f"{match[0]} -> {key}"))
-        elif dr == "src" and match:
-            out.append(("connect", dict({"from": key, "to": match if len(match) > 1 else match[0]}, **extra),
-                        f"{key} -> {', '.join(match)}"))
-        elif low not in pins:
-            pin = dict({"name": p.name, "dir": "in" if dr == "dst" else "out",
-                        "width": width_expr(d, inst.core, p),
-                        "scalar": p.type_text.strip().lower() in ("std_logic", "std_ulogic"),
-                        "desc": ""}, **extra)
-            conn = dict({"from": f"pin.{p.name}", "to": key} if dr == "dst" else {"from": key, "to": f"pin.{p.name}"},
-                        **extra)
-            out.append(("pin", (pin, conn), tr("make pin {0}").format(p.name)))
+        for p in ent.ports:
+            key = f"core.{label}.{p.name}" if label else f"core.{p.name}"
+            if key.lower() in connected or key not in inst.ends:
+                continue
+            dr, w, _ = inst.ends[key]
+            low = p.name.lower()
+            if dr == "dst" and low in CLOCK_NAMES:
+                out.append(("connect", dict({"from": "bus.aclk", "to": key}, **extra), f"bus.aclk -> {key}"))
+                continue
+            if dr == "dst" and low in RESET_NAMES:
+                out.append(("connect", dict({"from": "bus.aresetn", "to": key}, **extra), f"bus.aresetn -> {key}"))
+                continue
+            base = low[2:] if low[:2] in ("i_", "o_") else low
+            want = "src" if dr == "dst" else "dst"
+            match = [k for k, (rd, rw, _) in regs.items() if rd == want and rw == w
+                     and (k[5:].lower()[2:] == base or k[5:].lower()[2:].startswith(base + "_"))]
+            if dr == "dst" and len(match) == 1:
+                out.append(("connect", dict({"from": match[0], "to": key}, **extra), f"{match[0]} -> {key}"))
+            elif dr == "src" and match:
+                out.append(("connect", dict({"from": key, "to": match if len(match) > 1 else match[0]}, **extra),
+                            f"{key} -> {', '.join(match)}"))
+            else:
+                pin_name = f"{label}_{p.name}" if label else p.name
+                if pin_name.lower() not in pins:
+                    pin = dict({"name": pin_name, "dir": "in" if dr == "dst" else "out",
+                                "width": width_expr(d, ent, p, label),
+                                "scalar": p.type_text.strip().lower() in ("std_logic", "std_ulogic"),
+                                "desc": ""}, **extra)
+                    conn = dict({"from": f"pin.{pin_name}", "to": key} if dr == "dst" else {"from": key, "to": f"pin.{pin_name}"},
+                                **extra)
+                    pins.add(pin_name.lower())
+                    out.append(("pin", (pin, conn), tr("make pin {0}").format(pin_name)))
     return out
 
 
@@ -208,13 +246,17 @@ def port_role(d, key, direction, unplaced=None):
     return ROLE_CUSTOM, others
 
 
-def width_expr(d, core, port):
+def width_expr(d, core, port, label=""):
     """The width of core `port` as an expression over the IP parameters (generic map applied)."""
     m = re.fullmatch(r"\s*std_logic_vector\s*\((.+?)\s+(downto|to)\s+(.+)\)\s*", port.type_text, re.I)
     if not m:
         return 1
     hi, lo = (m.group(1), m.group(3)) if m.group(2).lower() == "downto" else (m.group(3), m.group(1))
-    gens = {str(k).lower(): v for k, v in ((d.get("core") or {}).get("generics") or {}).items()}
+    if label:
+        cdict = next((c for c in (d.get("cores") or []) if c.get("name") == label), {})
+    else:
+        cdict = d.get("core") or {}
+    gens = {str(k).lower(): v for k, v in (cdict.get("generics") or {}).items()}
 
     def sub(expr):
         def one(mo):
@@ -376,14 +418,16 @@ def connect_core_to_reg(d, core_ep, reg_port, core_dir=None):
         conns.append(dict({"from": core_ep, "to": reg_ep}, **extra))
 
 
-def prune_core_links(d, valid_core_keys):
+def prune_core_links(d, valid_core_keys, label=""):
     """Drop connections, unused pins, open markers and unplaced fields that reference core ports not
-    in `valid_core_keys` (case-insensitive, own core only: 'core.<port>')."""
+    in `valid_core_keys` (case-insensitive) for `label` ('' = primary core, else 'cores[].name')."""
     valid = {k.lower() for k in valid_core_keys}
+    pre = f"core.{label.lower()}." if label else "core."
 
     def stale_core(ep):
         base = _strip_slice(ep).lower()
-        # own-core ports have one dot ("core.<port>"); block cores have two ("core.<blk>.<port>")
+        if label:
+            return base.startswith(pre) and base not in valid
         return base.startswith("core.") and base.count(".") == 1 and base not in valid
 
     stale = set()
@@ -409,11 +453,13 @@ def add_unplaced(d, inst, key):
     """Create unplaced bit field dict(s) for core port `key` (32-bit chunks when wider than 32 bits)
     and append them to `d["unplaced"]`."""
     direction, w, _ = inst.ends[key]
-    port = inst.core.port(key[5:])
+    label, ent, pname, _cond = _core_parts(d, inst, key)
+    port = ent.port(pname)
     base = port.name[2:] if re.match(r"^[io]_.", port.name, re.I) else port.name
-    name = PP.field_name(base)
+    stem_base = f"{label}_{base}" if label else base
+    name = PP.field_name(stem_base)
     kind = "RO" if direction == "src" else "RW"
-    src = f"{inst.core.name}.{port.name}"
+    src = f"{label or ent.name}.{port.name}"
     pieces = PP.split_width(w, 0)
     unp = d.setdefault("unplaced", [])
     taken = {str(u.get("name", "")).upper() for u in unp}
@@ -444,8 +490,8 @@ def set_port_role(d, inst, key, role, target=None):
     """Give core port `key` a role (with a target: register block port(s) / UNPLACED_TARGET, pin name
     or constant). Returns True when the unplaced list changed (the Registers page must sync)."""
     direction = inst.ends[key][0]
-    port = inst.core.port(key[5:])
-    cond = (d.get("core") or {}).get("if")
+    label, ent, pname, cond = _core_parts(d, inst, key)
+    port = ent.port(pname)
     extra = {"if": cond} if cond else {}
     unp_changed, pin_descs = _unlink(d, key)
     conns = d.setdefault("connect", [])
@@ -454,11 +500,12 @@ def set_port_role(d, inst, key, role, target=None):
     elif role == ROLE_CONST:
         conns.append(dict({"from": f"const.{target if target not in (None, '') else 0}", "to": key}, **extra))
     elif role == ROLE_PIN:
-        name = str(target or port.name).strip()
+        default_pin = f"{label}_{port.name}" if label else port.name
+        name = str(target or default_pin).strip()
         if not any(str(p.get("name", "")).lower() == name.lower() for p in d.get("pins", []) or []):
             desc = next(iter(pin_descs.values()), "")
             pin = {"name": name, "dir": "in" if direction == "dst" else "out",
-                   "width": width_expr(d, inst.core, port), "desc": desc}
+                   "width": width_expr(d, ent, port, label), "desc": desc}
             if port.type_text.strip().lower() in ("std_logic", "std_ulogic"):
                 pin["scalar"] = True
             d.setdefault("pins", []).append(dict(pin, **extra))
@@ -873,6 +920,17 @@ class SourceStep(_Step):
         nrow.addWidget(self.next_btn)
         self.files_box.lay.addLayout(nrow)
         left.addWidget(self.files_box)
+        self.extra_box = PW.Box(16, 10)
+        self.extra_box.lay.addWidget(PW.caption(tr("Additional cores")))
+        self.extra_rows = QVBoxLayout()
+        self.extra_rows.setSpacing(6)
+        self.extra_box.lay.addLayout(self.extra_rows)
+        earow = QHBoxLayout()
+        earow.addWidget(ui.button(tr("Add core…"), None, None, self.browse_extra_core,
+                                  tr("Attach another VHDL core entity under the same AXI4-Lite slave")))
+        earow.addStretch(1)
+        self.extra_box.lay.addLayout(earow)
+        left.addWidget(self.extra_box)
         left.addStretch(1)
         lw = QWidget()
         lw.setLayout(left)
@@ -919,6 +977,7 @@ class SourceStep(_Step):
     def refresh(self):
         core = self.d.get("core") or {}
         has = bool(core.get("sources"))
+        extra_cores = self.d.get("cores") or []
         t = theme.manager().tokens
         mode = self.d.get("generate", "wrapper") or "wrapper"
         for k, rb in self.mode_btns.items():
@@ -927,14 +986,23 @@ class SourceStep(_Step):
                                  f"background: {t['row_alt']}; }}")
         self._band.setStyleSheet(f"#DeclBand {{ background: {t['surface2']}; border-bottom: 1px solid {t['border']}; "
                                  f"border-top-left-radius: 8px; border-top-right-radius: 8px; }}")
-        blocks_only = "core" not in self.d
-        self.empty_box.setVisible(not has and not blocks_only)
-        self.loaded.setVisible(has or blocks_only)
-        self.files_box.setVisible(has)
+        # Brand-new empty IP (core dict created by New IP, no files/regs/blocks yet): show drop zone
+        fresh_ip = "core" in self.d and not has and not extra_cores and not self.d.get("registers") and not self.d.get("blocks")
+        self.empty_box.setVisible(fresh_ip)
+        self.loaded.setVisible(not fresh_ip)
+        self.files_box.setVisible(True)
+        self.entity_cb.setVisible(has)
         self.decl_box.setVisible(has)
         self.right_fill.setVisible(not has)
+        self.extra_box.setVisible(has or bool(extra_cores))
+        self._refresh_extra_cores(extra_cores)
         if not has:
+            for tile in self.tiles.values():
+                tile.set("—")
+            self.err_lbl.setVisible(False)
+            self.next_btn.setVisible(False)
             return
+        self.next_btn.setVisible(True)
         while self.file_rows.count():
             w_ = self.file_rows.takeAt(0).widget()
             if w_ is not None:
@@ -969,6 +1037,67 @@ class SourceStep(_Step):
         text, line = entity_text(os.path.join(self.ed.base_dir, f), e.name)
         self.decl.setPlainText(text)
         self.decl_where.setText(f"{os.path.basename(f)}:{line}" if line else os.path.basename(f))
+
+    def _refresh_extra_cores(self, extra_cores):
+        while self.extra_rows.count():
+            w_ = self.extra_rows.takeAt(0).widget()
+            if w_ is not None:
+                w_.setParent(None)
+                w_.deleteLater()
+        for k, c in enumerate(extra_cores):
+            srcs = c.get("sources") or []
+            path = srcs[-1] if srcs else ""
+            ok = bool(path and os.path.isfile(os.path.join(self.ed.base_dir, path) if self.ed.base_dir else path))
+            note = f"{c.get('name', '')} · {c.get('entity', '')}"
+            if c.get("if"):
+                note += f" (if {c['if']})"
+            self.extra_rows.addWidget(_FileRow(k + 1, path, note, ok, lambda _c=False, idx=k: self.remove_extra_core(idx)))
+
+    def browse_extra_core(self):
+        path, _ = QFileDialog.getOpenFileName(self, tr("Additional VHDL core source"), self.ed.base_dir,
+                                              tr("VHDL (*.vhd *.vhdl);;All files (*)"))
+        if path:
+            self.add_extra_core(path)
+
+    def add_extra_core(self, path, name=None, entity=None, cond=""):
+        """Attach an additional VHDL core under `d["cores"]`."""
+        if not self.ed.base_dir or self.ed.page.origin is None:
+            self.ed.base_dir = self.ed.base_dir or os.path.dirname(path)
+        try:
+            with open(path, encoding="utf-8") as fh:
+                ents = VP.parse_entities(fh.read())
+        except (OSError, VP.VhdlParseError):
+            ents = []
+        ent_name = entity or (ents[0].name if ents else os.path.splitext(os.path.basename(path))[0])
+        try:
+            rel = os.path.relpath(path, self.ed.base_dir).replace(os.sep, "/")
+        except ValueError:
+            rel = path.replace(os.sep, "/")
+        taken = {c.get("name") for c in (self.d.get("cores") or [])} | {b.get("name") for b in (self.d.get("blocks") or [])}
+        stem = re.sub(r"\W+", "_", (name or ent_name).lower()).strip("_") or "core"
+        lbl, n = stem, 2
+        while lbl in taken:
+            lbl, n = f"{stem}{n}", n + 1
+        entry = {"name": lbl, "entity": ent_name, "sources": [rel], "generics": {}}
+        if cond:
+            entry["if"] = cond
+        self.d.setdefault("cores", []).append(entry)
+        self.d["generate"] = "wrapper"
+        self.ed.page.template_changed()
+        if self.ed.inst is not None and apply_suggestions(self.d, self.ed.inst):
+            self.ed.page.template_changed()
+        self.ed.go(STEP_IFACE if self.ed.inst is not None else STEP_SOURCE)
+        return lbl
+
+    def remove_extra_core(self, idx):
+        cores = self.d.get("cores") or []
+        if 0 <= idx < len(cores):
+            removed = cores.pop(idx)
+            if removed.get("name"):
+                prune_core_links(self.d, set(), label=removed["name"])
+            if not cores:
+                self.d.pop("cores", None)
+            self.changed.emit()
 
     def _mode_clicked(self, mode):
         if mode == "wrapper":
@@ -1579,30 +1708,32 @@ class InterfaceStep(_Step):
 
     # ------------------------------------------------------------ model of the ports
     def _port_infos(self, inst):
-        """{key: info} of every core port, in core order (own core first)."""
+        """{key: info} of every core port, in core order (own core & cores[] editable, blocks read-only)."""
         out = {}
         if inst is None:
             return out
         d = self.d
+        block_names = {b["name"] for b in (inst.blocks or [])}
         peer = {}
         for src, dst in inst.nets:
             for a, b in ((src, dst), (dst, src)):
                 if a[0] and a[0].startswith("core."):
                     peer.setdefault(a[0], []).append(b[0] if b[0] else f"const.{b[3]}")
         for label, ent, _gens in inst.cores:
+            is_block = bool(label and label in block_names)
             for p in ent.ports:
                 key = f"core.{label}.{p.name}" if label else f"core.{p.name}"
                 if key not in inst.ends:
                     continue
                 direction, w, _ = inst.ends[key]
-                if label:
+                if is_block:
                     role, targets = peer_role(peer.get(key, []), key in inst.todo)
                 else:
                     role, targets = port_role(d, key, direction, self.ed.page.spec.unplaced)
-                width = width_expr(d, ent, p) if not label else w
+                width = w if is_block else width_expr(d, ent, p, label)
                 out[key] = {"key": key, "name": p.name, "dir": "in" if direction == "dst" else "out",
                             "decl": p.type_text, "role": role, "targets": targets, "width": width,
-                            "block": label, "w1": w == 1, "label": label}
+                            "block": label if is_block else "", "w1": w == 1, "label": label}
         return out
 
     def _target_text(self, info):
@@ -1665,7 +1796,9 @@ class InterfaceStep(_Step):
         self._fill_generics(core)
         sch = self.view.value == "sch"
         self.schematic.setVisible(sch and bool(infos))
-        self.ports.setVisible(not sch and core is not None)
+        block_names = {b["name"] for b in (inst.blocks if inst else ())}
+        has_user_cores = core is not None or any(lb and lb not in block_names for lb, _e, _g in (inst.cores if inst else ()))
+        self.ports.setVisible(not sch and has_user_cores)
         if sch:
             self._fill_schematic(inst)
             self._fill_blocks(None)
@@ -1710,10 +1843,15 @@ class InterfaceStep(_Step):
                 rows[i["dir"]].append({"key": i["key"], "name": i["name"], "tag": self._tag(i), "to": self._target_text(i),
                                        "kind": ROLE_KIND[i["role"]], "wide": not i["w1"],
                                        "wtag": "" if i["w1"] else f"[{i['width']}]"})
-            if label:
+            if label in layout:
                 b = layout.get(label, {})
-                note = tr("block {0} · {1}").format(label, os.path.basename(b.get("src", "")))
+                note = tr("block {0} · {1}").format(label, block_source_label(b))
                 gen = ""
+            elif label:
+                cdict = next((c for c in (self.d.get("cores") or []) if c.get("name") == label), {})
+                cgens = cdict.get("generics") or {}
+                note = ", ".join(os.path.basename(s) for s in (cdict.get("sources") or ()))
+                gen = " ".join(f"{g.name}={cgens.get(g.name, g.default)}" for g in ent.generics)
             else:
                 note = tr("local registers") if inst.blocks else ""
                 gen = " ".join(f"{g.name}={gens.get(g.name, g.default)}" for g in ent.generics)
@@ -1759,54 +1897,59 @@ class InterfaceStep(_Step):
     def _fill_ports(self, inst, core):
         self.ports.setRowCount(0)
         t = theme.manager().tokens
-        for p in (core.ports if core is not None else []):
-            key = f"core.{p.name}"
-            if key not in inst.ends:
-                continue
-            direction, w, _ = inst.ends[key]
-            role, targets = port_role(self.d, key, direction, self.ed.page.spec.unplaced)
-            r = self.ports.rowCount()
-            self.ports.insertRow(r)
-            self.ports.setItem(r, 0, _cell(p.name, False))
-            self.ports.setItem(r, 1, _cell(p.direction, False))
-            self.ports.setItem(r, 2, _cell(width_expr(self.d, core, p), False))
-            cb = QComboBox()
-            opts = ([ROLE_CLOCK, ROLE_RESET_N, ROLE_RESET] if direction == "dst" and w == 1 else [])
-            opts += [ROLE_REG, ROLE_PIN] + ([ROLE_CONST] if direction == "dst" else [ROLE_UNUSED])
-            if role not in opts:
-                opts.insert(0, role)
-            for k in opts:
-                cb.addItem(ROLE_LABEL[k], k)
-            cb.setCurrentIndex(opts.index(role))
-            cb.currentIndexChanged.connect(lambda _i, key=key, cb=cb: self._role_changed(key, cb.currentData()))
-            self.ports.setCellWidget(r, 3, cb)
-            if role == ROLE_REG:
-                tc = QComboBox()
-                tc.addItem(tr("unplaced"), UNPLACED_TARGET)
-                choices = register_choices(inst, key)
-                if len(targets) > 1:
-                    tc.addItem(", ".join(targets), targets)
-                for c in sorted(set(choices) | set(targets if len(targets) == 1 else [])):
-                    tc.addItem(self.field_names.get(c, c), c)
-                want = targets if len(targets) > 1 else (targets[0] if targets else UNPLACED_TARGET)
-                cur = next((k for k in range(tc.count()) if tc.itemData(k) == want), 0)
-                tc.setCurrentIndex(cur)
-                tc.currentIndexChanged.connect(lambda _i, key=key, tc=tc: self._role_changed(key, ROLE_REG,
-                                                                                         tc.currentData()))
-                self.ports.setCellWidget(r, 4, tc)
-                self.ports.setItem(r, 4, _cell("", False))
-            else:
-                text = ROLE_TIP.get(role) or ", ".join(targets)
-                it = _cell(text, role in (ROLE_PIN, ROLE_CONST))
-                if role == ROLE_NONE:
-                    it.setText(tr("unassigned"))
-                    it.setForeground(QColor(t["warn_t"]))
-                elif role == ROLE_CUSTOM:
-                    it.setToolTip(tr("Edit it under Advanced: connections"))
-                elif role in (ROLE_CLOCK, ROLE_RESET_N, ROLE_RESET, ROLE_UNUSED):
-                    it.setForeground(QColor(t["muted"]))
-                self.ports.setItem(r, 4, it)
-            self.ports.item(r, 0).setData(Qt.ItemDataRole.UserRole, key)
+        block_names = {b["name"] for b in (inst.blocks if inst is not None else ())}
+        user_cores = [(lb, ent) for lb, ent, _g in (inst.cores if inst is not None else ())
+                      if not lb or lb not in block_names]
+        for label, ent in user_cores:
+            for p in ent.ports:
+                key = f"core.{label}.{p.name}" if label else f"core.{p.name}"
+                if key not in inst.ends:
+                    continue
+                direction, w, _ = inst.ends[key]
+                role, targets = port_role(self.d, key, direction, self.ed.page.spec.unplaced)
+                r = self.ports.rowCount()
+                self.ports.insertRow(r)
+                disp_name = f"{label}.{p.name}" if label else p.name
+                self.ports.setItem(r, 0, _cell(disp_name, False))
+                self.ports.setItem(r, 1, _cell(p.direction, False))
+                self.ports.setItem(r, 2, _cell(width_expr(self.d, ent, p, label), False))
+                cb = QComboBox()
+                opts = ([ROLE_CLOCK, ROLE_RESET_N, ROLE_RESET] if direction == "dst" and w == 1 else [])
+                opts += [ROLE_REG, ROLE_PIN] + ([ROLE_CONST] if direction == "dst" else [ROLE_UNUSED])
+                if role not in opts:
+                    opts.insert(0, role)
+                for k in opts:
+                    cb.addItem(ROLE_LABEL[k], k)
+                cb.setCurrentIndex(opts.index(role))
+                cb.currentIndexChanged.connect(lambda _i, key=key, cb=cb: self._role_changed(key, cb.currentData()))
+                self.ports.setCellWidget(r, 3, cb)
+                if role == ROLE_REG:
+                    tc = QComboBox()
+                    tc.addItem(tr("unplaced"), UNPLACED_TARGET)
+                    choices = register_choices(inst, key)
+                    if len(targets) > 1:
+                        tc.addItem(", ".join(targets), targets)
+                    for c in sorted(set(choices) | set(targets if len(targets) == 1 else [])):
+                        tc.addItem(self.field_names.get(c, c), c)
+                    want = targets if len(targets) > 1 else (targets[0] if targets else UNPLACED_TARGET)
+                    cur = next((k for k in range(tc.count()) if tc.itemData(k) == want), 0)
+                    tc.setCurrentIndex(cur)
+                    tc.currentIndexChanged.connect(lambda _i, key=key, tc=tc: self._role_changed(key, ROLE_REG,
+                                                                                             tc.currentData()))
+                    self.ports.setCellWidget(r, 4, tc)
+                    self.ports.setItem(r, 4, _cell("", False))
+                else:
+                    text = ROLE_TIP.get(role) or ", ".join(targets)
+                    it = _cell(text, role in (ROLE_PIN, ROLE_CONST))
+                    if role == ROLE_NONE:
+                        it.setText(tr("unassigned"))
+                        it.setForeground(QColor(t["warn_t"]))
+                    elif role == ROLE_CUSTOM:
+                        it.setToolTip(tr("Edit it under Advanced: connections"))
+                    elif role in (ROLE_CLOCK, ROLE_RESET_N, ROLE_RESET, ROLE_UNUSED):
+                        it.setForeground(QColor(t["muted"]))
+                    self.ports.setItem(r, 4, it)
+                self.ports.item(r, 0).setData(Qt.ItemDataRole.UserRole, key)
         _fit(self.ports, 40)
 
     def _fill_blocks(self, inst):
@@ -1819,16 +1962,16 @@ class InterfaceStep(_Step):
         layout = {b["name"]: b for b in inst.blocks}
         t = theme.manager().tokens
         for label, ent, _gens in inst.cores:
-            if not label:
+            if not label or label not in layout:
                 continue
-            b = layout.get(label, {})
+            b = layout[label]
             box = QWidget()
             bl = QVBoxLayout(box)
             bl.setContentsMargins(0, 6, 0, 0)
             bl.setSpacing(4)
             head = QHBoxLayout()
             head.addWidget(PW.mono_label(f"u_{label}  ·  {ent.name}", False, 12))
-            head.addWidget(PW.mono_label(tr("block {0} · {1}").format(label, os.path.basename(b.get("src", ""))), True, 11), 1)
+            head.addWidget(PW.mono_label(tr("block {0} · {1}").format(label, block_source_label(b)), True, 11), 1)
             bl.addLayout(head)
             tab = _table([tr("Port"), tr("Direction"), tr("Width"), tr("Connection")], 3)
             tab.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
@@ -1877,8 +2020,6 @@ class InterfaceStep(_Step):
     def _role_changed(self, key, role, target=None):
         if self._filling:
             return
-        if role == ROLE_PIN and target is None:
-            target = key.rsplit(".", 1)[-1]
         unp_changed = set_port_role(self.d, self.ed.inst, key, role, target)
         if unp_changed:
             self.ed.page.sync_unplaced_from_template()
@@ -1937,12 +2078,12 @@ def problem_rows(inst, layout=()):
     todo = [w_ for w_ in inst.warnings if inst.mode == "regs" and ("TODO" in w_ or "not used" in w_)]
     rows += [("WARN",) + split(m) for m in inst.warnings if m not in todo]
     for b in layout:
+        lbl = block_source_label(b)
         if b.get("detached"):
-            rows.append(("WARN", b["name"], tr("detached from {0}: its driver may no longer match").format(
-                os.path.basename(b["src"]))))
+            rows.append(("WARN", b["name"], tr("detached from {0}: its driver may no longer match").format(lbl)))
         else:
             rows.append(("INFO", b["name"], tr("block from {0} at 0x{1:04X} · offsets kept").format(
-                os.path.basename(b["src"]), b["base"])))
+                lbl, b["base"])))
     if todo:
         rows.append(("INFO", tr("{0} ports").format(len(todo)),
                      tr("not in the register map · TODO signals in {0} skeleton").format(inst.top_name)))
@@ -2066,6 +2207,8 @@ class CheckStep(_Step):
             vals[k] = e.text().strip()
         self.ed.preview = vals
         self.ed.inst_name = self.inst_ed.text().strip() or "ip0"
+        if hasattr(self.ed.page, "_refresh_param_bar"):
+            self.ed.page._refresh_param_bar()
         self.changed.emit()
 
 
@@ -2100,16 +2243,13 @@ class IpSteps(QWidget):
 
     # ------------------------------------------------------------ state
     def set_template(self, d, base_dir=""):
-        """Show an IP definition (dict) or, with None, only the register page (a plain map)."""
+        """Show an IP definition (or 0-core plain map dict) inside the unified 4-step editor."""
         self.template = d
         self.base_dir = base_dir
-        self.steps.setVisible(d is not None)
         card = getattr(self.page, "ipcard", None)
-        if card is not None:            # the IP card: in the Source step of an IP, else on the register page
-            if d is not None:
-                self.source_step.ip_slot.addWidget(card)
-            else:
-                self.page.left_lay.insertWidget(0, card)
+        if card is not None and d is not None:
+            self.source_step.ip_slot.addWidget(card)
+        self.steps.setVisible(d is not None)
         if d is None:
             self.inst = None
             self.stack.setCurrentIndex(STEP_REGS)
@@ -2120,7 +2260,13 @@ class IpSteps(QWidget):
             self.preview = {}
         self.rebuild()
         core = d.get("core")
-        self.go(STEP_REGS if core is None or d.get("blocks") else STEP_IFACE if core.get("sources") else STEP_SOURCE)
+        extra = d.get("cores") or []
+        if (core is None and not extra) or d.get("blocks"):
+            self.go(STEP_REGS)
+        elif (core or {}).get("sources"):
+            self.go(STEP_IFACE)
+        else:
+            self.go(STEP_SOURCE)
 
     def rebuild(self):
         """Build the instance for the preview values and refresh the marks and the open step."""
@@ -2130,7 +2276,8 @@ class IpSteps(QWidget):
         self.inst = inst = W.build(d, self.preview, self.inst_name, self.base_dir, language())
         probs = step_problems(inst)
         core = d.get("core")
-        new_ip = core is not None and not core.get("sources") and not d.get("registers")
+        extra = d.get("cores") or []
+        new_ip = core is not None and not core.get("sources") and not extra and not d.get("registers") and not d.get("blocks")
         regs_mode = inst.mode == "regs"
         warn = [w_ for w_ in inst.warnings if not regs_mode or not ("TODO" in w_ or "not used" in w_)]
         spec = self.page.spec
@@ -2149,7 +2296,9 @@ class IpSteps(QWidget):
         n_ports = sum(1 for k in inst.ends if k.startswith("core."))
         errs = len(inst.errors)
         if inst.core is not None:
-            src_sub = inst.core.name
+            src_sub = f"{inst.core.name} +{len(extra)}" if extra else inst.core.name
+        elif extra:
+            src_sub = tr("{0} cores").format(len(extra))
         elif core is None:
             src_sub = tr("no core")
         else:
