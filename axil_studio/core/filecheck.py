@@ -80,7 +80,7 @@ def check_field(f, where):
         text(e.write, f"{where}.values[{j}].write")
 
 
-def check_ip(ip, where):
+def check_ip(ip, where, base_dir=""):
     text(ip.name, where + ".name", False)
     for k in ("desc", "source", "version", "panel", "hdl_gen"):
         text(getattr(ip, k), f"{where}.{k}")
@@ -96,15 +96,31 @@ def check_ip(ip, where):
         for j, f in enumerate(items(r.fields, w + ".fields")):
             check_field(f, f"{w}.fields[{j}]")
     if ip.regspec is not None:
-        check_regspec(ip.regspec, where + ".regspec")
+        check_regspec(ip.regspec, where + ".regspec", base_dir=base_dir)
 
 
-def check_regspec(d, where):
+def check_regspec(d, where, base_dir=""):
     """A register spec (dict) as the Register Map Editor and the HDL Generator read it."""
     from .axilgen import ModuleSpec
+    from . import ipwrap as W
     from . import regtemplate as T
     mapping(d, where, none=False)
-    plain = guard(tr("register spec"), lambda: T.elaborate_dict(d)[0] if T.is_template(d) else d)
+    if W.is_ip_definition(d):
+        def _elaborate():
+            names, _ = W.resolve(d)
+            pnames = {p["name"] for p in T.parameters(d)}
+            pvals = {k: v for k, v in names.items() if k in pnames}
+            extra = {k: v for k, v in names.items() if k not in pnames}
+            if d.get("blocks") or W._has_mirror(d):
+                try:
+                    return W.compose(d, names, base_dir)
+                except W.SpecError as exc:
+                    if "not found" not in str(exc).lower():
+                        raise
+            return T.elaborate_dict(d, pvals, extra=extra)[0]
+        plain = guard(tr("register spec"), _elaborate)
+    else:
+        plain = d
     spec = guard(tr("register spec"), lambda: ModuleSpec.from_dict(plain))
     text(spec.module, where + ".module")
     for i, r in enumerate(spec.registers):
@@ -151,11 +167,14 @@ def check_instance(inst, where):
             check_instance(c, f"{where}.children[{j}]")
 
 
-def check_project(p):
+def check_project(p, base_dir=""):
+    import os
+    if not base_dir and getattr(p, "path", None):
+        base_dir = os.path.dirname(os.path.abspath(p.path))
     text(p.name, "name")
     text(p.generator, "generator")
     for i, ip in enumerate(items(p.ips, "ips")):
-        check_ip(ip, f"ips[{i}]")
+        check_ip(ip, f"ips[{i}]", base_dir=base_dir)
     for i, inst in enumerate(items(p.instances, "instances")):
         check_instance(inst, f"instances[{i}]")
     x = _xbar(p.interconnect, "interconnect")

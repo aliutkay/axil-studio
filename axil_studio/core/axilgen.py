@@ -1990,8 +1990,12 @@ def spec_from_ipblock(ip):
     spec's own (an IP may name its slave differently, e.g. ARINC429 -> arinc429_axil), else the IP's
     name; renaming an IP renames both."""
     if getattr(ip, "regspec", None):
-        spec = ModuleSpec.from_dict(ip.regspec)
-        spec.module = ip.regspec.get("module") or ip.name
+        from . import ipwrap as W
+        if W.is_ip_definition(ip.regspec):
+            spec, _names, _layout = W.elaborate_spec(ip.regspec, module=ip.name)
+        else:
+            spec = ModuleSpec.from_dict(ip.regspec)
+            spec.module = ip.regspec.get("module") or ip.name
         spec.version = ip.version or spec.version
         spec.panel = spec.panel or getattr(ip, "panel", "")
         return spec

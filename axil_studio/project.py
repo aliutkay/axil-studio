@@ -117,9 +117,13 @@ class ProjectContext(QObject):
         if path:      # library paths are relative to the project file: re-base them on the new place
             libs = [self._abs(p) for p in self.project.libraries]
             old_dir = os.path.dirname(old_path) if old_path else ""
+            new_dir = os.path.dirname(os.path.abspath(path))
             old_sources = {ip.name: list(ip.sources) for ip in self.project.ips}
-            for ip in self.project.ips:     # IP source files too
-                ip.sources = SRC.rebase(ip.sources, old_dir, os.path.dirname(os.path.abspath(path)))
+            old_regspecs = {ip.name: copy.deepcopy(ip.regspec) for ip in self.project.ips}
+            for ip in self.project.ips:     # IP source files and IPDefinition paths too
+                ip.sources = SRC.rebase(ip.sources, old_dir, new_dir)
+                if isinstance(ip.regspec, dict):
+                    ip.regspec = SRC.rebase_regspec(ip.regspec, old_dir, new_dir)
             self.project.path = path
             self.project.libraries = [self._rel(p) for p in libs]
         try:
@@ -129,6 +133,7 @@ class ProjectContext(QObject):
             if path:
                 for ip in self.project.ips:
                     ip.sources = old_sources.get(ip.name, ip.sources)
+                    ip.regspec = old_regspecs.get(ip.name, ip.regspec)
             raise
         self.is_open = True
         self.dirty = False
@@ -305,18 +310,27 @@ class ProjectContext(QObject):
         add_instance). Returns the definition's name in the project."""
         ip = entry.definition(name)
         ip.source = lib.name
-        ip.sources = SRC.rebase(ip.sources, os.path.dirname(lib.path or ""), self._project_dir())
+        lib_dir = os.path.dirname(lib.path or "")
+        proj_dir = self._project_dir()
+        ip.sources = SRC.rebase(ip.sources, lib_dir, proj_dir)
+        if isinstance(ip.regspec, dict):
+            ip.regspec = SRC.rebase_regspec(ip.regspec, lib_dir, proj_dir)
         self.put_ip(ip, source)
         self.use_library(lib)
         return ip.name
 
-    def store_in_library(self, lib, ip, regspec=None):
-        """Put a project IP (and its register spec when known) into a library."""
+    def store_in_library(self, lib, ip, regspec=None, source_dir=None):
+        """Put a project IP (and its register spec / IPDefinition when known) into a library."""
+        from_dir = self._project_dir() if source_dir is None else source_dir
+        to_dir = os.path.dirname(lib.path or "")
         stored = copy.deepcopy(ip)
         stored.base, stored.regspec, stored.ref = 0, None, ""
-        stored.sources = SRC.rebase(stored.sources, self._project_dir(), os.path.dirname(lib.path or ""))
+        stored.sources = SRC.rebase(stored.sources, from_dir, to_dir)
+        spec = copy.deepcopy(regspec if regspec is not None else ip.regspec)
+        if isinstance(spec, dict):
+            spec = SRC.rebase_regspec(spec, from_dir, to_dir)
         keep = list(lib.entries)
-        replaced = lib.put(LibEntry(stored, regspec if regspec is not None else copy.deepcopy(ip.regspec)))
+        replaced = lib.put(LibEntry(stored, spec))
         try:
             self.save_library(lib)
         except Exception:

@@ -59,3 +59,28 @@ def rebase(paths, from_dir, to_dir):
         else:
             out.append(relative(resolve(p, from_dir), to_dir))
     return out
+
+
+def rebase_regspec(d, from_dir, to_dir):
+    """Return a deep copy of IP definition `d` with all relative HDL/block/library paths
+    re-based from `from_dir` to `to_dir`."""
+    import copy
+    if not isinstance(d, dict):
+        return d
+    out = copy.deepcopy(d)
+    core = out.get("core")
+    if isinstance(core, dict) and core.get("sources"):
+        core["sources"] = rebase(core["sources"], from_dir, to_dir)
+    for c in out.get("cores") or []:
+        if isinstance(c, dict) and c.get("sources"):
+            c["sources"] = rebase(c["sources"], from_dir, to_dir)
+    for b in out.get("blocks") or []:
+        if not isinstance(b, dict):
+            continue
+        if b.get("src"):
+            b["src"] = rebase([b["src"]], from_dir, to_dir)[0]
+        if b.get("library"):
+            b["library"] = rebase([b["library"]], from_dir, to_dir)[0]
+        if isinstance(b.get("def"), dict):
+            b["def"] = rebase_regspec(b["def"], from_dir, to_dir)
+    return out

@@ -49,6 +49,8 @@ driven, every bit exactly once; directions and widths match; every name exists; 
 Unused outputs of the core or of the register block are reported as warnings.
 """
 
+import copy
+import json
 import os
 import re
 
@@ -222,7 +224,9 @@ def build(d, values=None, name="ip0", base_dir="", lang="en"):
     if core and ("if" not in core or T.evaluate(core["if"], names, "core.if")):
         _core(inst, core, names, base_dir, ends)
     for c in d.get("cores", []) or []:
-        _core(inst, c, {}, "", ends, c["name"])
+        if "if" in c and not T.evaluate(c["if"], names, f"cores.{c.get('name', '?')}.if"):
+            continue
+        _core(inst, c, names, base_dir, ends, c["name"])
     if inst.errors:
         return inst
 
@@ -280,48 +284,101 @@ def _block_size(span):
 _PORT = re.compile(r"^([io])_(.+)$", re.I)
 
 
-def _block_end(text, blk):
+def _block_end(text, blk, env=None):
     """An endpoint of block `blk`'s own connections, renamed for the composite IP."""
     m = _END.match(str(text))
     if not m:
         raise SpecError(tr("block {0}: '{1}' is not an endpoint").format(blk, text))
     kind, nm, sl = m.group(1), m.group(2), m.group(3)
+    if sl is not None and env is not None:
+        sl = ":".join(str(T.evaluate(part, env, f"block {blk}")) for part in sl.split(":"))
     tail = f"[{sl}]" if sl is not None else ""
     if kind == "regs":
         pm = _PORT.match(nm)
         if pm and nm.lower() != "o_irq":
             nm = f"{pm.group(1)}_{blk}_{pm.group(2)}"
     elif kind == "core":
-        nm = f"{blk}.{nm}"
+        nm = f"{blk}_{nm}" if "." in nm else f"{blk}.{nm}"
     elif kind == "pin":
         nm = f"{blk}_{nm}"
     return f"{kind}.{nm}{tail}"
 
 
-def load_block(b, base_dir):
-    """(path, template dict) of the register map a block entry points at."""
-    path = os.path.normpath(os.path.join(base_dir, str(b.get("src", ""))))
-    if not os.path.isfile(path):
-        raise SpecError(tr("Block '{0}': register map not found: {1}").format(b.get("name", "?"), path))
-    import json
-    try:
-        with open(path, encoding="utf-8") as f:
-            return path, json.load(f)
-    except (OSError, ValueError) as e:
-        raise SpecError(tr("Block '{0}': {1}").format(b.get("name", "?"), e)) from None
+def load_block(b, base_dir, libraries=None):
+    """(path_or_empty, template dict) of the register map a block entry points at.
+
+    Resolution order:
+      1. Embedded/detached inline definition (`detached` + `def` dict)
+      2. IP Library reference (`library` + `ip` [+ optional `version`])
+      3. File reference (`src`: relative, absolute, or @studio/...)
+      4. Inline `def` dict
+    """
+    if b.get("detached") and isinstance(b.get("def"), dict):
+        return "", copy.deepcopy(b["def"])
+    if b.get("library") and b.get("ip"):
+        from . import axilgen as G
+        from .library import IPLibrary
+        lib_path = SRC.resolve(str(b["library"]), base_dir)
+        lib = None
+        if libraries is not None:
+            norm = os.path.normcase(os.path.abspath(lib_path))
+            if isinstance(libraries, dict):
+                lib = libraries.get(norm) or libraries.get(lib_path)
+            else:
+                lib = next((x for x in libraries if getattr(x, "path", None)
+                            and os.path.normcase(os.path.abspath(x.path)) == norm), None)
+        if lib is None:
+            if not os.path.isfile(lib_path):
+                raise SpecError(tr("Block '{0}': IP library not found: {1}").format(b.get("name", "?"), lib_path))
+            try:
+                lib = IPLibrary.load(lib_path)
+            except (OSError, ValueError) as e:
+                raise SpecError(tr("Block '{0}': {1}").format(b.get("name", "?"), e)) from None
+        ver = str(b.get("version") or "").strip() or None
+        entry = lib.get(str(b["ip"]), ver)
+        if entry is None:
+            raise SpecError(tr("Block '{0}': IP '{1}' not found in library {2}").format(
+                b.get("name", "?"), b.get("ip"), lib_path))
+        bd = copy.deepcopy(entry.regspec) if isinstance(entry.regspec, dict) else G.spec_from_ipblock(entry.ip).to_dict()
+        return lib_path, bd
+    if b.get("src"):
+        path = SRC.resolve(str(b["src"]), base_dir)
+        if not os.path.isfile(path):
+            raise SpecError(tr("Block '{0}': register map not found: {1}").format(b.get("name", "?"), path))
+        try:
+            with open(path, encoding="utf-8") as f:
+                return path, json.load(f)
+        except (OSError, ValueError) as e:
+            raise SpecError(tr("Block '{0}': {1}").format(b.get("name", "?"), e)) from None
+    if isinstance(b.get("def"), dict):
+        return "", copy.deepcopy(b["def"])
+    raise SpecError(tr("Block '{0}': missing source (library, src or def)").format(b.get("name", "?")))
 
 
 def compose(d, names, base_dir="", inst=None):
     """The flat definition of a composite IP: this IP's registers at 0, each block's registers at its
     base (renamed), the blocks' cores / pins / connections renamed and appended, mirrors wired.
     Parameters and expressions of this IP are resolved with `names`; a block is elaborated with its
-    own defaults (or its "values")."""
+    own defaults (or its "values", which may reference parent parameters)."""
     plain, _ = T.elaborate_dict(d, {k: v for k, v in names.items() if k in {p["name"] for p in T.parameters(d)}},
                                 extra={k: v for k, v in names.items() if k not in {p["name"] for p in T.parameters(d)}})
     out = {k: v for k, v in d.items() if k not in ("parameters", "registers", "blocks")}
     out["connect"] = list(d.get("connect", []) or [])
     out["pins"] = list(d.get("pins", []) or [])
-    out["cores"] = []
+    user_cores = []
+    for c in d.get("cores") or []:
+        if "if" in c and not T.evaluate(c["if"], names, f"cores.{c.get('name', '?')}.if"):
+            continue
+        user_cores.append({
+            "name": str(c.get("name", "")),
+            "entity": str(c.get("entity", "")),
+            "sources": [SRC.resolve(s_, base_dir) for s_ in c.get("sources", [])],
+            "generics": {
+                g: (e if isinstance(e, int) else T.evaluate(e, names, f"cores.{c.get('name', '?')}.generics.{g}"))
+                for g, e in (c.get("generics") or {}).items()
+            },
+        })
+    out["cores"] = user_cores
     regs = [dict(r, fields=[dict(f) for f in r.get("fields", [])]) for r in plain["registers"]]
     top = _block_size(_span(regs)) if d.get("blocks") else 0
     seen = set()
@@ -332,14 +389,24 @@ def compose(d, names, base_dir="", inst=None):
             raise SpecError(tr("blocks[{0}]: name '{1}' is not valid or used twice").format(k, bn))
         seen.add(bn.lower())
         path, bd = load_block(b, base_dir)
-        bdir = os.path.dirname(path)
-        bnames, failed = resolve(bd, b.get("values"))
+        bdir = os.path.dirname(path) if path else base_dir
+        bvals = {}
+        for vk, vv in (b.get("values") or {}).items():
+            if isinstance(vv, str) and "'" not in vv and vv.strip().lower() not in ("true", "false"):
+                bvals[vk] = T.evaluate(vv, names, f"block {bn} values.{vk}")
+            else:
+                bvals[vk] = vv
+        bnames, failed = resolve(bd, bvals)
         for expr, msg in failed:
             raise SpecError(tr("Block '{0}': {1}").format(bn, message(msg) or expr))
         src = dict(bd, registers=b["registers"]) if b.get("detached") and b.get("registers") is not None else bd
-        bparams = {p["name"] for p in T.parameters(bd)}
-        bplain, _ = T.elaborate_dict(src, {x: v for x, v in bnames.items() if x in bparams},
-                                     extra={x: v for x, v in bnames.items() if x not in bparams})
+        if src.get("blocks") or _has_mirror(src):
+            src = compose(src, bnames, bdir)
+            bplain = src
+        else:
+            bparams = {p["name"] for p in T.parameters(src)}
+            bplain, _ = T.elaborate_dict(src, {x: v for x, v in bnames.items() if x in bparams},
+                                         extra={x: v for x, v in bnames.items() if x not in bparams})
         size = _block_size(_span(bplain["registers"]))
         if b.get("base") not in (None, "", "auto"):
             base = b["base"] if isinstance(b["base"], int) else int(str(b["base"]), 0)
@@ -348,7 +415,12 @@ def compose(d, names, base_dir="", inst=None):
         else:
             base = (top + size - 1) // size * size
         top = max(top, base + size)
-        layout.append({"name": bn, "base": base, "size": size, "src": path, "detached": bool(b.get("detached")),
+        layout.append({"name": bn, "base": base, "size": size, "src": path,
+                       "library": str(b.get("library", "")), "ip": str(b.get("ip", "")),
+                       "version": str(b.get("version", "")),
+                       "embedded": bool(not path and isinstance(b.get("def"), dict)),
+                       "detached": bool(b.get("detached")),
+                       "values": dict(b.get("values") or {}),
                        "template": T.is_template(bd), "entity": (bd.get("core") or {}).get("entity", ""),
                        "regs": [bn.upper() + "_" + r["name"] for r in bplain["registers"]]})
         P = bn.upper() + "_"
@@ -359,19 +431,26 @@ def compose(d, names, base_dir="", inst=None):
                 if isinstance(r.get(key), str) and r[key]:
                     r[key] = P + r[key]
             regs.append(r)
-        c = bd.get("core") or {}
+        c = src.get("core") or {}
         if c and ("if" not in c or T.evaluate(c["if"], bnames, f"block {bn} core.if")):
             out["cores"].append({"name": bn, "entity": c.get("entity", ""),
                                  "sources": [SRC.resolve(s_, bdir) for s_ in c.get("sources", [])],
-                                 "generics": {g: T.evaluate(e, bnames, f"block {bn} core.generics.{g}")
+                                 "generics": {g: (e if isinstance(e, int) else T.evaluate(e, bnames, f"block {bn} core.generics.{g}"))
                                               for g, e in (c.get("generics") or {}).items()}})
-        for j, p in enumerate(bd.get("pins", []) or []):
+        for sc in src.get("cores") or []:
+            if "if" in sc and not T.evaluate(sc["if"], bnames, f"block {bn} cores.if"):
+                continue
+            out["cores"].append({"name": f"{bn}_{sc.get('name', '')}", "entity": sc.get("entity", ""),
+                                 "sources": [SRC.resolve(s_, bdir) for s_ in sc.get("sources", [])],
+                                 "generics": {g: (e if isinstance(e, int) else T.evaluate(e, bnames, f"block {bn} cores.generics.{g}"))
+                                              for g, e in (sc.get("generics") or {}).items()}})
+        for j, p in enumerate(src.get("pins", []) or []):
             w = f"block {bn} pins[{j}]"
             if "if" in p and not T.evaluate(p["if"], bnames, w + ".if"):
                 continue
             out["pins"].append(dict({x: v for x, v in p.items() if x != "if"}, name=f"{bn}_{p.get('name', '')}",
                                     width=T.evaluate(p.get("width", 1), bnames, w + ".width")))
-        for j, cn in enumerate(bd.get("connect", []) or []):
+        for j, cn in enumerate(src.get("connect", []) or []):
             w = f"block {bn} connect[{j}]"
             if "if" in cn and not T.evaluate(cn["if"], bnames, w + ".if"):
                 continue
@@ -381,10 +460,10 @@ def compose(d, names, base_dir="", inst=None):
                 dsts = cn.get("to", [])
                 dsts = [dsts] if isinstance(dsts, str) else dsts
                 fr = str(cn.get("from", ""))
-                fr = fr if fr.startswith("const.") else _block_end(T.substitute(fr, env, w), bn)
+                fr = fr if fr.startswith("const.") else _block_end(T.substitute(fr, env, w), bn, env)
                 if fr.startswith("const."):
                     fr = "const." + str(T.evaluate(fr[6:], env, w))
-                out["connect"].append({"from": fr, "to": [_block_end(T.substitute(t, env, w), bn) for t in dsts]})
+                out["connect"].append({"from": fr, "to": [_block_end(T.substitute(t, env, w), bn, env) for t in dsts]})
     # mirrors: a read-only copy wired to the source of the mirrored field
     byname = {r["name"].upper(): r for r in regs}
     for r in regs:
@@ -427,6 +506,9 @@ def _core_only(inst, d, names, base_dir):
     try:
         if core and ("if" not in core or T.evaluate(core["if"], names, "core.if")):
             _core(inst, core, names, base_dir, inst.ends)
+        for c in d.get("cores", []) or []:
+            if "if" not in c or T.evaluate(c["if"], names, f"cores.{c.get('name', '?')}.if"):
+                _core(inst, c, names, base_dir, inst.ends, c.get("name", ""))
     except SpecError as e:
         inst.errors.append(str(e))
     return inst
@@ -759,3 +841,89 @@ def _addr_default(regs):
         return int(g.default)
     except (TypeError, ValueError, AttributeError):
         return 32
+
+
+# ============================================================================ unified IP helpers
+def elaborate_spec(d, values=None, base_dir="", module=None):
+    """Elaborate an IPDefinition dict `d` for `values` into `(ModuleSpec, resolved_names, layout)`."""
+    names, failed = resolve(d, values)
+    for expr, msg in failed:
+        raise SpecError(message(msg) or tr("Check failed: {0}").format(expr))
+    layout = []
+    src = d
+    if d.get("blocks") or _has_mirror(d):
+        class _Hold:
+            blocks = []
+        hold = _Hold()
+        src = compose(d, names, base_dir, hold)
+        layout = hold.blocks
+    params = {p["name"] for p in T.parameters(src)}
+    spec, _ = T.elaborate(src, {k: v for k, v in names.items() if k in params},
+                          module or d.get("module") or "ip",
+                          extra={k: v for k, v in names.items() if k not in params})
+    return spec, names, layout
+
+
+def to_ipblock(d, base_dir="", name=None, source=""):
+    """Convert an IPDefinition dict `d` into `model.IPBlock`, keeping the full definition in `regspec`."""
+    from . import axilgen as G
+    from .model import IPBlock
+    regspec = copy.deepcopy(d)
+    ip_name = str(name or regspec.get("module") or "ip")
+    regspec["module"] = ip_name
+    try:
+        spec, _names, _layout = elaborate_spec(regspec, {}, base_dir, module=ip_name)
+        ip = G.to_ipblock(spec, 0, with_spec=False)
+    except (SpecError, TypeError, KeyError, AttributeError, ValueError, OverflowError):
+        plain_regs = []
+        try:
+            plain = G.ModuleSpec.from_dict({
+                "format": regspec.get("format", G.SPEC_FORMAT),
+                "version": regspec.get("version", 1),
+                "module": ip_name,
+                "desc": str(regspec.get("desc", "")),
+                "packed": bool(regspec.get("packed", True)),
+                "panel": str(regspec.get("panel", "")),
+                "ip_version": str(regspec.get("ip_version", "")),
+                "registers": [r for r in (regspec.get("registers") or [])
+                              if isinstance(r, dict)
+                              and (isinstance(r.get("offset", 0), int)
+                                   or (isinstance(r.get("offset"), str) and T._is_number(r["offset"])))],
+            })
+            plain_regs = G.to_ipblock(plain, 0, with_spec=False).registers
+        except Exception:  # noqa: BLE001 - draft IP definition may have unelaborated formula fields
+            plain_regs = []
+        ip = IPBlock(ip_name, 0, str(regspec.get("desc", "")), plain_regs,
+                     version=str(regspec.get("ip_version", "")),
+                     panel=str(regspec.get("panel", "")))
+    ip.name = ip_name
+    ip.regspec = regspec
+    if source:
+        ip.source = source
+    if regspec.get("ip_version"):
+        ip.version = str(regspec["ip_version"])
+    if regspec.get("panel"):
+        ip.panel = str(regspec["panel"])
+    return ip
+
+
+def block_from_entry(name, lib, entry, base_dir="", base=None, values=None, embed=False):
+    """Create a composite `blocks[]` entry from an `IPLibrary` and `LibEntry`."""
+    from . import axilgen as G
+    lib_path = getattr(lib, "path", None)
+    lib_dir = os.path.dirname(os.path.abspath(lib_path)) if lib_path else ""
+    out = {"name": str(name)}
+    if base not in (None, "", "auto"):
+        out["base"] = base
+    if values:
+        out["values"] = dict(values)
+    if embed or not lib_path:
+        raw = entry.regspec if isinstance(entry.regspec, dict) else G.spec_from_ipblock(entry.ip).to_dict()
+        out["detached"] = True
+        out["def"] = SRC.rebase_regspec(raw, lib_dir, base_dir)
+    else:
+        out["library"] = SRC.relative(os.path.abspath(lib_path), base_dir) if base_dir else os.path.abspath(lib_path)
+        out["ip"] = entry.name
+        if entry.version:
+            out["version"] = entry.version
+    return out

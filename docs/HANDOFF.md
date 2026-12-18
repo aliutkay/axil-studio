@@ -1,7 +1,8 @@
 # Devir notu (AI oturumları arası)
 
 Son güncelleme: 2026-12-18. Bu dosya, işi devralan asistanın kaldığı yerden devam etmesi için yazıldı.
-Önce bu dosyayı, sonra `docs/ROADMAP_VHDL.md` (0.1 proje kuralları, bölüm 2–3, Faz 3, bölüm 7),
+Önce bu dosyayı, sonra `docs/ARCHITECTURE_UNIFIED_IP.md` (birleşik IP mimarisi ve 4 fazlı plan),
+`docs/ROADMAP_VHDL.md` (0.1 proje kuralları, bölüm 2–3, Faz 3, bölüm 7),
 `docs/RESET_STANDARD.md` ve `docs/VHDL_CODING_RULES.md` dosyalarını oku.
 
 ## Depo ve çalışma ağaçları
@@ -57,8 +58,22 @@ Son güncelleme: 2026-12-18. Bu dosya, işi devralan asistanın kaldığı yerde
 - **0.1.137** (`38c89c1`): 3.5b hexbus reset dönüşümü birleştirildi (iki elle Libero düzeltmesi; ayrıntı CHANGELOG).
 - **0.1.139** (dal `feature/vhdl-export-complete`): `cmd_seq` ve `hexbus` VHDL-93 dışa aktarımı tamamlandı,
   HDL Generator eski `iverilog` testbench kaldırıldı, örnekler `examples/cmd_seq_rs485/` tek örneğine sadeleştirildi.
+- **0.1.140** (dal `feature/unified-ip-phase1`): Birleşik `IPDefinition` mimarisinin 1. fazı tamamlandı.
+  Kütüphane (`IPLibrary`) ve proje (`.axil.json`) kayıt/açma yollarında parametrik/kompozit `IPDefinition` tanımlarının
+  kayıpsız saklanması ve yolların göreceleştirilmesi (`sources.rebase_regspec`), kütüphane bağlı (`library`+`ip`) ve
+  gömülü (`detached`/`def`) kompozit blokların (`ipwrap.load_block`, `block_from_entry`, çoklu `cores[]`) çözümü,
+  System Builder'da instance başına elaborasyon (`Project.definition_of`, `axilgen.spec_from_ipblock`,
+  `cheader.gen_system_header` ayrı ofset blokları), `filecheck` + `regmap.py`/`ip_library.py` köprüleri ve
+  `docs/ARCHITECTURE_UNIFIED_IP.md` ile `tests/test_unified_ip.py` eklendi.
 
 ## Açık işler (öncelik sırasıyla)
+
+-1. **Birleşik IP Mimarisi — Faz 2..4 (`docs/ARCHITECTURE_UNIFIED_IP.md`):**
+   Faz 1 tamamlandı (0.1.140). Sıradaki iş **Faz 2 (Birleşik IP Editörü arayüzü)**:
+   **Kural:** Arayüz kodunu değiştirmeden önce (`regmap.py` ve `ip_editor.py` birleşimi, dual UI'ın kaldırılması,
+   formül düzenleme, canlı parametre önizleme çubuğu, kütüphaneden blok seçici, çoklu çekirdek `cores[]`)
+   önce görsel prototip / ekran taslağı üretip sahibin onayını al; ardından Faz 3 (System Builder & HDL Generator
+   tek çıkış klasörü altında birleştirme) ve Faz 4 (`generators/*` göçü / eski UI temizliği) ile devam et.
 
 0. **cmd_seq ve hexbus dışa aktarımını VHDL'ye çevir: tamamlandı (0.1.139, dal `feature/vhdl-export-complete`).**
    `CMD_SEQ_SOURCES`, `cmdseq.py` (`_cmd_seq_pk.vhd`, `_inst.vhd`), `export.py` ve `generators/hexbus_axil_top`

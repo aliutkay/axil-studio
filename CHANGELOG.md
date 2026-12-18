@@ -18,6 +18,27 @@ Geliştirme aşamaları: **early-alpha → alpha → beta → release**. AXIL St
 
 
 
+## early-alpha 0.1.140 — Birleşik IP çekirdek mimarisi (Faz 1)
+
+- **Yol taşıma (`axil_studio/core/sources.py`):** `rebase_regspec(d, from_dir, to_dir)` eklendi;
+  `core.sources`, `cores[].sources`, `blocks[].src`, `blocks[].library` ve iç içe gömülü `blocks[].def`
+  yolları proje ↔ kütüphane ↔ dosya arası kaydederken otomatik güncellenir.
+- **Kompozit ve kütüphane blokları (`axil_studio/core/ipwrap.py`):** `load_block` gömülü (`def`),
+  kütüphane bağlı (`library`+`ip`(+`version`)) ve dosya bağlı (`src`) blokları destekler; çoklu
+  çekirdek `cores[]`, blok içi slice ifadeleri (`[8*i+7:8*i]`) ve alt-çekirdek bağlantıları çözüldü.
+  Yeni yardımcılar: `elaborate_spec`, `to_ipblock`, `block_from_entry`.
+- **Instance başına elaborasyon (`model.py`, `axilgen.py`, `cheader.py`):** `Project.definition_of`
+  ve `axilgen.spec_from_ipblock` aynı `IPDefinition`'dan üretilen örnekleri `hdl_gen["blocks"][inst.name]`
+  parametreleriyle ayrı ayrı elabore eder; `cheader.gen_system_header` farklılaşan örnekler için
+  ayrı `<INST>_*_OFFSET` makroları üretir.
+- **Doğrulama ve arayüz köprüsü (`filecheck.py`, `library.py`, `project.py`, `regmap.py`, `ip_library.py`):**
+  `filecheck.check_regspec` parametrik ve kompozit tanımları doğrulayacak şekilde genişletildi;
+  `regmap.py` ve `ip_library.py` artık `IPDefinition` şablonlarını proje, kütüphane (`.axlib.json`)
+  ve şablon dosyalarında kayıpsız açıp kaydediyor.
+- **Dokümantasyon ve testler:** `docs/ARCHITECTURE_UNIFIED_IP.md` ve `tests/test_unified_ip.py`
+  eklendi; `axil_studio/i18n/tr.json` çevirileri tamamlandı ve GHDL `--std=93` elaborasyon dahil
+  testler + `scripts/i18n_check.py` geçirildi.
+
 ## early-alpha 0.1.139 — Tam VHDL-93 dışa aktarım (cmd_seq, hexbus) ve örnek temizliği
 
 - **hexbus VHDL-93 dışa aktarımı:** `generators/hexbus_axil_top/axil-generator.json` içindeki `source`,

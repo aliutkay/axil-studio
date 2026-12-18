@@ -26,6 +26,7 @@ from axil_studio.core import hdlspec as H
 from axil_studio.core import regmap_xlsx
 from axil_studio.core import ipwrap as W
 from axil_studio.core import regtemplate as T
+from axil_studio.core import sources as SRC
 from axil_studio.tools import ip_editor as IE
 from axil_studio.tools.ip_editor import IpSteps, is_ip_definition
 from axil_studio.history import History
@@ -2758,8 +2759,7 @@ class RegMapEditorPage(ToolPage):
             self._mark()
         elif not self.dirty:
             reg, fld = self._sel_reg(), self._selected_field_name()
-            self.spec = G.spec_from_ipblock(ip)
-            self._load_spec()
+            self._open_ip(ip.name)
             if reg:
                 self._refresh_regs(reg.name)
                 if fld:
@@ -2789,8 +2789,15 @@ class RegMapEditorPage(ToolPage):
         ip = self.ctx.project.get_ip(name)
         if ip is None:
             return False
-        self.spec = G.spec_from_ipblock(ip)
-        self._leave_template()
+        if W.is_ip_definition(ip.regspec):
+            base = self.ctx._project_dir() or ROOT
+            self.template = copy.deepcopy(ip.regspec)
+            self.ip_steps.base_dir = base
+            self.spec = self._elaborated(self.template, {})
+            self.ip_steps.set_template(self.template, base)
+        else:
+            self.spec = G.spec_from_ipblock(ip)
+            self._leave_template()
         self.origin = ("project", name)
         self._set_clean()
         self._load_spec()
@@ -2815,20 +2822,26 @@ class RegMapEditorPage(ToolPage):
         self.status(tr("{0} opened").format(name))
         return True
 
-    def load_spec(self, spec, origin="", library=""):
-        """Open a register map handed over by another tool; `origin`: a label for the user,
-        `library`: the IP library it comes from (becomes the IP's source when saved to the project)."""
+    def load_spec(self, spec, origin="", library="", template=None, base_dir=""):
+        """Open a register map or IP definition handed over by another tool."""
         if not self._confirm_discard():
             return False
-        self.spec = spec
-        self._leave_template()
+        if template is not None and W.is_ip_definition(template):
+            base = base_dir or ROOT
+            self.template = copy.deepcopy(template)
+            self.ip_steps.base_dir = base
+            self.spec = self._elaborated(self.template, {})
+            self.ip_steps.set_template(self.template, base)
+        else:
+            self.spec = spec
+            self._leave_template()
         # from a library: "Kaydet" writes back into that library
         self.origin = ("library", library) if library else (("other", origin) if origin else None)
         self.source_lib = library
         self._set_clean()
         self._load_spec()
         self._raise()
-        self.status(tr("{0} opened").format(spec.module) + (f" ({origin})" if origin else ""))
+        self.status(tr("{0} opened").format(self.spec.module) + (f" ({origin})" if origin else ""))
         return True
 
     def choose_ip(self):
@@ -2877,8 +2890,6 @@ class RegMapEditorPage(ToolPage):
     # The register map remembers where it was saved (self.origin): the project, an IP library or a
     # .regspec.json file. "Kaydet" writes there; "Farklı kaydet" picks another place and remembers it.
     def save(self):
-        if self.template is not None:
-            return self._save_template()
         o = self.origin
         if o and o[0] == "project":
             return self._save_project(self.spec.module or o[1])
@@ -2887,7 +2898,7 @@ class RegMapEditorPage(ToolPage):
             if lib is not None:
                 return self._save_library(lib, self.spec.version)
         if o and o[0] == "file":
-            return self._save_file(o[1])
+            return self._save_template(o[1]) if self.template is not None else self._save_file(o[1])
         return self.save_as()
 
     def save_as(self, select=None):
@@ -2942,7 +2953,19 @@ class RegMapEditorPage(ToolPage):
                 return False
         self._set_name(name)
         prev = self.ctx.project.get_ip(old or name)
-        if self.fixed_hdl and prev is not None and prev.name == name:
+        if self.template is not None:
+            d = self.template_dict()
+            d["module"] = name
+            proj_dir = self.ctx._project_dir()
+            if proj_dir and self.ip_steps.base_dir:
+                d = SRC.rebase_regspec(d, self.ip_steps.base_dir, proj_dir)
+            base_dir = proj_dir or self.ip_steps.base_dir or ROOT
+            ip = W.to_ipblock(d, base_dir=base_dir, name=name, source=prev.source if prev else self.source_lib)
+            self.template = copy.deepcopy(d)
+            self.ip_steps.template = self.template
+            self.ip_steps.base_dir = base_dir
+            self.ip_steps.rebuild()
+        elif self.fixed_hdl and prev is not None and prev.name == name:
             ip = self._docs_into(prev)          # ready-made HDL: only the documentation changes
         else:
             ip = G.to_ipblock(copy.deepcopy(self.spec), 0, with_spec=True)
@@ -2983,6 +3006,37 @@ class RegMapEditorPage(ToolPage):
     def _save_library(self, lib, version):
         if not self._errors_ok(tr("to the library")):
             return False
+        if self.template is not None:
+            d = self.template_dict()
+            d["ip_version"] = version
+            lib_dir = os.path.dirname(os.path.abspath(lib.path)) if getattr(lib, "path", None) else ""
+            src_dir = self.ip_steps.base_dir or ROOT
+            if lib_dir:
+                d = SRC.rebase_regspec(d, src_dir, lib_dir)
+            base_dir = lib_dir or src_dir
+            ip = W.to_ipblock(d, base_dir=base_dir, name=self.spec.module, source=lib.name)
+            ip.version = version
+            try:
+                replaced = self.ctx.store_in_library(lib, ip, d, source_dir=base_dir)
+            except OSError as exc:
+                self.error(tr("Could not store in the library"), exc)
+                return False
+            self.template = copy.deepcopy(d)
+            self.ip_steps.template = self.template
+            self.ip_steps.base_dir = base_dir
+            self.ip_steps.rebuild()
+            if version != self.spec.version:
+                self.spec.version = version
+                self._loading = True
+                self.version_ed.setText(version)
+                self._loading = False
+            self.history.push(self._snapshot())
+            self.origin, self.source_lib = ("library", lib.name), lib.name
+            self._set_clean()
+            self._show_origin()
+            self.status(tr("{0} {1}: {3} in the library {2}").format(
+                self.spec.module, version, lib.name, tr("updated") if replaced else tr("saved")))
+            return True
         spec = copy.deepcopy(self.spec)
         spec.version = version                    # the version chosen there is the IP's version
         try:
@@ -3151,6 +3205,9 @@ class RegMapEditorPage(ToolPage):
             if not path:
                 return False
         d = self.template_dict()
+        new_dir = os.path.dirname(os.path.abspath(path))
+        if self.ip_steps.base_dir and new_dir:
+            d = SRC.rebase_regspec(d, self.ip_steps.base_dir, new_dir)
         try:
             with open(path, "w", encoding="utf-8", newline="\n") as fh:
                 json.dump(d, fh, ensure_ascii=False, indent=1)
@@ -3159,6 +3216,9 @@ class RegMapEditorPage(ToolPage):
             self.error(tr("Could not save"), exc)
             return False
         self.template = d
+        self.ip_steps.template = self.template
+        self.ip_steps.base_dir = new_dir
+        self.ip_steps.rebuild()
         self.outdir = os.path.dirname(path)
         self.origin = ("file", path)
         self._set_clean()

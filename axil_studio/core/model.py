@@ -400,11 +400,43 @@ class Project:
         if inst.bridge or not inst.ip:
             return None
         d = self.get_ip(inst.ip)
-        if d is None or not d.hdl_gen:
+        if d is None:
+            return None
+        if d.hdl_gen:
+            e = ((self.hdl_gen or {}).get("blocks") or {}).get(inst.name)
+            spec = e.get("regspec") if isinstance(e, dict) else None
+            return self._configured(inst.name, d, spec) if isinstance(spec, dict) else d
+        from . import ipwrap as W
+        if W.is_ip_definition(d.regspec):
+            e = ((self.hdl_gen or {}).get("blocks") or {}).get(inst.name)
+            raw_vals = (e.get("params") or e.get("settings") or {}) if isinstance(e, dict) else {}
+            if raw_vals or not d.registers:
+                return self._elaborated_ip(inst.name, d, raw_vals)
+        return d
+
+    def _elaborated_ip(self, name, d, raw_vals):
+        """Elaborate declarative IP definition `d` for instance `name`'s parameters `raw_vals`."""
+        import os
+        cache = self.__dict__.setdefault("_elaborated_cache", {})
+        key = json.dumps(raw_vals, sort_keys=True)
+        hit = cache.get(name)
+        if hit is not None and hit[0] is d and hit[1] == key and hit[2] == self.path:
+            return hit[3]
+        from . import axilgen as G
+        from . import ipwrap as W
+        from . import regtemplate as T
+        base_dir = os.path.dirname(os.path.abspath(self.path)) if self.path else ""
+        try:
+            param_names = {p["name"] for p in T.parameters(d.regspec)}
+            vals = {k: v for k, v in raw_vals.items() if k in param_names}
+            spec, _names, _layout = W.elaborate_spec(d.regspec, vals, base_dir=base_dir, module=d.name)
+            made = G.to_ipblock(spec, 0, with_spec=False)
+        except (G.SpecError, TypeError, KeyError, AttributeError, ValueError, OverflowError):
             return d
-        e = ((self.hdl_gen or {}).get("blocks") or {}).get(inst.name)
-        spec = e.get("regspec") if isinstance(e, dict) else None
-        return self._configured(inst.name, d, spec) if isinstance(spec, dict) else d
+        ip = IPBlock(d.name, 0, made.desc or d.desc, made.registers, d.source, d.version, regspec=spec.to_dict(),
+                     panel=d.panel, hdl_gen=d.hdl_gen, sources=list(d.sources))
+        cache[name] = (d, key, self.path, ip)
+        return ip
 
     def _configured(self, name, d, spec):
         """The register map of instance `name` that its HDL generator made from its settings (an IP

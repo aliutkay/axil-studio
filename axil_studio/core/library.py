@@ -116,11 +116,13 @@ class IPLibrary:
             data.get("name") or os.path.basename(path).split(".")[0], path, data.get("desc", ""),
             [LibEntry.from_dict(e) for e in data.get("entries", [])]))
 
+        base_dir = os.path.dirname(os.path.abspath(path)) if path else ""
+
         def check():
             filecheck.text(lib.name, "name")
             for i, e in enumerate(lib.entries):
-                filecheck.check_ip(e.ip, f"entries[{i}].ip")
+                filecheck.check_ip(e.ip, f"entries[{i}].ip", base_dir=base_dir)
                 if e.regspec is not None:
-                    filecheck.check_regspec(e.regspec, f"entries[{i}].regspec")
+                    filecheck.check_regspec(e.regspec, f"entries[{i}].regspec", base_dir=base_dir)
         filecheck.guard(tr("IP library"), check)
         return lib

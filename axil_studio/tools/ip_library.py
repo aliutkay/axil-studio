@@ -648,10 +648,16 @@ class IPLibraryPage(ToolPage):
         elif kind == "inst" and self._sel[1].ip:
             self.edit_register_map(self._sel[1].ip)
         elif kind == "lib":
+            from axil_studio.core import ipwrap as W
             lib, e = self._sel[1], self._sel[2]
-            spec = G.ModuleSpec.from_dict(e.regspec) if e.regspec else G.spec_from_ipblock(e.ip)
             w = self.open_tool("regmap")
-            w.page.load_spec(spec, tr("{1} from the library {0}").format(lib.name, e.version), lib.name)
+            label = tr("{1} from the library {0}").format(lib.name, e.version)
+            if W.is_ip_definition(e.regspec):
+                lib_dir = os.path.dirname(os.path.abspath(lib.path)) if getattr(lib, "path", None) else ""
+                w.page.load_spec(None, label, lib.name, template=e.regspec, base_dir=lib_dir)
+            else:
+                spec = G.ModuleSpec.from_dict(e.regspec) if e.regspec else G.spec_from_ipblock(e.ip)
+                w.page.load_spec(spec, label, lib.name)
 
     def open_in_hdl_generator(self):
         if self._sel and self._sel[0] == "proj":
