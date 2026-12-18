@@ -17,7 +17,8 @@ STUDIO = "@studio/"
 # HDL shipped with AXIL Studio that the generated files need (core/export.py)
 XBAR_SOURCES = ["@studio/hdl/vhdl/common/skidbuffer.vhd", "@studio/hdl/vhdl/interconnect/addrdecode.vhd",
                 "@studio/hdl/vhdl/interconnect/axilxbar.vhd"]
-CMD_SEQ_SOURCES = ["@studio/hdl/cmd_seq/rtl/cmd_seq_core.v", "@studio/hdl/cmd_seq/rtl/cmd_seq.v"]
+CMD_SEQ_SOURCES = ["@studio/hdl/vhdl/cmd_seq/cmd_seq_core.vhd",
+                   "@studio/hdl/vhdl/cmd_seq/cmd_seq.vhd"]
 SLAVE_SOURCES = ["@studio/hdl/vhdl/common/skidbuffer.vhd"]      # a generated slave with OPT_SKIDBUFFER
 RESET_BRIDGE_SOURCE = "@studio/hdl/vhdl/common/reset_bridge.vhd"
 

@@ -55,7 +55,7 @@ def test_every_window_opens_in_every_language(lang, tmp_path):
         "ctx = ProjectContext(); ctx.open(%r)\n"
         "h = hub.HubWindow(ctx)\n"
         "for t in hub.TOOLS: hub.ToolWindow(ctx, t.tool_id)\n"
-        "print(h.menuBar().actions()[0].text())\n") % (ROOT, os.path.join(ROOT, "examples", "gpio_demo.axproj.json"))
+        "print(h.menuBar().actions()[0].text())\n") % (ROOT, os.path.join(ROOT, "examples", "cmd_seq_rs485", "rs485_terminal.axproj.json"))
     env = dict(os.environ, AXIL_STUDIO_LANG=lang, QT_QPA_PLATFORM="offscreen", XDG_CONFIG_HOME=str(tmp_path))
     out = subprocess.run([sys.executable, "-c", script], env=env, capture_output=True, text=True, timeout=120)
     assert out.returncode == 0, out.stderr[-3000:]
@@ -149,9 +149,13 @@ def test_application_icon(qapp):
 
 
 # ------------------------------------------------------------------ hub start page
-def test_hub_shows_what_is_open(qapp, no_dialogs):
+def test_hub_shows_what_is_open(qapp, no_dialogs, tmp_path):
     from axil_studio import hub
+    from axil_studio.core import addrmap as A
+    from axil_studio.core import axilgen as G
+    from axil_studio.core.model import Project
     from axil_studio.project import ProjectContext
+    from tests.helpers import tiny_spec
     ctx = ProjectContext()
     h = hub.HubWindow(ctx)
     home = h.home
@@ -162,7 +166,12 @@ def test_hub_shows_what_is_open(qapp, no_dialogs):
     assert all(r.isEnabled() for r in home.cards) and not any(r.info.isVisibleTo(h) for r in home.cards)
     assert home.lib_btn.isVisibleTo(h) and not home.other_btn.isVisibleTo(h)
     assert h.windowTitle() == "AXIL Studio"
-    ctx.open(os.path.join(ROOT, "examples", "gpio_demo.axproj.json"))
+    demo = Project("GPIO demo", [G.to_ipblock(tiny_spec())], "")
+    A.add_instance(demo, demo.ips[0].name, "GPIO_0")
+    A.readdress(demo)
+    demo_path = tmp_path / "demo.axproj.json"
+    demo.save(str(demo_path))
+    ctx.open(str(demo_path))
     assert ctx.is_open and card.name.text() == ctx.project.name
     assert card.save_btn.isVisibleTo(h) and card.close_btn.isVisibleTo(h) and not card.open_btn.isVisibleTo(h)
     info = {r.tool_cls.tool_id: r.info.text() for r in home.cards}

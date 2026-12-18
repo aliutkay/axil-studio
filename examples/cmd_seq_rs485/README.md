@@ -60,42 +60,18 @@ PT_WR_RUN neden gerekli: PC'nin alt bloklara yazmaları (UART ayarı, rol deği�
 D-mem'i) çalışan SEQ_MAIN'in içinden geçer. PT_WR_RUN = 0 iken bunlar SLVERR alır. SEQ_MAIN
 çocukları da PT_WR_RUN ile başlatır; UART arayüzünden UART'lara erişebilmen için.
 
-## HDL (HDL Designer)
-`hdl/` içinde System Builder'ın bu proje için ürettikleri:
+## HDL (VHDL-93 Dışa Aktarım)
+`rs485_terminal.axproj.json` projesini **HDL Generator → Export all** ile dışa aktardığınızda tüm bloklar salt VHDL-93 olarak tek klasörde (`files.f` derleme sırasıyla) üretilir:
 
-| Dosya | Ne |
+| Klasör / Dosya | İçerik |
 |---|---|
-| `seq_main_cmd_seq_pk.v`, `seq_gpio_cmd_seq_pk.v`, `seq_uart_cmd_seq_pk.v` | Her sıralayıcının kendi bloğu; SELF_ID içinde (0x00, 0x02, 0x04), parametre / generic yok |
-| `axil_xbar_SEQ_MAIN_pk.v` (+ `.v`) | SEQ_MAIN'in altındaki 1×2 interconnect (SEQ_GPIO, SEQ_UART) |
-| `axil_xbar_SEQ_UART_pk.v` (+ `.v`) | SEQ_UART'ın altındaki 1×2 interconnect (UART1, UART2) |
+| `ip/common/` | `skidbuffer.vhd`, `reset_bridge.vhd` |
+| `ip/hexbus/` | Debug Bridge UART→AXI master (`hexbus_axil_top*.vhd`, `hexbus_pk.vhd`, `hexbus_axi.vhd`) |
+| `ip/cmd_seq/` | `cmd_seq_core.vhd`, `cmd_seq.vhd` ve her sıralayıcı için `seq_main_cmd_seq_pk.vhd`, `seq_gpio_cmd_seq_pk.vhd`, `seq_uart_cmd_seq_pk.vhd` (SELF_ID = 0x00, 0x02, 0x04 gömülü) |
+| `ip/interconnect/` | `addrdecode.vhd`, `axilxbar.vhd` ve alt sistemler için `axil_xbar_SEQ_MAIN*.vhd`, `axil_xbar_SEQ_UART*.vhd` |
+| `ip/axilgpio/` | `axilgpio.vhd`, `axilgpio_pk.vhd`, `gpio_pk.vhd`, `gpio_axi.vhd` |
+| `ip/uart/` | `ufifo.vhd`, `rxuart.vhd`, `txuart_v2.vhd`, `axiluart_v2.vhd`, `uart_phy_adapter.vhd`, `axiluart_phy*.vhd`, `uart1_pk.vhd`, `uart2_pk.vhd` |
 
-Üç sıralayıcının **üçü de `hdl/cmd_seq_pk.v`'yi kullanamaz**: o blok SELF_ID = 0 ile üretilmiş.
-SEQ_GPIO ve SEQ_UART kendi register'larına cevap vermez. Her sıralayıcıya kendi `seq_*_cmd_seq_pk`
-bloğunu koy. System Builder artık bunları her komut sıralayıcı alt sistem için
-`<alt sistem>_cmd_seq_pk.v` olarak üretiyor. `_inst.v` dosyaları şablondur, derlemeye ekleme.
+Bağlantı: `seq_main_cmd_seq_pk` `MASTER_AXI` → `axil_xbar_SEQ_MAIN_pk` `MASTER0`; `SLAVE0` → `seq_gpio_cmd_seq_pk`, `SLAVE1` → `seq_uart_cmd_seq_pk`; `seq_gpio` `MASTER_AXI` → `gpio_pk`; `seq_uart` `MASTER_AXI` → `axil_xbar_SEQ_UART_pk` `MASTER0`; `SLAVE0` → `uart1_pk`, `SLAVE1` → `uart2_pk`.
 
-Bağlantı: `seq_main` `MASTER_AXI` → `axil_xbar_SEQ_MAIN_pk` `MASTER0`; `SLAVE0` → `seq_gpio`
-`SLAVE_AXI`, `SLAVE1` → `seq_uart` `SLAVE_AXI`; `seq_gpio` `MASTER_AXI` → `axilgpio_pk`;
-`seq_uart` `MASTER_AXI` → `axil_xbar_SEQ_UART_pk` `MASTER0`; `SLAVE0` → UART1, `SLAVE1` → UART2.
-Çekirdekler: `hdl/cmd_seq/rtl/cmd_seq.v`, `cmd_seq_core.v` ve `hdl/v2005` (interconnect, gpio,
-uart_phy, wbuart32, common).
-
-## Simülasyon
-`sim/run_rs485.py` (testlerde de çalışır) bu tasarımı yukarıdaki bloklarla kurar ve gerçek RS-485
-baytlarıyla dener:
-- UART1'e `3` → UART2'den `OK: 3` CR LF, LED 3 kez; `A` → 1 kez; CR → cevap yok. UART1 DE sürmez.
-- PC çalışırken rolleri değiştirir (SEQ_MAIN'in içinden) → UART2'ye `2` → UART1'den `OK: 2`, LED
-  2 kez; artık UART1 sürer.
-- Sayaçlar, bus hatası yok, üç sıralayıcı hâlâ çalışıyor.
-
-```
-python3 examples/cmd_seq_rs485/sim/run_rs485.py              # UART bit başına 16 çevrim, ~5 s
-python3 examples/cmd_seq_rs485/sim/run_rs485.py --real-baud  # 434 (115200 @ 50 MHz), ~1 dk
-```
-
-Not: ZipCPU'nun alıcısı resetten sonra hattı ~16 bit süresi boşta görene kadar bayt almaz.
-Kart açılır açılmaz gelen ilk bayt kaybolabilir; terminalden yazarken fark edilmez.
-
-## Aynı donanımla başka program
-`examples/cmd_seq_loopback`: UART'lar dışarıdan loopback'e bağlanır. İki yön de test edilir; geçen
-turda LED 0, kalan turda LED 1 yanar. FPGA aynı kalır, yalnızca üç programı yüklemek yeterli.
+Not: ZipCPU'nun alıcısı resetten sonra hattı ~16 bit süresi boşta görene kadar bayt almaz. Kart açılır açılmaz gelen ilk bayt kaybolabilir; terminalden yazarken fark edilmez.

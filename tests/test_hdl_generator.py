@@ -67,31 +67,23 @@ def test_hexbus_and_gpio_values():
 
 def test_blocks_compile(tmp_path):
     gens = _gens()
-    hb_files = [f"{V}/hexbus/{f}" for f in os.listdir(f"{V}/hexbus") if f.startswith(("hexbus_axil_top.", "hb"))] \
-        + [f"{V}/wbuart32/rxuartlite.v", f"{V}/wbuart32/txuartlite.v"]
     for name, gid, st in (("UART1", "uart", {"baud": 9600, "fifo": 64}),
                           ("LEDS", "axilgpio", {"outputs": 4, "inputs": 2}),
                           ("DBG", "hexbus_axil_top", {"clock_mhz": 100})):
         r = GN.run_batch(gens[gid], _req(name, gid, st))
         p = GN.write_block(gens[gid], name, r["params"], str(tmp_path), r["summary"])
         text = open(p, encoding="utf-8").read()
-        if gens[gid].is_vhdl:
-            assert os.path.basename(p) == f"{name.lower()}_pk.vhd" and f"entity {name.lower()}_pk is" in text
-            if GHDL:
-                work = tmp_path / f"work_{name.lower()}"
-                work.mkdir()
-                ar = subprocess.run([GHDL, "-a", "--std=93", "-Wall", f"--workdir={work}"] + gens[gid].vhdl_sources + [p],
-                                    capture_output=True, text=True)
-                assert ar.returncode == 0 and not ar.stderr.strip(), ar.stdout + ar.stderr
-                er = subprocess.run([GHDL, "-e", "--std=93", f"--workdir={work}", f"{name.lower()}_pk"],
-                                    cwd=work, capture_output=True, text=True)
-                assert er.returncode == 0 and not er.stderr.strip(), er.stdout + er.stderr
-        else:
-            assert os.path.basename(p) == f"{name.lower()}_pk.v" and f"module {name.lower()}_pk (" in text
-            if IVERILOG:
-                res = subprocess.run(["iverilog", "-g2005", "-o", os.devnull, "-s", f"{name.lower()}_pk", p] + hb_files,
-                                     capture_output=True, text=True)
-                assert res.returncode == 0, res.stderr
+        assert gens[gid].is_vhdl
+        assert os.path.basename(p) == f"{name.lower()}_pk.vhd" and f"entity {name.lower()}_pk is" in text
+        if GHDL:
+            work = tmp_path / f"work_{name.lower()}"
+            work.mkdir()
+            ar = subprocess.run([GHDL, "-a", "--std=93", "-Wall", f"--workdir={work}"] + gens[gid].vhdl_sources + [p],
+                                capture_output=True, text=True)
+            assert ar.returncode == 0 and not ar.stderr.strip(), ar.stdout + ar.stderr
+            er = subprocess.run([GHDL, "-e", "--std=93", f"--workdir={work}", f"{name.lower()}_pk"],
+                                cwd=work, capture_output=True, text=True)
+            assert er.returncode == 0 and not er.stderr.strip(), er.stdout + er.stderr
     assert "o_gpio        : out std_logic_vector(3 downto 0)" in (tmp_path / "leds_pk.vhd").read_text(encoding="utf-8")
 
 
@@ -127,7 +119,7 @@ def test_rows_store_and_generate_all(tmp_path):
     GN.blocks(p)["DBG"] = {"generator": "hexbus_axil_top", "settings": {"clock_mhz": 50}, "free": True}
     GN.blocks(p)["UART1"] = {"generator": "uart", "settings": {"line": "rs485_4w", "baud": 57600}}
     paths, errors = GN.generate_all(p, _gens(), str(tmp_path))
-    assert not errors and sorted(os.path.basename(x) for x in paths) == ["dbg_pk.v", "gpio_pk.vhd", "hexbus_pk.v",
+    assert not errors and sorted(os.path.basename(x) for x in paths) == ["dbg_pk.vhd", "gpio_pk.vhd", "hexbus_pk.vhd",
                                                                         "uart1_pk.vhd", "uart2_pk.vhd"]
     e = p.hdl_gen["blocks"]["UART1"]
     assert e["summary"].startswith("57600 8N1") and e["params"]["DEF_CTRL"] == "32'h000000C2"
@@ -187,10 +179,10 @@ def test_tool_page(qapp, no_dialogs, monkeypatch, tmp_path):
     # then everything
     res = page.export_all()
     assert res is not None and not res["kept"]
-    assert (tmp_path / "ip" / "DBG" / "dbg_pk.v").exists() and (tmp_path / "ip" / "hexbus" / "hexbus_pk.v").exists()
+    assert (tmp_path / "ip" / "DBG" / "dbg_pk.vhd").exists() and (tmp_path / "ip" / "hexbus" / "hexbus_pk.vhd").exists()
     assert (tmp_path / "ip" / "common" / "reset_bridge.vhd").exists()
     listed = (tmp_path / "files.f").read_text().split()
-    assert listed[0] == "ip/common/skidbuffer.vhd" and "ip/DBG/dbg_pk.v" in listed
+    assert listed[0] == "ip/common/skidbuffer.vhd" and "ip/DBG/dbg_pk.vhd" in listed
     # a selected export later keeps the other files and their place in files.f
     page.export_selected(page.block("seq:SEQ_MAIN"))
     assert (tmp_path / "files.f").read_text().split() == listed
@@ -198,7 +190,7 @@ def test_tool_page(qapp, no_dialogs, monkeypatch, tmp_path):
     page.remove_block()
     assert not page.select("DBG")
     res = page.export_all()                       # the block's files go
-    assert "ip/DBG/dbg_pk.v" in res["removed"] and not (tmp_path / "ip" / "DBG").exists()
+    assert "ip/DBG/dbg_pk.vhd" in res["removed"] and not (tmp_path / "ip" / "DBG").exists()
     page.shutdown()
 
 
@@ -276,13 +268,18 @@ def test_window_runs(qapp, tmp_path):
 def test_tool_page_ip_settings(qapp, no_dialogs):
     """A slave made from a register map keeps the packed-wrapper option and shows its HDL spec; an IP
     can be added from the Add block dialog's choices."""
+    from axil_studio.core import addrmap as A
+    from axil_studio.core import axilgen as G
     from axil_studio.project import ProjectContext
     from axil_studio.tools.hdl_generator import HdlGeneratorPage
+    from tests.helpers import tiny_spec
 
     ctx = ProjectContext(qapp)
-    ctx.project = Project.load(os.path.join(ROOT, "examples", "gpio_demo.axproj.json"))
-    gpio = ctx.project.get_ip("GPIO")
-    gpio.sources, gpio.hdl_gen = [], ""             # its slave is generated from the register map
+    gpio = G.to_ipblock(tiny_spec("GPIO"))
+    p = Project("gpio_demo", [gpio], "")
+    A.add_instance(p, "GPIO", "GPIO_0")
+    A.readdress(p)
+    ctx.project = p
     page = HdlGeneratorPage(ctx)
     assert page.select("GPIO")
     assert page.slave_ip() is gpio and not page.packed_cb.isHidden() and page.packed_cb.isChecked()

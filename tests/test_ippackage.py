@@ -14,7 +14,7 @@ from axil_studio import interfaces
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 
-def test_builtin_packages_follow_the_layout():
+def test_builtin_packages_follow_the_layout(tmp_path):
     pkgs = {p.id: p for p in PK.builtin()}
     assert {"axilgpio", "uart"} <= set(pkgs)
     for p in pkgs.values():
@@ -28,7 +28,9 @@ def test_builtin_packages_follow_the_layout():
                 assert s.startswith("@studio/hdl/") or path.startswith(p.path("hdl")), s
     assert pkgs["uart"].has_interface()
     assert PK.of_library(pkgs["axilgpio"].library).id == "axilgpio"
-    assert PK.of_library(os.path.join(ROOT, "examples", "cmd_seq", "cmd_seq.axlib.json")) is None
+    plain = tmp_path / "plain.axlib.json"
+    IPLibrary("P", str(plain)).save()
+    assert PK.of_library(str(plain)) is None
 
 
 def test_generators_and_interfaces_found_in_packages_once():

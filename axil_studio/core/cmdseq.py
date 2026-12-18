@@ -152,83 +152,88 @@ def _has_xbar(project, inst):
     return addrmap.has_xbar(project, inst)
 
 
+def _vhdl_entity():
+    import os
+    from axil_studio import ROOT
+    from . import vhdlparse
+    src = os.path.join(ROOT, "hdl", "vhdl", "cmd_seq", "cmd_seq.vhd")
+    with open(src, encoding="utf-8") as fh:
+        return vhdlparse.parse_entity(fh.read())
+
+
 def instance_template(inst, project=None):
-    """Verilog instance of cmd_seq for a command sequencer subsystem (parameters filled in)."""
+    """VHDL-93 instance of cmd_seq for a command sequencer subsystem (generics filled in)."""
+    from . import vhdlparse
     s = settings(inst)
     n = inst.name
+    nl = n.lower()
     xb = inst.xbar_module
+    values = address_params(inst, project)
+    values.update({k: s[k] for k in ("IMEM_AW", "DMEM_AW", "PT_TIMEOUT", "BUS_TIMEOUT")})
+    port_map = {"S_AXI_ACLK": "clk", "S_AXI_ARESETN": "rst_n"}
+    for ch in ("AWVALID", "AWREADY", "AWADDR", "AWPROT", "WVALID", "WREADY", "WDATA", "WSTRB",
+               "BVALID", "BREADY", "BRESP", "ARVALID", "ARREADY", "ARADDR", "ARPROT",
+               "RVALID", "RREADY", "RDATA", "RRESP"):
+        port_map[f"S_AXI_{ch}"] = f"{nl}_s_{ch.lower()}"
+        port_map[f"M_AXI_{ch}"] = f"{nl}_m_{ch.lower()}"
+    port_map.update({
+        "i_sys_halt": "'0'",
+        "i_sys_run": "'0'",
+        "i_ev": 'x"00"',
+        "o_ev": "open",
+        "o_irq": f"{nl}_irq",
+    })
     lines = [
-        f"// cmd_seq of subsystem {n}: window {hex32(inst.base)}, own registers {hex32(inst.base)} - "
+        f"-- cmd_seq of subsystem {n}: window {hex32(inst.base)}, own registers {hex32(inst.base)} - "
         f"{hex32(inst.base + OWN_WINDOW - 1)}",
-        f"// S_AXI_*: the {n} port of the upper interconnect; M_AXI_*: "
+        "-- S_AXI_*: the {0} port of the upper interconnect; M_AXI_*: ".format(n)
         + (f"MASTER0 of {xb}." if _has_xbar(project, inst) else "the subsystem's only slave (no interconnect)."),
-        f"// Files: hdl/cmd_seq/rtl/cmd_seq.v, cmd_seq_core.v (HDL Designer: {pk_name(inst)}.v, its",
-        "// settings built in). This is a template to paste into a module, not a file to compile.",
-        "cmd_seq #(",
-    ] + [f"    .{k:<11} ({v})," for k, v in address_params(inst, project).items()] + [
-        f"    .IMEM_AW     ({s['IMEM_AW']}),",
-        f"    .DMEM_AW     ({s['DMEM_AW']}),",
-        f"    .PT_TIMEOUT  ({s['PT_TIMEOUT']}),",
-        f"    .BUS_TIMEOUT ({s['BUS_TIMEOUT']})",
-        f") u_{n.lower()}_seq (",
-        "    .S_AXI_ACLK    (clk),",
-        "    .S_AXI_ARESETN (rst_n),",
-    ]
-    for ch in ("AWVALID", "AWREADY", "AWADDR", "AWPROT", "WVALID", "WREADY", "WDATA", "WSTRB",
-               "BVALID", "BREADY", "BRESP", "ARVALID", "ARREADY", "ARADDR", "ARPROT",
-               "RVALID", "RREADY", "RDATA", "RRESP"):
-        lines.append(f"    .S_AXI_{ch:<8}({n.lower()}_s_{ch.lower()}),")
-    for ch in ("AWVALID", "AWREADY", "AWADDR", "AWPROT", "WVALID", "WREADY", "WDATA", "WSTRB",
-               "BVALID", "BREADY", "BRESP", "ARVALID", "ARREADY", "ARADDR", "ARPROT",
-               "RVALID", "RREADY", "RDATA", "RRESP"):
-        lines.append(f"    .M_AXI_{ch:<8}({n.lower()}_m_{ch.lower()}),")
-    lines += [
-        f"    .i_sys_halt    (1'b0),       // level: pause all sequencers",
-        f"    .i_sys_run     (1'b0),       // pulse: start all sequencers",
-        f"    .i_ev          (8'h00),",
-        f"    .o_ev          (),",
-        f"    .o_irq         ({n.lower()}_irq)",
-        ");",
+        f"-- Files: hdl/vhdl/cmd_seq/cmd_seq_core.vhd, cmd_seq.vhd (HDL Designer: {pk_name(inst)}.vhd, its",
+        "-- settings built in). This is a template to paste into an architecture, not a file to compile.",
+        vhdlparse.gen_vhdl_inst(_vhdl_entity(), f"u_{nl}_seq", params=values, port_map=port_map, indent=""),
     ]
     return "\n".join(lines) + "\n"
 
 
 def template_name(inst):
-    return f"{inst.name.lower()}_cmd_seq_inst.v"
+    return f"{inst.name.lower()}_cmd_seq_inst.vhd"
 
 
 def pk_name(inst):
-    """Module (and file) name of the subsystem's HDL Designer block."""
+    """Entity (and file) name of the subsystem's HDL Designer block."""
     return f"{inst.name.lower()}_cmd_seq_pk"
 
 
 def pk_wrapper(inst, project=None):
-    """<subsystem>_cmd_seq_pk.v: cmd_seq with packed AXI ports and no parameters (no generics for a
-    VHDL top), SELF_ID and the subsystem's settings built in. One module per sequencer, so several
-    sequencers with different SELF_IDs can sit in one design."""
-    import os
-    from . import axilpack
-    src = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))),
-                       "hdl", "cmd_seq", "rtl", "cmd_seq.v")
-    with open(src, encoding="utf-8") as fh:
-        info = axilpack.parse_module(fh.read(), "cmd_seq")
+    """<subsystem>_cmd_seq_pk.vhd: parameterless VHDL-93 cmd_seq wrapper with packed AXI ports,
+    SELF_ID and the subsystem's settings built in. One entity per sequencer, so several sequencers
+    with different SELF_IDs can sit in one design."""
+    from . import vhdlparse
     s = settings(inst)
     values = address_params(inst, project)
+    if project is None:
+        values.setdefault("ADDR_CHECK", 0)
+        values.setdefault("SELF_HI", "8'h00")
+        values.setdefault("FWD_BASE", "32'h00000000")
+        values.setdefault("FWD_MASK", "32'h00000000")
     values.update({k: s[k] for k in ("IMEM_AW", "DMEM_AW", "PT_TIMEOUT", "BUS_TIMEOUT")})
-    text = axilpack.gen_pack_wrapper(info, pk_name(inst), values)
-    return text.replace("// HDL Designer block: cmd_seq with packed AXI4-Lite ports",
-                        f"// HDL Designer block of the command sequencer subsystem {inst.name} "
-                        f"(base {hex32(inst.base)}):\n// cmd_seq with packed AXI4-Lite ports", 1)
+    return vhdlparse.gen_vhdl_pack_wrapper(
+        _vhdl_entity(),
+        pk_name(inst),
+        params=values,
+        summary=f"cmd_seq subsystem {inst.name} (base {hex32(inst.base)})",
+    )
 
 
 def write_templates(project, outdir):
-    """For every command sequencer subsystem: <subsystem>_cmd_seq_pk.v (HDL Designer block, settings
-    built in) and <subsystem>_cmd_seq_inst.v (Verilog instance template); returns the paths."""
+    """For every command sequencer subsystem: <subsystem>_cmd_seq_pk.vhd (HDL Designer block,
+    settings built in) and <subsystem>_cmd_seq_inst.vhd (VHDL instance template); returns the paths."""
     import os
     paths = []
     for b in project.bridges():
         if b.sequencer:
-            for name, text in ((f"{pk_name(b)}.v", pk_wrapper(b, project)), (template_name(b), instance_template(b, project))):
+            for name, text in ((f"{pk_name(b)}.vhd", pk_wrapper(b, project)),
+                               (template_name(b), instance_template(b, project))):
                 path = os.path.join(outdir, name)
                 with open(path, "w", encoding="utf-8", newline="\n") as fh:
                     fh.write(text)

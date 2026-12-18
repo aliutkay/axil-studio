@@ -173,13 +173,13 @@ def _parse_vhdl_entity_ports(text, entity_name):
 
 
 def test_examples_have_expected_crossbars():
-    assert len(EXAMPLE_SPECS) >= 4
+    assert len(EXAMPLE_SPECS) >= 2
     rs485 = Project.load(os.path.join(ROOT, "examples", "cmd_seq_rs485", "rs485_terminal.axproj.json"))
-    gpio_demo = Project.load(os.path.join(ROOT, "examples", "gpio_demo.axproj.json"))
+    uart_demo = Project.load(os.path.join(ROOT, "ips", "uart", "examples", "uart_demo.axproj.json"))
     # slaves_from_project returns the top-level bus slaves
-    top_slaves = X.slaves_from_project(gpio_demo)
+    top_slaves = X.slaves_from_project(uart_demo)
     assert [(s.name, s.base, s.mask) for s in top_slaves] == [
-        (s.name, s.base, s.mask) for s in H.project_xbar_specs(gpio_demo)[0].slaves
+        (s.name, s.base, s.mask) for s in H.project_xbar_specs(uart_demo)[0].slaves
     ]
     assert [s.module for s in H.project_xbar_specs(rs485)] == ["axil_xbar_SEQ_MAIN", "axil_xbar_SEQ_UART"]
 

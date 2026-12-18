@@ -27,8 +27,7 @@ def _plan(path):
 
 
 def test_every_project_ip_lists_existing_sources():
-    for lib in ("examples/cmd_seq/cmd_seq.axlib.json", "ips/axilgpio/axilgpio.axlib.json",
-                "ips/uart/uart.axlib.json"):
+    for lib in ("ips/axilgpio/axilgpio.axlib.json", "ips/uart/uart.axlib.json"):
         path = os.path.join(ROOT, lib)
         for e in IPLibrary.load(path).entries:
             assert e.ip.sources, e.name
@@ -56,7 +55,8 @@ def test_library_import_and_save_as_rebase_sources(qapp, tmp_path):
     (tmp_path / "lib" / "rtl").mkdir(parents=True)
     (tmp_path / "lib" / "rtl" / "my_core.v").write_text("module my_core; endmodule\n")
     lib = IPLibrary("L", str(tmp_path / "lib" / "my.axlib.json"))
-    src = Project.load(os.path.join(EX, "gpio_demo.axproj.json")).ips[0]
+    import copy
+    src = copy.deepcopy(Project.load(RS485).get_ip("axilgpio"))
     src.name, src.sources = "MYIP", ["rtl/my_core.v"]
     lib.put(LibEntry(src))
     lib.save()
@@ -84,9 +84,15 @@ def test_one_copy_of_every_file_and_compile_order():
     uart = [i.name for i in pl.in_group("uart")]
     assert uart.index("axiluart_phy.vhd") < uart.index("uart1_pk.vhd")   # sources before the blocks
     assert not any(n.endswith(("_inst.v", "_tb.v", "_inst.vhd", "_tb.vhd", ".md", ".json")) for n in names)
-    # Only cmd_seq and hexbus emit Verilog
-    v_groups = {i.group for i in pl.items if i.name.endswith(".v")}
-    assert v_groups == {"hexbus", "cmd_seq"}
+    # 100% VHDL export: zero Verilog files anywhere
+    assert not any(i.name.endswith((".v", ".sv")) for i in pl.items)
+    hb_names = {i.name for i in pl.in_group("hexbus")}
+    assert {"hexbus_axil_top.vhd", "hexbus_axil_top_pk.vhd", "hexbus_pk.vhd", "hexbus_axi.vhd"} <= hb_names
+    cs_names = {i.name for i in pl.in_group("cmd_seq")}
+    assert cs_names == {
+        "cmd_seq_core.vhd", "cmd_seq.vhd",
+        "seq_main_cmd_seq_pk.vhd", "seq_gpio_cmd_seq_pk.vhd", "seq_uart_cmd_seq_pk.vhd",
+    }
 
 
 def test_conflicting_files_stop_the_export(tmp_path):
@@ -144,14 +150,15 @@ def test_write_keeps_unchanged_files_and_cleans_up_only_its_own(tmp_path):
 
 @pytest.mark.skipif(not shutil.which("ghdl"), reason="needs ghdl")
 def test_exported_design_analyzes_and_elaborates_ghdl(tmp_path):
-    """Exported VHDL files analyze in files.f order and tops elaborate cleanly with GHDL."""
+    """Exported VHDL files analyze in files.f order and all tops elaborate cleanly with GHDL."""
     pl = _plan(RS485)
     assert not pl.errors
     rs_dir = tmp_path / "rs485"
     E.write(pl, str(rs_dir))
     files = (rs_dir / E.FILELIST).read_text().split()
-    vhds = [str(rs_dir / f) for f in files if f.endswith((".vhd", ".vhdl"))]
-    assert vhds and not any(os.path.basename(f) == "skidbuffer.v" for f in files)
+    assert files and all(f.endswith((".vhd", ".vhdl")) for f in files), files
+    assert not any(f.endswith((".v", ".sv")) for f in files), files
+    vhds = [str(rs_dir / f) for f in files]
     work = rs_dir / "work"
     work.mkdir()
     res = subprocess.run(["ghdl", "-a", "--std=93", "-Wall", f"--workdir={work}"] + vhds,
@@ -159,6 +166,8 @@ def test_exported_design_analyzes_and_elaborates_ghdl(tmp_path):
     assert res.returncode == 0 and not res.stderr.strip(), res.stdout + res.stderr
     for top in ("axil_xbar_SEQ_MAIN", "axil_xbar_SEQ_MAIN_pk",
                 "axil_xbar_SEQ_UART", "axil_xbar_SEQ_UART_pk",
+                "seq_main_cmd_seq_pk", "seq_gpio_cmd_seq_pk", "seq_uart_cmd_seq_pk",
+                "hexbus_pk", "hexbus_axi",
                 "uart1_pk", "uart2_pk", "gpio_pk"):
         er = subprocess.run(["ghdl", "-e", "--std=93", f"--workdir={work}", top],
                             cwd=work, capture_output=True, text=True)
@@ -171,13 +180,11 @@ def test_pure_vhdl_project_exports_no_verilog(tmp_path):
     from axil_studio.core import axilgen as G
     from tests.helpers import tiny_spec
 
-    p = Project.load(os.path.join(EX, "gpio_demo.axproj.json"))
-    p.interconnect = {"masters": [{"name": "cpu"}]}
     gpio_lib_dir = os.path.join(ROOT, "ips", "axilgpio")
     gpio_ip = IPLibrary.load(os.path.join(gpio_lib_dir, "axilgpio.axlib.json")).entries[0].definition()
     gpio_ip.sources = SRC.rebase(gpio_ip.sources, gpio_lib_dir, str(tmp_path))
-    p.ips[0] = gpio_ip
-    p.instances[0].ip = gpio_ip.name
+    p = Project("gpio_test", [gpio_ip], "", interconnect={"masters": [{"name": "cpu"}]})
+    A.add_instance(p, gpio_ip.name, "GPIO_0")
     custom = G.to_ipblock(tiny_spec())
     p.ips.append(custom)
     A.add_instance(p, custom.name, "REG_0")

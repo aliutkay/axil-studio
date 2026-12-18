@@ -15,12 +15,8 @@ show the selected block, its actions and the selected file. Blocks can be export
 or in a small built-in editor.
 """
 
-import copy
 import os
 import re
-import shutil
-import subprocess
-import tempfile
 
 from PySide6.QtCore import QPoint, Qt
 from PySide6.QtGui import QColor
@@ -76,7 +72,6 @@ class HdlGeneratorPage(ToolPage):
         self._checked = set()           # keys of the blocks ticked for "Export selected"
         self._jobs = ui.Async(self)
         self._editors = []
-        self.has_iverilog = bool(shutil.which("iverilog"))
         bar = self.header
         bar.add(tr("Add block…"), "plus", self.add_block,
                 tr("An IP with a register map, a generator block or a ready-made module "
@@ -161,12 +156,9 @@ class HdlGeneratorPage(ToolPage):
         arow.setSpacing(6)
         self.d_regmap = ui.button(tr("Edit register map"), "regmap", None, lambda: self._edit_regmap())
         self.d_export = ui.button(tr("Export this block"), "play", None, lambda: self.export_selected(self._block()))
-        self.tb_btn = ui.button(tr("Run testbench"), "play", None, self.run_testbench,
-                                tr("Self-checking testbench of the slave, with iverilog") if self.has_iverilog
-                                else tr("iverilog not found"))
         self.d_ic = ui.button(tr("Connections in the System Builder…"), "system", None, lambda: self.open_tool("interconnect"))
         self.rm_btn = ui.button(tr("Remove"), "trash", "ghost", self.remove_block)
-        for b in (self.d_regmap, self.d_export, self.tb_btn, self.d_ic, self.rm_btn):
+        for b in (self.d_regmap, self.d_export, self.d_ic, self.rm_btn):
             arow.addWidget(b)
         arow.addStretch(1)
         card.lay.addLayout(arow)
@@ -550,8 +542,6 @@ class HdlGeneratorPage(ToolPage):
         self.d_export.setVisible(b is not None and bool(b.files))
         self.d_ic.setVisible(b is not None and b.section in ("masters", "xbars"))
         ip = self.slave_ip()
-        self.tb_btn.setVisible(ip is not None)
-        self.tb_btn.setEnabled(self.has_iverilog and ip is not None)
         xbar = b is not None and b.kind == "xbar"
         self.packed_cb.setVisible((ip is not None and b.kind == "slave") or xbar)   # "ip": its generator decides
         self.packed_cb.setToolTip(tr("For every interconnect: besides the crossbar with separate AXI ports, also a block with packed\nREQ / RSP ports (<module>_pk.vhd) for HDL Designer.") if xbar else
@@ -788,7 +778,6 @@ class HdlGeneratorPage(ToolPage):
                 a = m.addAction(self.packed_cb.text(), lambda: self.packed_cb.setChecked(not self.packed_cb.isChecked()))
                 a.setCheckable(True)
                 a.setChecked(self.packed_cb.isChecked())
-            self._act(m, tr("Run testbench"), self.run_testbench, "" if self.has_iverilog else tr("iverilog not found"))
         if b.section in ("masters", "xbars"):
             m.addAction(tr("Connections in the System Builder…"), lambda: self.open_tool("interconnect"))
         m.addSeparator()
@@ -924,42 +913,6 @@ class HdlGeneratorPage(ToolPage):
         lines += ["", tr("Add the files listed in {0} to the HDL project, in that order. Use *_pk.vhd in HDL Designer or *_axi.vhd with plain AXI ports (Libero, Quartus).").format(E.FILELIST)]
         QMessageBox.information(self, tr("Export complete"), "\n".join(lines))
         return res
-
-    # ------------------------------------------------------------ testbench of a generated slave
-    def run_testbench(self):
-        ip = self.slave_ip()
-        if ip is None:
-            return
-        spec = G.spec_from_ipblock(copy.deepcopy(ip))
-        if spec.validate():
-            return QMessageBox.warning(self, self.title, tr("The register map has errors. Fix them in the Register Map Editor and try again."))
-        d = tempfile.mkdtemp(prefix="axil_tb_")
-        self.status(tr("Running the testbench…"), 0)
-
-        def job():
-            m = spec.module
-            for fname, text in H.verilog(H.ip_hdlspec(spec)).items():
-                with open(os.path.join(d, fname), "w", encoding="utf-8", newline="\n") as fh:
-                    fh.write(text)
-            exe = os.path.join(d, f"{m}_tb.vvp")
-            v_hdl = [f"{m}_pk.v", f"{m}.v"] if spec.packed else [f"{m}.v"]
-            srcs = [os.path.join(d, x) for x in [f"{m}_tb.v"] + v_hdl]
-            subprocess.run(["iverilog", "-g2012", "-o", exe] + srcs, check=True, capture_output=True, text=True)
-            return subprocess.run(["vvp", "-n", exe], capture_output=True, text=True, timeout=120).stdout
-
-        def ok(out):
-            lines = [ln for ln in out.splitlines() if ln.startswith(("FAIL", "TIMEOUT")) or "checks" in ln]
-            summary = lines[-1] if lines else out[-500:]
-            self.status(summary)
-            box = QMessageBox.information if "PASSED" in summary else QMessageBox.critical
-            box(self, "Testbench", "\n".join(lines[-20:]) or out[-2000:])
-
-        def err(exc):
-            self.status(tr("Testbench failed"))
-            msg = exc.stderr[-2000:] if isinstance(exc, subprocess.CalledProcessError) else str(exc)
-            QMessageBox.critical(self, "Testbench", msg)
-
-        self._jobs.run(job, ok, err)
 
     # ------------------------------------------------------------ HDL Designer block of a ready-made entity
     def pack_existing(self):

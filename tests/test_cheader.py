@@ -48,5 +48,6 @@ def test_header_compiles(tmp_path):
 def test_command_line(tmp_path):
     from axil_studio.core import cheader
     out = tmp_path / "x.h"
-    assert cheader.main([os.path.join(ROOT, "examples", "gpio_demo.axproj.json"), "-o", str(out)]) == 0
-    assert "#define GPIO_0_BASE" in out.read_text()
+    assert cheader.main([os.path.join(ROOT, "examples", "cmd_seq_rs485", "rs485_terminal.axproj.json"), "-o", str(out)]) == 0
+    hdr = out.read_text()
+    assert "#define GPIO_BASE" in hdr and "#define SEQ_MAIN_BASE" in hdr

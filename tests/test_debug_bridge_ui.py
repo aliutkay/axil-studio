@@ -276,7 +276,7 @@ def test_board_id_and_auto_reconnect(qapp, no_dialogs):
     from axil_studio.project import ProjectContext
     from axil_studio.tools.debug_bridge import DebugBridgePage
     ctx = ProjectContext(qapp)
-    ctx.project = Project.load(os.path.join(ROOT, "examples", "cmd_seq", "cmd_seq_demo.axproj.json"))
+    ctx.project = Project.load(os.path.join(ROOT, "tests", "data", "cmd_seq_demo.axproj.json"))
     page = DebugBridgePage(ctx)
     try:
         label, addr, expected = page.id_register()

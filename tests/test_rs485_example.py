@@ -2,20 +2,18 @@
 answers and blinks an LED."""
 
 import os
-import shutil
+import re
 import sys
-
-import pytest
 
 from axil_studio.core import addrmap as A
 from axil_studio.core import cmdseq
-from axil_studio.core import xbargen as X
+from axil_studio.core import export as E
+from axil_studio.core import generators as GN
 from axil_studio.core.model import Project
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 EX = os.path.join(ROOT, "examples", "cmd_seq_rs485")
-sys.path.insert(0, os.path.join(EX, "sim"))
-sys.path.insert(1, os.path.join(ROOT, "interfaces", "cmd_seq"))
+sys.path.insert(0, os.path.join(ROOT, "interfaces", "cmd_seq"))
 PROGS = ("seq_main.s", "seq_gpio.s", "seq_uart.s")
 
 
@@ -48,37 +46,39 @@ def test_programs_assemble_in_the_window():
         assert [w for _, w, _ in a] == [w for _, w, _ in b] and len(b) < 512, f
 
 
-def test_generated_hdl_is_current():
-    """examples/cmd_seq_rs485/hdl = what the System Builder writes for the project."""
+def test_exported_vhdl_is_complete_and_valid(tmp_path):
+    """Full VHDL-93 export of examples/cmd_seq_rs485 produces only .vhd files and passes V4 checks."""
+    from tests import test_vhdl_rules as vhdl_rules
+
     p = _project()
-    want = {}
-    for b in A.xbar_levels(p):
-        if b is None:
-            continue
-        sp = A.xbar_spec(p, b, "packed")
-        want[f"{sp.module}.v"] = X.gen_xbar(sp)
-        want[f"{sp.module}_pk.v"] = X.gen_xbar_pk(sp)
-    for n in ("SEQ_MAIN", "SEQ_GPIO", "SEQ_UART"):
-        inst = p.get_instance(n)
-        want[f"{cmdseq.pk_name(inst)}.v"] = cmdseq.pk_wrapper(inst, p)
-    d = os.path.join(EX, "hdl")
-    assert sorted(os.listdir(d)) == sorted(want)
-    for name, text in want.items():
-        with open(os.path.join(d, name), encoding="utf-8") as fh:
-            assert fh.read() == text, name
+    pl = E.plan(p, GN.discover()[0], EX)
+    assert not pl.errors, pl.errors
+    out = tmp_path / "export"
+    E.write(pl, str(out))
+    listed = (out / E.FILELIST).read_text(encoding="utf-8").split()
+    assert listed and all(f.endswith((".vhd", ".vhdl")) for f in listed), listed
+    names = {os.path.basename(f) for f in listed}
+    assert {
+        "axil_xbar_SEQ_MAIN.vhd", "axil_xbar_SEQ_MAIN_pk.vhd",
+        "axil_xbar_SEQ_UART.vhd", "axil_xbar_SEQ_UART_pk.vhd",
+        "seq_main_cmd_seq_pk.vhd", "seq_gpio_cmd_seq_pk.vhd", "seq_uart_cmd_seq_pk.vhd",
+        "hexbus_pk.vhd", "hexbus_axi.vhd",
+    } <= names
+    for rel in listed:
+        if rel.startswith("ip/cmd_seq/") and rel.endswith("_pk.vhd"):
+            raw = (out / rel).read_bytes()
+            text = raw.decode("latin-1")
+            masked = vhdl_rules._strip_comments_and_mask_strings(text)
+            assert vhdl_rules.check_ascii(rel, raw) == []
+            assert vhdl_rules.check_no_signal_init(rel, masked) == []
+            assert vhdl_rules.check_async_reset_condition(rel, masked) == []
+            assert vhdl_rules.check_no_vhdl2008(rel, masked) == []
 
 
 def test_write_templates_writes_the_blocks(tmp_path):
     paths = cmdseq.write_templates(_project(), str(tmp_path))
     names = sorted(os.path.basename(x) for x in paths)
-    assert names == sorted(f"seq_{n}_cmd_seq_{k}" for n in ("main", "gpio", "uart") for k in ("pk.v", "inst.v"))
-    pk = (tmp_path / "seq_uart_cmd_seq_pk.v").read_text()
-    assert "module seq_uart_cmd_seq_pk (" in pk and ".SELF_ID(8'h4)" in pk
-
-
-@pytest.mark.skipif(not (shutil.which("iverilog") and shutil.which("vvp")), reason="needs Icarus Verilog")
-def test_system_simulation():
-    """Terminal answers, LED blinks, RX / TX swapped from the PC while running (see sim/run_rs485.py)."""
-    import run_rs485 as run_sim
-    out = run_sim.run(16)
-    assert run_sim.check(out) == []
+    assert names == sorted(f"seq_{n}_cmd_seq_{k}" for n in ("main", "gpio", "uart") for k in ("pk.vhd", "inst.vhd"))
+    pk = (tmp_path / "seq_uart_cmd_seq_pk.vhd").read_text(encoding="utf-8")
+    assert "entity seq_uart_cmd_seq_pk is" in pk
+    assert re.search(r'SELF_ID\s*=>\s*x"04"', pk)

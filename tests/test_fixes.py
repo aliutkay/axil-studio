@@ -145,9 +145,11 @@ def test_cheader_sanitizes_comment_delimiters():
     assert "/* evil */" not in hdr
 
 
-def test_bundled_gpio_demo_validates_cleanly():
-    path = os.path.join(ROOT, "examples", "gpio_demo.axproj.json")
+def test_bundled_example_validates_cleanly():
+    from axil_studio.core import addrmap as A
+    path = os.path.join(ROOT, "examples", "cmd_seq_rs485", "rs485_terminal.axproj.json")
     proj = Project.load(path)
+    assert A.validate(proj) == []
     for ip in proj.ips:
         if ip.regspec:
             spec = G.ModuleSpec.from_dict(ip.regspec)
@@ -1302,11 +1304,11 @@ def test_regmap_locks_structure_of_ip_with_ready_made_hdl(qapp, no_dialogs):
 
     root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     ctx = ProjectContext()
-    ctx.project = Project.load(os.path.join(root, "examples", "gpio_demo.axproj.json"))
-    gpio = ctx.project.get_ip("GPIO")
+    ctx.project = Project.load(os.path.join(root, "examples", "cmd_seq_rs485", "rs485_terminal.axproj.json"))
+    gpio = ctx.project.get_ip("axilgpio")
     sources, gen = list(gpio.sources), gpio.hdl_gen
     page = RegMapEditorPage(ctx)
-    page.edit_project_ip("GPIO", "LOAD", "OUT0")
+    page.edit_project_ip("axilgpio", "LOAD", "LED0")
     assert page.fixed_hdl and not page.lock_banner.isHidden()
     assert not page.add_reg_btn.isEnabled() and not page.add_field_btn.isEnabled() and page.name_ed.isReadOnly()
     n = len(page.spec.registers)
@@ -1327,15 +1329,15 @@ def test_regmap_locks_structure_of_ip_with_ready_made_hdl(qapp, no_dialogs):
     r.fields[r.fields.index(f)] = fd.apply()
     page._mark()
     assert page.save()
-    ip = ctx.project.get_ip("GPIO")
+    ip = ctx.project.get_ip("axilgpio")
     assert ip.hdl_gen == gen and ip.sources == sources and not ip.regspec
     load = next(x for x in ip.registers if x.name == "LOAD")
     assert load.desc == "Load the outputs" and load.fields[0].desc == "Output 0"
     page.close()
 
-    ctx.project.get_ip("GPIO").sources, ctx.project.get_ip("GPIO").hdl_gen = [], ""
+    ctx.project.get_ip("axilgpio").sources, ctx.project.get_ip("axilgpio").hdl_gen = [], ""
     page = RegMapEditorPage(ctx)
-    page.edit_project_ip("GPIO")
+    page.edit_project_ip("axilgpio")
     assert not page.fixed_hdl and page.lock_banner.isHidden() and page.add_reg_btn.isEnabled()
     page.close()
 

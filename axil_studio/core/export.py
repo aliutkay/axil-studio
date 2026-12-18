@@ -252,7 +252,7 @@ def plan(project, gens=None, project_dir=""):
         grp = group(CMD_SEQ_GROUP)
         add_sources(grp, CMD_SEQ_GROUP, SRC.CMD_SEQ_SOURCES, "")
         for b in seqs:
-            add_text(grp, "cmd_seq", b.name, cmdseq.pk_name(b) + ".v", lambda b=b: cmdseq.pk_wrapper(b, project))
+            add_text(grp, "cmd_seq", b.name, cmdseq.pk_name(b) + ".vhd", lambda b=b: cmdseq.pk_wrapper(b, project))
 
     # ---- common reset_bridge.vhd whenever any VHDL is exported
     has_vhdl = any(os.path.splitext(it.src)[1].lower() in (".vhd", ".vhdl") for it in statics.values()) or \

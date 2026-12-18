@@ -18,6 +18,26 @@ Geliştirme aşamaları: **early-alpha → alpha → beta → release**. AXIL St
 
 
 
+## early-alpha 0.1.139 — Tam VHDL-93 dışa aktarım (cmd_seq, hexbus) ve örnek temizliği
+
+- **hexbus VHDL-93 dışa aktarımı:** `generators/hexbus_axil_top/axil-generator.json` içindeki `source`,
+  `sources`, `vhdl_source`, `vhdl_pk` ve `vhdl_sources` yolları `hdl/vhdl/hexbus/` altındaki 13 VHDL-93
+  dosyasına derleme sırasıyla geçirildi (`rxuartlite.vhd` .. `hexbus_axil_top.vhd`, `hexbus_axil_top_pk.vhd`).
+- **cmd_seq VHDL-93 dışa aktarımı:** `axil_studio/core/sources.py` (`CMD_SEQ_SOURCES`), `cmdseq.py`
+  (`_vhdl_entity`, `pk_wrapper`, `instance_template`, `template_name`, `write_templates`) ve `export.py`
+  VHDL-93 çıkışına geçirildi (`cmd_seq_core.vhd`, `cmd_seq.vhd`, `<alt_sistem>_cmd_seq_pk.vhd`,
+  `<alt_sistem>_cmd_seq_inst.vhd`).
+- **HDL Generator arayüz temizliği:** `axil_studio/tools/hdl_generator.py` içindeki eski Verilog/`iverilog`
+  testbench çalıştırma düğmesi ve ilgili kodlar kaldırıldı.
+- **Tek örnek proje:** Eski/tekrarlı örnek projeler (`examples/gpio_demo.axproj.json`, `examples/gpio_leds_*.axcfg.json`,
+  `examples/cmd_seq/`, `examples/cmd_seq_led_fade/`, `examples/cmd_seq_loopback/`,
+  `examples/cmd_seq_rs485/{hdl,sim}`) ve eski simülasyon testleri kaldırıldı; tek örnek olarak
+  `examples/cmd_seq_rs485/` bırakılıp README'si güncellendi, `cmd_seq_demo.axproj.json` test fikstürü
+  olarak `tests/data/` altına taşındı.
+- **Doğrulama:** Hedeflenen testler 287 passed, 0 failed (`examples/cmd_seq_rs485` tam VHDL dışa aktarımı
+  `ghdl -a --std=93 -Wall` ve `ghdl -e --std=93` ile tüm üst entity'lerde hatasız); `i18n_check.py`: 0 eksik.
+
+
 ## early-alpha 0.1.138 — Register Map Editor ve IP editörü düzeltmeleri
 
 - **Unplaced akışı:** `Interface` adımında bir çekirdek portuna `Field` (Register) rolü verildiğinde artık otomatik

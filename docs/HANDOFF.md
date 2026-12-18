@@ -55,19 +55,21 @@ Son güncelleme: 2026-12-18. Bu dosya, işi devralan asistanın kaldığı yerde
   hexbus dışa aktarımda hâlâ Verilog (`axil_studio/core/sources.py` `CMD_SEQ_SOURCES`, `generators/hexbus_axil_top`).
 - **0.1.136**: klasör düzeni 1. kısım (`verif/`, `reports/`).
 - **0.1.137** (`38c89c1`): 3.5b hexbus reset dönüşümü birleştirildi (iki elle Libero düzeltmesi; ayrıntı CHANGELOG).
+- **0.1.139** (dal `feature/vhdl-export-complete`): `cmd_seq` ve `hexbus` VHDL-93 dışa aktarımı tamamlandı,
+  HDL Generator eski `iverilog` testbench kaldırıldı, örnekler `examples/cmd_seq_rs485/` tek örneğine sadeleştirildi.
 
 ## Açık işler (öncelik sırasıyla)
 
-0. **cmd_seq dışa aktarımını VHDL'ye çevir:** 3.4b birleşti ama `CMD_SEQ_SOURCES` hâlâ Verilog.
-   cmd_seq sarmalayıcıları (`cmd_seq_pk`, Debug Bridge üreteci) VHDL entity'leriyle uyumlu hale
-   getirilmeli ve testlerle doğrulanmalı.
+0. **cmd_seq ve hexbus dışa aktarımını VHDL'ye çevir: tamamlandı (0.1.139, dal `feature/vhdl-export-complete`).**
+   `CMD_SEQ_SOURCES`, `cmdseq.py` (`_cmd_seq_pk.vhd`, `_inst.vhd`), `export.py` ve `generators/hexbus_axil_top`
+   VHDL-93'e bağlandı; GHDL `--std=93 -Wall` analiz ve elaborasyon testleriyle doğrulandı.
 
 1. **3.4b cmd_seq reset dönüşümü: birleştirildi (0.1.134).** Libero sonucu `hdl/vhdl/cmd_seq/reports/libero.log`.
 2. **3.5b hexbus reset dönüşümü: birleştirildi (0.1.137).** Libero `hdl/vhdl/hexbus/libero.log`:
    hbidle (sayaç kendi artırması) ve hbauto (`period_src` / `period_dec` ortak azaltıcı) elle düzeltildi.
    `hexbus_axil_top`: RAM eşit, DFF 661→660, ARI1 219→222 (yalnız Synplify eşlemesi; ileride bakılabilir).
    V3: üst 4/4 kanıtlı, hbidle BOUNDED(512), hbauto 3/3 BOUNDED(32), 5/5 mutasyon. hexbus dışa aktarımı
-   hâlâ Verilog: madde 0 ile birlikte VHDL'ye bağlanmalı.
+   madde 0 ile birlikte VHDL-93'e bağlandı (`0.1.139`).
 3. **IP editörü:** alt durum satırı pencerenin durum çubuğunda (Ready + doğrulama özeti) zaten var.
    Uygulamayı açıp ekranları prototiple bir kez de gözle karşılaştır.
 3b. **İleride incelenecek — cmd_seq ARI1 (CARRY) farkı:** 3.4b Libero'da ARI1 `cmd_seq` 1520→1521,

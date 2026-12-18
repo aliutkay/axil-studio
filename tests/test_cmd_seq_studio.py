@@ -16,8 +16,7 @@ from tests.cmdseq_fake import FakeSeqLink
 from tests.test_interfaces import _dispose, _in_thread, _pump_until
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-EX = os.path.join(ROOT, "examples", "cmd_seq")
-DEMO = os.path.join(EX, "cmd_seq_demo.axproj.json")
+DEMO = os.path.join(ROOT, "tests", "data", "cmd_seq_demo.axproj.json")
 IFACE = os.path.join(ROOT, "interfaces", "cmd_seq")
 sys.path.insert(0, IFACE)
 sys.path.insert(1, os.path.join(ROOT, "interfaces", "sdk"))
@@ -68,21 +67,18 @@ def test_own_registers_in_address_ips_and_headers():
     assert ".equ SEQ0_CTRL_RUN_MASK   0x00000001" in inc
 
 
-def test_library_matches_the_register_map():
-    lib = IPLibrary.load(os.path.join(EX, "cmd_seq.axlib.json"))
-    ip = lib.get("cmd_seq").ip
-    ref = cmdseq.register_map()
-    assert [r.to_dict() for r in ip.registers] == [r.to_dict() for r in ref.registers]
-    assert ip.panel == "cmd_seq" and ip.version == cmdseq.VERSION
-
-
 def test_instance_template():
+    import re
     p = Project.load(DEMO)
     seq = p.get_instance("SEQ0")
     seq.seq = {"DMEM_AW": 6}
     t = cmdseq.instance_template(seq, p)
-    assert ".SELF_ID     (8'h00)" in t and ".DMEM_AW     (6)" in t and "MASTER0 of axil_xbar_SEQ0" in t
-    assert t.count(".S_AXI_") == 21 and t.count(".M_AXI_") == 19
+    assert "u_seq0_seq : entity work.cmd_seq" in t
+    assert re.search(r'SELF_ID\s*=>\s*x"00"', t)
+    assert re.search(r'DMEM_AW\s*=>\s*6', t)
+    assert "MASTER0 of axil_xbar_SEQ0" in t
+    assert t.count("=>") >= 40
+    assert len(re.findall(r"\bS_AXI_\w+\s*=>", t)) == 21 and len(re.findall(r"\bM_AXI_\w+\s*=>", t)) == 19
 
 
 def test_seqasm_copy_is_the_same():
