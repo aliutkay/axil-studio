@@ -12,10 +12,11 @@ import os
 import re
 
 from PySide6.QtCore import QMimeData, QRectF, QSize, Qt, QTimer, Signal
-from PySide6.QtGui import QAction, QBrush, QColor, QDrag, QKeySequence, QPainter, QPen, QShortcut
+from PySide6.QtGui import QAction, QBrush, QColor, QDrag, QFontMetrics, QKeySequence, QPainter, QPen, QShortcut
 from PySide6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFileDialog,
                                QFormLayout, QFrame, QHBoxLayout, QHeaderView, QLabel,
-                               QInputDialog, QLineEdit, QMenu, QMessageBox, QPlainTextEdit, QSplitter,
+                               QInputDialog, QLineEdit, QMenu, QMessageBox, QPlainTextEdit, QScrollArea,
+                               QSizePolicy, QSplitter, QStackedWidget,
                                QTableWidget, QTableWidgetItem, QToolButton, QToolTip, QTreeWidget, QTreeWidgetItem,
                                QVBoxLayout, QWidget)
 
@@ -851,6 +852,7 @@ class RegMapEditorPage(ToolPage):
         bar.add(tr("Export to Excel…"), "file", self.export_xlsx, tr("Register map (.xlsx)"), regmap_xlsx.available())
 
         self.lock_banner = ui.label("", "notice", wrap=True)
+        self.lock_banner.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         self.lock_banner.hide()
 
         split = QSplitter(Qt.Orientation.Horizontal)
@@ -878,6 +880,7 @@ class RegMapEditorPage(ToolPage):
         drow.setSpacing(6)
         self.desc_lbl = ui.label("", "muted")
         self.desc_lbl.setMinimumWidth(60)
+        self.desc_lbl.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         drow.addWidget(self.desc_lbl, 1)
         drow.addWidget(small_button(tr("Edit…"), self.edit_desc, tr("Edit the IP description")))
         form.addRow(tr("Description"), drow)
@@ -920,8 +923,9 @@ class RegMapEditorPage(ToolPage):
         hdr = self.reg_tree.header()
         hdr.setStretchLastSection(False)
         hdr.setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
-        for c in (1, 2, 3):
-            hdr.setSectionResizeMode(c, QHeaderView.ResizeMode.ResizeToContents)
+        for c, w in ((1, 76), (2, 68), (3, 54)):
+            hdr.setSectionResizeMode(c, QHeaderView.ResizeMode.Interactive)
+            self.reg_tree.setColumnWidth(c, w)
         ui.actions_column(hdr, 4)
         self.reg_tree.currentItemChanged.connect(lambda *_: self._reg_changed())
         self.reg_tree.itemDoubleClicked.connect(lambda *_: self.edit_reg())
@@ -942,7 +946,7 @@ class RegMapEditorPage(ToolPage):
         regcard = ui.Card(margins=16, spacing=10)
         regcard.lay.addWidget(regs_box, 1)
         left_lay.addWidget(regcard, 1)
-        left.setMinimumWidth(400)
+        left.setMinimumWidth(320)
         split.addWidget(left)
 
         # ---- right: the selected register's bit fields (card) above the unplaced bit fields (own card)
@@ -952,7 +956,9 @@ class RegMapEditorPage(ToolPage):
         col = QVBoxLayout()
         col.setSpacing(2)
         self.reg_title = ui.label("", "cardTitle")
-        self.reg_sub = ui.label("", "muted", wrap=True)
+        self.reg_title.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
+        self.reg_sub = ui.label("", "muted")
+        self.reg_sub.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
         col.addWidget(self.reg_title)
         col.addWidget(self.reg_sub)
         th.addLayout(col, 1)
@@ -988,6 +994,7 @@ class RegMapEditorPage(ToolPage):
         bb.addWidget(self.blk_auto_btn)
         bb.addSpacing(10)
         self.blk_state = ui.label("", "muted")
+        self.blk_state.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         bb.addWidget(self.blk_state, 1)
         self.blk_vals_btn = small_button(tr("Parameters…"), self.edit_block_values,
                                          tr("Set block parameter values or expressions"))
@@ -1014,8 +1021,11 @@ class RegMapEditorPage(ToolPage):
         for c in range(5):
             bh.setSectionResizeMode(c, QHeaderView.ResizeMode.Stretch if c == 3 else QHeaderView.ResizeMode.ResizeToContents)
         bpl.addWidget(self.blk_map, 1)
-        self.block_bar.hide()
-        fl.addWidget(self.block_bar, 1)
+
+        self._reg_view = QWidget()
+        rvl = QVBoxLayout(self._reg_view)
+        rvl.setContentsMargins(0, 0, 0, 0)
+        rvl.setSpacing(10)
         self.bitmap = BitMap()
         self.bitmap.fieldClicked.connect(self._select_field)
         self.bitmap.fieldActivated.connect(self._activate_field)
@@ -1023,7 +1033,7 @@ class RegMapEditorPage(ToolPage):
         self.bitmap.unplacedDropped.connect(self._drop_on_bitmap)
         self.bitmap.fieldMoved.connect(self._move_field)
         self.bitmap.widths_of = lambda idx: [self.spec.unplaced[i].width for i in idx if i < len(self.spec.unplaced)]
-        fl.addWidget(self.bitmap)
+        rvl.addWidget(self.bitmap)
 
         self.fields = FieldsTree()
         self.fields.unplacedDropped.connect(lambda idx: self._place(idx, self._sel_reg()))
@@ -1035,6 +1045,7 @@ class RegMapEditorPage(ToolPage):
         self.fields.setIndentation(18)
         self.fields.setExpandsOnDoubleClick(False)
         fh = self.fields.header()
+        fh.setStretchLastSection(False)
         fh.setSectionResizeMode(C_DESC, QHeaderView.ResizeMode.Stretch)
         ui.actions_column(fh, C_ACT)
         self.fields.itemClicked.connect(self._item_clicked)
@@ -1042,7 +1053,7 @@ class RegMapEditorPage(ToolPage):
         self.fields.currentItemChanged.connect(lambda *_: self._field_selection_changed())
         self.fields.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.fields.customContextMenuRequested.connect(self._field_menu)
-        fl.addWidget(self.fields, 1)
+        rvl.addWidget(self.fields, 1)
         # every list bar: actions on the left, Sil on the far right
         fbar = QHBoxLayout()
         fbar.setSpacing(4)
@@ -1055,7 +1066,11 @@ class RegMapEditorPage(ToolPage):
             fbar.addWidget(dot)
             fbar.addSpacing(6)
             self.legend.append(dot)
-        fl.addLayout(fbar)
+        rvl.addLayout(fbar)
+        self._detail_stack = QStackedWidget()
+        self._detail_stack.addWidget(self._reg_view)
+        self._detail_stack.addWidget(self.block_bar)
+        fl.addWidget(self._detail_stack, 1)
         unp_box = ui.Card(margins=14, spacing=8)
         ul = unp_box.lay
         uhead = QHBoxLayout()
@@ -1064,6 +1079,7 @@ class RegMapEditorPage(ToolPage):
         uhead.addWidget(self.unp_title)
         uhead.addStretch(1)
         hint = ui.label(tr("drag: onto the bit map / a register"), "muted")
+        hint.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         hint.setToolTip(self.unp_title.toolTip())
         uhead.addWidget(hint)
         ul.addLayout(uhead)
@@ -1104,14 +1120,22 @@ class RegMapEditorPage(ToolPage):
         rp.addWidget(self.lock_banner)
         self.param_bar = QFrame()
         self.param_bar.setObjectName("ParamBar")
+        self.param_bar.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
+        self.param_bar.setFixedHeight(38)
         pbl = QHBoxLayout(self.param_bar)
-        pbl.setContentsMargins(12, 6, 12, 6)
+        pbl.setContentsMargins(12, 4, 12, 4)
         pbl.setSpacing(10)
         pbl.addWidget(ui.label(tr("PREVIEW"), "section"))
-        self.param_form = QHBoxLayout()
+        p_scroll = QScrollArea()
+        p_scroll.setWidgetResizable(True)
+        p_scroll.setFrameShape(QFrame.Shape.NoFrame)
+        p_scroll.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        p_host = QWidget()
+        self.param_form = QHBoxLayout(p_host)
+        self.param_form.setContentsMargins(0, 0, 0, 0)
         self.param_form.setSpacing(10)
-        pbl.addLayout(self.param_form)
-        pbl.addStretch(1)
+        p_scroll.setWidget(p_host)
+        pbl.addWidget(p_scroll, 1)
         pbl.addWidget(small_button(tr("Defaults"), self._reset_param_bar, tr("Reset preview parameters to defaults")))
         self.param_bar.hide()
         self._param_edits = {}
@@ -1295,9 +1319,46 @@ class RegMapEditorPage(ToolPage):
         self._update_lock()
         self._show_origin()
         self._refresh_param_bar()
+        self._size_field_columns()
         self._refresh_regs()
         self._refresh_unplaced()
         self._validate()
+
+    def _size_field_columns(self):
+        """Size field-tree columns once per spec using bounded caps so switching registers never wiggles columns."""
+        mono = QFontMetrics(theme.mono_font())
+        ui_fm = QFontMetrics(self.fields.font())
+        bold = QFontMetrics(self.fields.font())
+        bounds = {
+            C_NAME: (100, 170, bold),
+            C_BITS: (68, 92, mono),
+            C_KIND: (68, 105, bold),
+            C_TYPE: (88, 130, ui_fm),
+            C_RESET: (80, 112, mono),
+            C_VALUES: (105, 140, ui_fm),
+            C_PORT: (110, 190, mono),
+        }
+        hdr = self.fields.headerItem()
+        widths = {}
+        for c, (lo, hi, fm) in bounds.items():
+            hdr_w = ui_fm.horizontalAdvance(hdr.text(c)) + 18 if hdr else lo
+            widths[c] = max(lo, min(hi, hdr_w))
+        for r in self.spec.registers:
+            for f in r.fields:
+                kind = f.kind + "".join(f" · {s}" for s, on in (("irq", f.irq), ("sync", f.sync)) if on)
+                has_reset = f.kind in ("RW", "CONST") + G.STORED_KINDS
+                reset = N.format_value(f.reset, f.width, f.fmt) if has_reset else ""
+                ports = (", ".join(G.port_names(r, f)) if f.kind in G.KINDS else "") or "—"
+                mref = self.mirror_of(r, f) if self.template is not None else None
+                if mref:
+                    ports = f"= {mref}"
+                vals = (f.name, f.bits, kind, N.label(f.fmt, f.width), reset, "", ports)
+                for c, txt in enumerate(vals):
+                    if c in bounds:
+                        lo, hi, fm = bounds[c]
+                        widths[c] = max(widths[c], min(hi, fm.horizontalAdvance(txt) + 20))
+        for c, w in widths.items():
+            self.fields.setColumnWidth(c, w)
 
     def _refresh_param_bar(self):
         if self.template is None:
@@ -1701,9 +1762,7 @@ class RegMapEditorPage(ToolPage):
     def _show_block_panel(self, name):
         """The prototype's block view in place of the bit map and the field list."""
         on = name is not None
-        for w_ in [self.bitmap, self.fields] + self.legend:
-            w_.setVisible(not on)
-        self.block_bar.setVisible(on)
+        self._detail_stack.setCurrentIndex(1 if on else 0)
         self.add_field_btn.setVisible(not on)
         self.reload_btn.setVisible(False)
         if not on:
@@ -1722,8 +1781,11 @@ class RegMapEditorPage(ToolPage):
         src_lbl = IE.block_source_label(b) if not local else tr("Local registers")
         has_link = bool(e.get("src") or (e.get("library") and e.get("ip")))
         self.reg_title.setText(f"{b['name']}   ·   0x{b['base']:04X}   ·   block")
-        self.reg_sub.setText("  ·  ".join(x for x in (
-            src_lbl, b.get("entity") or "", f"0x{b['base']:04X} – 0x{b['base'] + b['size'] - 1:04X}") if x))
+        self.reg_title.setToolTip(self.reg_title.text())
+        sub_txt = "  ·  ".join(x for x in (
+            src_lbl, b.get("entity") or "", f"0x{b['base']:04X} – 0x{b['base'] + b['size'] - 1:04X}") if x)
+        self.reg_sub.setText(sub_txt)
+        self.reg_sub.setToolTip(sub_txt)
         self.reload_btn.setVisible(imp and has_link)
         self._blk_bar.setVisible(not local)
         self.blk_base_ed.setText(f"0x{b['base']:04X}")
@@ -1732,8 +1794,10 @@ class RegMapEditorPage(ToolPage):
             f"QToolButton {{ border: 1px solid {t['border'] if fixed else t['busy_b']}; border-radius: 6px; "
             f"padding: 2px 8px; font-size: 11px; background: {t['surface'] if fixed else t['busy_bg']}; "
             f"color: {t['muted'] if fixed else t['busy_t']}; }}")
-        self.blk_state.setText(tr("linked to {0}").format(src_lbl) if imp
-                               else tr("detached from {0} · editable").format(src_lbl))
+        state_txt = (tr("linked to {0}").format(src_lbl) if imp
+                     else tr("detached from {0} · editable").format(src_lbl))
+        self.blk_state.setText(state_txt)
+        self.blk_state.setToolTip(state_txt)
         self.blk_state.setStyleSheet(self._PW.mono_css(11) + f" color: {t['muted']};")
         self.blk_vals_btn.setVisible(not local and bool(b.get("template") or e.get("values")))
         self.blk_detach_btn.setText(tr("Attach") if b["detached"] else tr("Detach"))
@@ -2313,11 +2377,16 @@ class RegMapEditorPage(ToolPage):
         if not r:
             self.fields.blockSignals(False)
             self.reg_title.setText(tr("No register"))
+            self.reg_title.setToolTip("")
             self.reg_sub.setText(tr("Add a register on the left (Ctrl+R)."))
+            self.reg_sub.setToolTip("")
             self.bitmap.set_register(None)
             return
         self.reg_title.setText(f"{r.name}   ·   0x{r.offset:02X}   ·   {r.access}")
-        self.reg_sub.setText(f"Offset 0x{r.offset:02X}  ·  reset 0x{r.reset_value:08X}" + (f"  —  {single_line(r.desc)}" if r.desc else ""))
+        self.reg_title.setToolTip(self.reg_title.text())
+        sub_txt = f"Offset 0x{r.offset:02X}  ·  reset 0x{r.reset_value:08X}" + (f"  —  {single_line(r.desc)}" if r.desc else "")
+        self.reg_sub.setText(sub_txt)
+        self.reg_sub.setToolTip(f"Offset 0x{r.offset:02X}  ·  reset 0x{r.reset_value:08X}" + (f"\n{r.desc}" if r.desc else ""))
         t = theme.manager().tokens
         mono = theme.mono_font()
         target = None
@@ -2357,10 +2426,6 @@ class RegMapEditorPage(ToolPage):
                                     edit_tip=tr("Edit bit field"), delete_tip=tr("Delete bit field"))
             if f.name == select:
                 target = it
-        # size the columns from the field rows only, then hang the value rows under them
-        for c in range(C_DESC):
-            self.fields.resizeColumnToContents(c)
-            self.fields.setColumnWidth(c, self.fields.columnWidth(c) + 12)
         for it in real_items(self.fields):
             f = next(x for x in r.fields if x.name == self._key(it)[1])
             self._add_value_rows(it, f)
@@ -2679,15 +2744,22 @@ class RegMapEditorPage(ToolPage):
             self._mark()
 
     def _update_place_buttons(self):
-        """The place buttons say what they will do: how many fields, into which register."""
+        """Keep button labels compact so selecting unplaced fields never resizes the right pane."""
         n, r = len(self._sel_unplaced()), self._sel_reg()
         if n:
-            self.place_btn.setText(tr("Place {0} bit fields on the free bits of register {1}").format(n, r.name) if r
-                                   else tr("Place in bit field (select a register)"))
-            self.place_new_btn.setText(tr("Place {0} bit fields in a new register").format(n))
+            self.place_btn.setText(tr("Place ({0})").format(n))
+            self.place_btn.setToolTip(
+                tr("Place {0} bit fields on the free bits of register {1}").format(n, r.name) if r
+                else tr("Place in bit field (select a register)"))
+            self.place_new_btn.setText(tr("New register ({0})").format(n))
+            self.place_new_btn.setToolTip(tr("Place {0} bit fields in a new register").format(n))
         else:
-            self.place_btn.setText(tr("Place in bit field"))
+            self.place_btn.setText(tr("Place in register"))
+            self.place_btn.setToolTip(
+                tr("Put the selected ones on the free bits of the selected register (double-click works too)"))
             self.place_new_btn.setText(tr("Place in new register"))
+            self.place_new_btn.setToolTip(
+                tr("Put the selected ones in new registers; more are added for those that do not fit"))
         self.place_btn.setEnabled(bool(n and r) and not self._is_reg_locked(r))
         self.place_new_btn.setEnabled(bool(n) and not self.fixed_hdl)
 

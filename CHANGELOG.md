@@ -18,6 +18,25 @@ Geliştirme aşamaları: **early-alpha → alpha → beta → release**. AXIL St
 
 
 
+## early-alpha 0.1.142 — Register Map & IP Editörü yerleşim ve boyut kararlılığı
+
+- **Pencere ve adım kayması (`ip_editor.py`):** `SourceStep` ve `Inspector` gövdeleri
+  `QScrollArea` içine alındı; `SourceStep`'in tüm pencere minimum yüksekliğini `1170 px`'e
+  taşırması ve `InterfaceStep`'te port tıkladıkça sağ `Inspector` kutusunun aşağı/yukarı
+  sıçraması (`446 → 401 → 455 px`) giderildi (`Inspector` sabit `368 px` genişlikte
+  tam yüksekliğe oturdu). `CheckStep` hata listesi ve parametre şeridi kaydırılabilir yapıldı.
+- **Register / alan tıklama kaymaları (`regmap.py`):**
+  - `reg_sub`, `reg_title`, `blk_state`, `desc_lbl` ve `lock_banner` etiketlerinde
+    `SizePolicy.Ignored` kullanıldı; uzun açıklamalar artık `BitMap` ve sütunları itmiyor
+    (tam metin ipucunda kalır).
+  - Register / blok geçişi temiz bir `QStackedWidget` (`_detail_stack`) içine alındı.
+  - `FieldsTree` sütun genişlikleri spec yüklenirken bir kez sınırlı aralıklarla (`_size_field_columns`)
+    hesaplanıyor; register değiştirdikçe sütunların titremesi (`0 px` sapma) giderildi.
+  - `RegTree` sütunları `Interactive` sabit başlangıç genişliklerine geçirildi; `place_btn` /
+    `place_new_btn` metinleri kısaltılarak (`Yerleştir (N)`) satır seçildiğinde sağ panelin
+    ani genişlemesi (`406 → 688 px`) önlendi.
+- **Doğrulama:** `tests/test_unified_ip.py::test_regmap_ui_geometry_stability` eklendi.
+
 ## early-alpha 0.1.141 — Birleşik IP Editörü arayüz iyileştirmeleri (Faz 2)
 
 - **Tek birleşik editör akışı (`regmap.py`, `ip_editor.py`):** 0 çekirdekli salt register haritaları

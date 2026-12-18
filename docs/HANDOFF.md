@@ -72,6 +72,9 @@ Son güncelleme: 2026-12-18. Bu dosya, işi devralan asistanın kaldığı yerde
   eklendi (`library.py` re-entrant yükleme koruması ile); `SourceStep` ve `InterfaceStep` çoklu çekirdeği (`cores[]`)
   destekleyecek şekilde güncellendi; `Registers` sekmesine canlı `ParamBar` önizleme şeridi ve
   `RegDialog`/`FieldDialog` içine formül/dizi (`offset`, `count`, `stride`, `if`, `width` ifadesi) düzenleme eklendi.
+- **0.1.142** (dal `feature/unified-ip-phase2`): Register Map ve IP Editörü arayüzündeki tıklama/boyut kayması
+  hataları düzeltildi (`SourceStep`, `Inspector`, `CheckStep.problems` kaydırılabilir, `reg_sub`/`FieldsTree`/
+  `RegTree`/`place_btn` boyutları kilitlendi; `test_regmap_ui_geometry_stability` eklendi).
 
 ## Açık işler (öncelik sırasıyla)
 

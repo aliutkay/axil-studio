@@ -629,3 +629,64 @@ def test_phase2_live_param_preview_and_formula_editing(qapp, no_dialogs, tmp_pat
         assert not any(r.name == "OPT_REG" for r in regmap.spec.registers)
     finally:
         regmap.close()
+
+
+def test_regmap_ui_geometry_stability(qapp, no_dialogs):
+    """Clicking registers, ports, steps and unplaced signals must not jump heights, column widths, or pane widths."""
+    from axil_studio.project import ProjectContext
+    from axil_studio.tools import ip_editor as IE
+    from axil_studio.tools.regmap import RegMapEditorPage
+
+    ctx = ProjectContext(qapp)
+    ctx.project = Project.load(os.path.join(ROOT, "examples", "cmd_seq_rs485", "rs485_terminal.axproj.json"))
+    page = RegMapEditorPage(ctx)
+    try:
+        page.resize(1280, 820)
+        page.show()
+        qapp.processEvents()
+
+        assert page.minimumSizeHint().height() <= 640
+        assert page.minimumSizeHint().width() <= 960
+        base_bm_y = page.bitmap.y()
+        base_fld_y = page.fields.y()
+        base_left_w = page.reg_tree.width()
+        base_cols = [page.fields.columnWidth(c) for c in range(7)]
+
+        for r in page.spec.registers[:6]:
+            page._refresh_regs(r.name)
+            qapp.processEvents()
+            assert page.bitmap.y() == base_bm_y
+            assert page.fields.y() == base_fld_y
+            assert page.reg_tree.width() == base_left_w
+            assert [page.fields.columnWidth(c) for c in range(7)] == base_cols
+
+        gpio_path = os.path.join(ROOT, "ips", "axilgpio", "core", "axilgpio_regs.regspec.json")
+        raw = json.loads(open(gpio_path, encoding="utf-8").read())
+        page.load_spec(None, "gpio", template=raw, base_dir=os.path.dirname(gpio_path))
+        for st in range(4):
+            page.ip_steps.go(st)
+            qapp.processEvents()
+            assert page.minimumSizeHint().height() <= 640
+            assert page.minimumSizeHint().width() <= 960
+
+        it = page.ip_steps.iface_step
+        page.ip_steps.go(IE.STEP_IFACE)
+        qapp.processEvents()
+        insp_h = it.inspector.height()
+        for k in list(it._infos)[:6]:
+            it.select(k)
+            qapp.processEvents()
+            assert it.inspector.height() == insp_h
+            assert page.minimumSizeHint().height() <= 640
+
+        page.ip_steps.go(IE.STEP_REGS)
+        page.spec.unplaced.append(G.FieldSpec("VERY_LONG_UNPLACED_SIGNAL_NAME", 0, 16, "RW", 0, "desc"))
+        page._refresh_unplaced()
+        qapp.processEvents()
+        left_w_before = page.reg_tree.width()
+        page.unplaced.topLevelItem(0).setSelected(True)
+        qapp.processEvents()
+        assert page.reg_tree.width() == left_w_before
+        assert page.place_btn.parentWidget().minimumSizeHint().width() <= 460
+    finally:
+        page.close()
