@@ -16,7 +16,8 @@ end entity tb_uart_hd_echo;
 architecture sim of tb_uart_hd_echo is
 
     constant CPB    : integer := 16;
-    constant TCLK   : time    := 10 ns;
+    constant TCLK   : time    := 10 ns;               -- 100 MHz
+    constant DELAY  : time    := 1 ms;                -- ECHO_DELAY_MS => 1
     constant TBIT   : time    := CPB * TCLK;
 
     type t_bytes is array (natural range <>) of std_logic_vector(7 downto 0);
@@ -38,8 +39,8 @@ begin
     clk <= not clk after TCLK / 2 when not done else '0';
 
     dut : entity work.uart_hd_echo_top
-        generic map (CLKS_PER_BAUD => CPB, LGFLEN => 4, IDLE_BITS => 30,
-                     DEF_TIMING => x"00200008")
+        generic map (CLK_FREQ_HZ => 100000000, BAUD_RATE => 100000000 / CPB, LGFLEN => 4,
+                     ECHO_DELAY_MS => 1, DEF_TIMING => x"00200008")
         port map (i_clk => clk, i_rst_n => rst_n, i_rxd => rxd, o_txd => txd,
                   o_de => de, o_re_n => re_n);
 
@@ -84,16 +85,21 @@ begin
         end procedure;
 
         procedure check_packet(p : t_bytes) is
-            variable b : std_logic_vector(7 downto 0);
+            variable b      : std_logic_vector(7 downto 0);
+            variable t_last : time;
         begin
             sending <= true;
             for i in p'range loop
                 send_byte(p(i));
             end loop;
             sending <= false;
-            -- no echo before the line is idle
-            wait for 20 * TBIT;
-            assert de = '0' report "echo started before IDLE_BITS" severity failure;
+            t_last  := now;
+            -- the echo (DE) starts ECHO_DELAY_MS after the last byte
+            wait until de = '1' for 2 * DELAY;
+            assert de = '1' report "no echo" severity failure;
+            assert now - t_last >= DELAY - 2 * TBIT and now - t_last <= DELAY + 2 us
+                report "echo delay wrong: " & time'image(now - t_last) severity failure;
+            report "echo delay " & time'image(now - t_last);
             for i in p'range loop
                 recv_byte(b);
                 assert b = p(i)
@@ -118,7 +124,7 @@ begin
         check_packet(PKT1);
         check_packet(PKT2);
         -- nothing more is sent
-        wait for 100 * TBIT;
+        wait for 2 * DELAY;
         assert de = '0' report "spurious transmission" severity failure;
         report "PASS";
         done <= true;

@@ -7,8 +7,11 @@
 --
 --               1. Receive: incoming bytes collect in the IP's RX FIFO. A small
 --                  AXI4-Lite master polls the FIFO register (0x04).
---               2. Line idle: when the RX fill has not changed for
---                  IDLE_BITS bit times, the packet is over.
+--               2. Echo delay: a counter restarts on every new byte; when
+--                  ECHO_DELAY_MS milliseconds pass after the last byte, the
+--                  packet is over. The counter is a 1 ms prescaler
+--                  (CLK_FREQ_HZ / 1000 clocks) and a millisecond counter, so
+--                  long delays need no wide counter.
 --               3. Echo: every byte is read from RXREG (0x08) and written to
 --                  TXREG (0x0C). The PHY runs 2-wire half duplex (DEF_CTRL
 --                  0xC6: TX_EN, RX_EN, HALF, DE while transmitting), so the
@@ -33,9 +36,10 @@ use ieee.numeric_std.all;
 
 entity uart_hd_echo_top is
     generic (
-        CLKS_PER_BAUD : integer range 16 to 2**24 - 1 := 434;   -- clock / baud (50 MHz, 115200)
+        CLK_FREQ_HZ   : integer range 1000000 to 500000000 := 50000000; -- i_clk frequency
+        BAUD_RATE     : integer range 300 to 10000000 := 115200;        -- 8N1
         LGFLEN        : integer range 2 to 10 := 8;              -- RX / TX FIFO depth 2**LGFLEN = max packet
-        IDLE_BITS     : integer range 11 to 100 := 30;           -- line idle time ending a packet, in bit times
+        ECHO_DELAY_MS : integer range 1 to 100000 := 1000;       -- echo starts this long after the last byte
         DEF_TIMING    : std_logic_vector(31 downto 0) := x"00FA0032" -- DE TAIL=250, LEAD=50 clocks
     );
     port (
@@ -50,8 +54,9 @@ end entity uart_hd_echo_top;
 
 architecture rtl of uart_hd_echo_top is
 
-    constant C_SETUP     : std_logic_vector(30 downto 0) := std_logic_vector(to_unsigned(CLKS_PER_BAUD, 31)); -- 8N1
-    constant C_IDLE_CLKS : integer := CLKS_PER_BAUD * IDLE_BITS;
+    constant C_CPB       : integer := (CLK_FREQ_HZ + BAUD_RATE / 2) / BAUD_RATE;  -- clocks per baud
+    constant C_SETUP     : std_logic_vector(30 downto 0) := std_logic_vector(to_unsigned(C_CPB, 31)); -- 8N1
+    constant C_MS_CLKS   : integer := CLK_FREQ_HZ / 1000;                         -- clocks per millisecond
     constant C_DEF_CTRL  : std_logic_vector(31 downto 0) := x"000000C6";
 
     constant A_FIFO      : std_logic_vector(4 downto 0) := "00100";
@@ -80,11 +85,15 @@ architecture rtl of uart_hd_echo_top is
 
     signal state     : t_state;
     signal last_fill : std_logic_vector(9 downto 0);
-    signal idle_cnt  : integer range 0 to C_IDLE_CLKS;
+    signal tick_cnt  : integer range 0 to C_MS_CLKS - 1;   -- 1 ms prescaler
+    signal ms_cnt    : integer range 0 to ECHO_DELAY_MS;   -- milliseconds since the last byte
     signal drv_seen  : std_logic;
     signal rx_fill   : std_logic_vector(9 downto 0);
 
 begin
+
+    assert C_CPB >= 16 and C_CPB < 2**24
+        report "CLK_FREQ_HZ / BAUD_RATE must be 16 .. 2**24-1" severity failure;
 
     u_rst : entity work.reset_bridge
         generic map (DEPTH => 3)
@@ -137,7 +146,7 @@ begin
     -- FIFO register [11:2]: RX FIFO fill (bytes waiting)
     rx_fill <= rdata(11 downto 2);
 
-    -- Control: FSM, AXI VALIDs, address, write data, idle timer (RST-09, RST-12, RST-21)
+    -- Control: FSM, AXI VALIDs, address, write data, echo delay counter (RST-09, RST-12, RST-21)
     ctrl_proc : process (i_clk, rst_n)
     begin
         if rst_n = '0' then
@@ -149,7 +158,8 @@ begin
             arvalid   <= '0';
             araddr    <= (others => '0');
             last_fill <= (others => '0');
-            idle_cnt  <= 0;
+            tick_cnt  <= 0;
+            ms_cnt    <= 0;
             drv_seen  <= '0';
         elsif rising_edge(i_clk) then
             if arvalid = '1' and arready = '1' then
@@ -162,9 +172,14 @@ begin
                 wvalid <= '0';
             end if;
 
-            -- idle timer: counts while bytes wait in the RX FIFO
-            if unsigned(last_fill) /= 0 and idle_cnt /= C_IDLE_CLKS then
-                idle_cnt <= idle_cnt + 1;
+            -- echo delay: counts milliseconds while bytes wait in the RX FIFO
+            if unsigned(last_fill) /= 0 and ms_cnt /= ECHO_DELAY_MS then
+                if tick_cnt = C_MS_CLKS - 1 then
+                    tick_cnt <= 0;
+                    ms_cnt   <= ms_cnt + 1;
+                else
+                    tick_cnt <= tick_cnt + 1;
+                end if;
             end if;
 
             case state is
@@ -177,10 +192,11 @@ begin
                 when S_POLL_WAIT =>
                     if rvalid = '1' then
                         if rx_fill /= last_fill or unsigned(rx_fill) = 0 then
-                            idle_cnt <= 0;
+                            tick_cnt <= 0;           -- new byte: restart the delay
+                            ms_cnt   <= 0;
                             state    <= S_POLL;
-                        elsif idle_cnt = C_IDLE_CLKS then
-                            state    <= S_RX_RD;     -- 2. line idle: echo
+                        elsif ms_cnt = ECHO_DELAY_MS then
+                            state    <= S_RX_RD;     -- 2. delay over: echo
                         else
                             state    <= S_POLL;
                         end if;
@@ -228,7 +244,8 @@ begin
                             state    <= S_DRV_RD;
                         elsif drv_seen = '1' then
                             last_fill <= (others => '0');
-                            idle_cnt  <= 0;
+                            tick_cnt  <= 0;
+                            ms_cnt    <= 0;
                             state     <= S_POLL;
                         else
                             state    <= S_DRV_RD;
